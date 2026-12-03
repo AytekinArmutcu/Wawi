@@ -40,6 +40,7 @@ from datetime import datetime, timezone
 from fastapi import HTTPException
 
 from models import User, UserRole
+from services.absender import Absender, absender_fuer, absender_smtp
 from utils.mail_guard import clean_recipient
 
 from .listen import alle_dokumente
@@ -353,11 +354,50 @@ async def pruefe_empfaenger_liste(db, adressen, current_user: User, *,
     return herkuenfte
 
 
+async def absender_des_nutzers(db, nutzer) -> Absender:
+    """Der Absender einer Mail, die ``nutzer`` verschickt (CLAUDE.md 5.9a).
+
+    Die eine Stelle fuer alle Versender und Vorschauen: Anzeigename
+    „Vorname Nachname – Firma“, technische Adresse ``SENDER_EMAIL`` (Weg A)
+    oder die eigene Adresse, wenn ihre Domain in ``MAIL_FROM_DOMAINS`` steht
+    (Weg B), Antwortadresse = der Mitarbeiter. Der Firmenname kommt je Aufruf
+    aus den Firmendaten - nicht mehr aus `EmailService.set_company_name`.
+
+    **Weg SMTP** (seit 2026-12-01): ist der Schluessel ``SMTP_SECRET_KEY``
+    eingerichtet, hat der Admin einen Mailserver in den Firmendaten
+    hinterlegt **und** der Nutzer vollstaendige Zugangsdaten im Profil, traegt
+    der Absender den Zugang (``absender.smtp``), und `send_email` versendet
+    ueber dieses Postfach. Die Zugangsdaten kommen aus der Datenbank (ueber
+    die ID) - ``current_user`` traegt sie nicht. Sonst Weg A/B wie bisher.
+    """
+    from services.email_service import email_service
+    from .postfach import server_aus, zugang_des_nutzers
+    firma = await db.company_settings.find_one(
+        {}, {"_id": 0, "company_name": 1, "smtp_host": 1, "smtp_port": 1}) or {}
+    nutzer_id = nutzer.get("id") if isinstance(nutzer, dict) else getattr(nutzer, "id", None)
+    server = server_aus(firma)
+    zugang, adresse = (await zugang_des_nutzers(db, nutzer_id, server)
+                       if server is not None else (None, None))
+    if zugang is not None:
+        smtp = absender_smtp(nutzer, firma.get("company_name"), zugang, adresse)
+        if smtp is not None:
+            return smtp
+    return absender_fuer(nutzer, firma.get("company_name"), email_service.sender_email)
+
+
+def absender_anzeige(absender: Absender | None) -> dict | None:
+    """Fuer Vorschau und Versand-Dialog: „Von“ und „Antwort an“."""
+    if absender is None:
+        return None
+    return {"from": absender.from_kopf, "reply_to": absender.reply_to}
+
+
 async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
                         empfaenger: str, herkunft: str, betreff: str,
                         anhaenge, nutzer_id: str,
                         kunde_id: str = None, lieferant_id: str = None,
-                        versand_id: str = None, mitempfaenger=()) -> dict:
+                        versand_id: str = None, mitempfaenger=(),
+                        absender: Absender | None = None) -> dict:
     """Einen **gelungenen** Versand festhalten.
 
     Aufgerufen wird das erst nach ``assert_mail_versendet`` - ein Eintrag im
@@ -390,6 +430,14 @@ async def protokolliere(db, *, belegart: str, beleg_id: str, belegnummer: str,
         "attachments": [str(a.get("filename") or "") for a in (anhaenge or [])
                         if isinstance(a, dict)],
         "sent_by": nutzer_id,
+        # Die tatsaechlich benutzte Absenderangabe (seit 2026-11-26, CLAUDE.md
+        # 5.9a): technische Adresse und Antwortadresse des Mitarbeiters.
+        "sender_address": absender.adresse if absender else None,
+        "reply_to": absender.reply_to if absender else None,
+        # Der Versandweg (seit 2026-12-01): "smtp" = ueber das eigene Postfach
+        # des Mitarbeiters, sonst "resend". Vom Zugang selbst steht nichts
+        # im Protokoll ausser der Adresse oben.
+        "versandweg": "smtp" if absender is not None and absender.smtp is not None else "resend",
         "sent_at": datetime.now(timezone.utc),
         "customer_id": kunde_id,
         "supplier_id": lieferant_id,

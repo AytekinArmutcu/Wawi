@@ -12,18 +12,20 @@ import logging
 from pymongo import ReturnDocument
 
 from models import User
+from utils.format import masse_text
 from utils.laufzettel import etiketten_text
 from utils.liefertermine import termine_bei_kw_verschiebung
 from utils.mengentoleranz import toleranz as mengentoleranz
 from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.sammelbestellung import quelle_der_bestellposition
 from .helpers import (
-    as_ids, laufzettel_zu_angebot, rechnungsangaben,
+    as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
-    find_confirmation_for_order, assert_mail_versendet, as_id, optional_id,
-    belegfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
-    protokolliere, pruefe_empfaenger,
+    ab_zur_bestellposition, assert_mail_versendet, as_id, optional_id,
+    fracht_sperre, rechnungsfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
+    protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
     projektnummer_der_anfrage, zahlungsziel_tage, ohne_wareneingang,
@@ -244,6 +246,40 @@ async def get_incoming_weeks(
     return result
 
 
+async def _kw_wunsch(db, quote_id, cache: dict):
+    """Der KW-Wunsch aus dem Laufzettel eines Angebots (``None`` ohne)."""
+    if not quote_id:
+        return None
+    if ("kw", quote_id) not in cache:
+        sheet = await db.running_sheets.find_one(
+            {"quote_id": quote_id}, {"_id": 0, "calendar_week_request": 1})
+        cache[("kw", quote_id)] = (sheet or {}).get("calendar_week_request")
+    return cache[("kw", quote_id)]
+
+
+async def _kunden_kontakt(db, customer_id, cache: dict) -> tuple:
+    """``(E-Mail, Kontakt)`` fuer die Abweichungs-Mail an einen Kunden: der
+    Hauptansprechpartner mit Adresse, sonst die AB-Adresse und der
+    Ansprechpartner des Stamms."""
+    if not customer_id:
+        return None, None
+    if ("kunde", customer_id) not in cache:
+        customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
+        customer_email = customer_contact = None
+        if customer:
+            for c in customer.get("contacts", []):
+                if c.get("is_primary") and c.get("email"):
+                    customer_email = c["email"]
+                    customer_contact = f"{c.get('first_name', '')} {c.get('last_name', '')}".strip()
+                    break
+            if not customer_email:
+                customer_email = customer.get("email_order_confirmation")
+            if not customer_contact:
+                customer_contact = customer.get("contact_person")
+        cache[("kunde", customer_id)] = (customer_email, customer_contact)
+    return cache[("kunde", customer_id)]
+
+
 @router.get("/warehouse/incoming/items")
 async def get_incoming_items(
     supplier_id: Optional[str] = None,
@@ -271,6 +307,8 @@ async def get_incoming_items(
                                   zweck="Der Wareneingang")
 
     items = []
+    quellen_cache: dict = {}
+    kunden_cache: dict = {}
     for order in orders:
         o_week = order.get("delivery_week")
         o_year = order.get("delivery_year")
@@ -296,33 +334,18 @@ async def get_incoming_items(
                 if o_week is not None and o_year is not None:
                     continue
         
-        # Look up running sheet KW-Wunsch via quote_id
-        quote_id = order.get("sales_quote_id") or order.get("quote_id")
-        kw_wish = None
-        if quote_id:
-            running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0, "calendar_week_request": 1})
-            if running_sheet:
-                kw_wish = running_sheet.get("calendar_week_request")
-        
-        # Get customer contact for emails
-        customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
-        customer_email = None
-        customer_contact = None
-        if customer:
-            for c in customer.get("contacts", []):
-                if c.get("is_primary") and c.get("email"):
-                    customer_email = c["email"]
-                    customer_contact = f"{c.get('first_name', '')} {c.get('last_name', '')}".strip()
-                    break
-            if not customer_email:
-                customer_email = customer.get("email_order_confirmation")
-            if not customer_contact:
-                customer_contact = customer.get("contact_person")
-        
         for idx, item in enumerate(order.get("items", [])):
             # Only show items that were sent from Produktionsplan
             if not item.get("ready_for_incoming"):
                 continue
+
+            # Kunde, Kontakt fuer die Abweichungs-Mail und KW-Wunsch **der
+            # Position**: in einer Sammelbestellung die ihrer Quelle, nicht
+            # der des Kopfes (seit 2026-11-26, CLAUDE.md 5.1c).
+            herkunft = await quelle_der_bestellposition(db, order, item, quellen_cache)
+            kw_wish = await _kw_wunsch(db, herkunft["quote_id"], kunden_cache)
+            customer_email, customer_contact = await _kunden_kontakt(
+                db, herkunft["customer_id"], kunden_cache)
             
             # Soll-Menge = delivered_quantity from Produktionsplan
             # (Fallback auf Bestellmenge, falls im Produktionsplan noch nichts eingetragen wurde)
@@ -333,10 +356,10 @@ async def get_incoming_items(
             tolerance = check_tolerance(expected_qty, received_qty) if received_qty > 0 else None
             
             # Build dimension string
-            dims = ""
-            w, l = item.get("width"), item.get("length")
-            if w or l:
-                dims = f"{w or '-'} x {l or '-'} mm"
+            # Wie `sample_service.build_dimensions`: ohne Laenge "Breite 400 mm",
+            # kein Strich als Ersatz (seit 2026-11-26), Zahlen roh wie bisher.
+            dims = masse_text(item.get("width"), item.get("length"), zahl=str)
+            if dims:
                 extras = []
                 if item.get("header_size"): extras.append(f"H {item['header_size']}")
                 if item.get("bottom_fold"): extras.append(f"BF {item['bottom_fold']}")
@@ -361,8 +384,8 @@ async def get_incoming_items(
                 "sample_quantity": item.get("sample_quantity", 0) or 0,
                 "original_order_quantity": item.get("quantity", 0),
                 "tolerance": tolerance,
-                "customer_id": order.get("customer_id"),
-                "customer_name": order.get("customer_name"),
+                "customer_id": herkunft["customer_id"],
+                "customer_name": herkunft["customer_name"],
                 "customer_email": customer_email,
                 "customer_contact": customer_contact,
                 "delivery_week": o_week,
@@ -571,16 +594,24 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
         })
 
         if not existing_packing:
-            quote_id = order.get("sales_quote_id") or order.get("quote_id")
+            # Kunde, Angebot und Laufzettel **der Position** - in einer
+            # Sammelbestellung die ihrer Quelle (seit 2026-11-26, CLAUDE.md
+            # 5.1c). Vorher lief die Ware aller Kunden unter dem ersten, mit
+            # dessen Etiketten und Palette; eine Lager-Nachbestellung kam nie
+            # im Lagerbestand an.
+            herkunft = await quelle_der_bestellposition(db, order, item)
+            quote_id = herkunft["quote_id"]
             running_sheet = None
             if quote_id:
                 running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
 
-            customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
+            customer = await db.customers.find_one({"id": herkunft["customer_id"]}, {"_id": 0})
             # Über die Bestellung, sonst über das Angebot: eine direkt aus dem
             # Angebot erzeugte AB trägt keine `purchase_order_id` und bliebe
-            # sonst unsichtbar (`helpers/confirmations.py`).
-            confirmation = await find_confirmation_for_order(db, order)
+            # sonst unsichtbar (`helpers/confirmations.py`). Je Position: in
+            # einer Sammelbestellung hat jedes Angebot seine eigene AB
+            # (seit 2026-11-26, `ab_zur_bestellposition`).
+            confirmation = await ab_zur_bestellposition(db, order, item)
 
             # Determine anonymous flag from customer or running sheet
             is_anonymous = False
@@ -606,9 +637,9 @@ async def send_to_logistics(data: dict = Body(...), current_user: User = Depends
                 "confirmation_number": confirmation.get("confirmation_number") if confirmation else None,
                 "running_sheet_id": running_sheet.get("id") if running_sheet else None,
                 "quote_id": quote_id,
-                "customer_id": order.get("customer_id"),
+                "customer_id": herkunft["customer_id"],
                 "customer_number": customer.get("customer_number") if customer else None,
-                "customer_name": order.get("customer_name"),
+                "customer_name": herkunft["customer_name"],
                 "article_id": item.get("article_id"),
                 "article_name": item.get("article_name"),
                 "variant_id": item.get("variant_id"),
@@ -821,6 +852,8 @@ async def preview_deviation_email(data: dict = Body(...), current_user: User = D
         "sign_off": texts["sign_off"],
         "company_name": company_name,
         "language": language,
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
     }
 
 
@@ -936,9 +969,13 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # belegt das Feld mit `customer_email` vor (CLAUDE.md 5.5). Der Lieferant
     # steht deshalb bewusst nicht in der Positivliste: was er von einer
     # Unterlieferung erfaehrt, entscheidet der Einkauf ueber die Bestellung,
-    # nicht der Wareneingang ueber diesen Endpunkt.
+    # nicht der Wareneingang ueber diesen Endpunkt. Der Kunde ist der **der
+    # Position** - in einer Sammelbestellung der ihrer Quelle (seit
+    # 2026-11-26, CLAUDE.md 5.5): jeder betroffene Kunde bekommt seine Mail.
+    kunde_der_position = (await quelle_der_bestellposition(
+        db, order, (order.get("items") or [])[idx]))["customer_id"]
     herkunft = await pruefe_empfaenger(
-        db, to_email, current_user, kunden_ids=(order.get("customer_id"),))
+        db, to_email, current_user, kunden_ids=(kunde_der_position,))
 
     # Bremse und Wiederholungsschutz, vor dem Rendern (AUDIT.md #94). Der
     # Schluessel traegt die Position: zwei Abweichungen derselben Bestellung
@@ -958,7 +995,10 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     html = f"""<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
     <body style="font-family:Arial,sans-serif;font-size:14px;color:#333;">{body}</body></html>"""
 
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=to_email,
         subject=subject,
         html_content=html
@@ -970,10 +1010,10 @@ async def send_deviation_email(data: dict = Body(...), current_user: User = Depe
     # Steht im Versandprotokoll der **Bestellung**: dort sucht sie, wer
     # nachvollziehen will, was zu diesem Auftrag hinausgegangen ist.
     await protokolliere(
-        db, belegart="purchase_order", beleg_id=order_id,
+        db, absender=absender, belegart="purchase_order", beleg_id=order_id,
         belegnummer=order.get("order_number"), empfaenger=to_email,
         herkunft=herkunft, betreff=subject, anhaenge=None,
-        nutzer_id=current_user.id, kunde_id=order.get("customer_id"))
+        nutzer_id=current_user.id, kunde_id=kunde_der_position)
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {
@@ -1029,7 +1069,13 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # Altbestand ohne Nummer zieht hier eine - nach allen Pruefungen, damit
     # eine Absage keine Luecke hinterlaesst - und traegt sie bedingt an der
     # Ursprungsbestellung nach.
-    project_number = await projektnummer_der_anfrage(db, order, sammlung="purchase_orders")
+    # **Kunde und Auftrag der Position** (seit 2026-11-26, Entscheidung des
+    # Betreibers): in einer Sammelbestellung die ihrer Quelle. Vorher wurde
+    # die Nachproduktion einer B-Position eine Bestellung von A mit A's
+    # Angebot - und haengte sich beim "Bestellt" an A's AB.
+    herkunft = await quelle_der_bestellposition(db, order, original_item)
+    project_number = await projektnummer_der_anfrage(db, herkunft["bestellung"],
+                                                     sammlung="purchase_orders")
 
     # Die Ursprungsposition ohne ihren Wareneingang (Teillieferungen,
     # Ist-Menge, Muster, an die Logistik, Abweichungsmail): bis 2026-10-21
@@ -1037,9 +1083,15 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
     # weitergegeben da, und `send-to-logistics` lehnte sie ab.
     # **Ohne Klischee** (Entscheidung des Betreibers, 2026-10-21): die
     # Druckplatten gibt es schon, eine Nachproduktion berechnet sie nicht
-    # erneut - keine Klischeezeile auf Bestellung und PDF.
+    # erneut - keine Klischeezeile auf Bestellung und PDF. Deshalb auch kein
+    # Hinweis "Klischee EK pruefen" der Ursprungsposition (CLAUDE.md 5.4).
     reorder_item = {**ohne_wareneingang(original_item), "id": str(uuid.uuid4()),
-                    "quantity": reorder_qty, "cliche_costs": None}
+                    "quantity": reorder_qty, "cliche_costs": None,
+                    "cliche_ek_pruefen": None}
+    # Keine Sammelposition mehr: die Nachproduktion ist eine Bestellung ihres
+    # Kunden, ohne Quellverweis.
+    for feld in ("source_order_number", "source_customer_id", "source_customer_name"):
+        reorder_item.pop(feld, None)
     # Betrag aus dem **Einkaufspreis** je 1.000 wie bei jedem Erzeuger einer
     # Bestellung (CLAUDE.md 5.5, 5.5g). Bis 2026-10-21 stand hier
     # `unit_price` - der VK je Stueck.
@@ -1051,10 +1103,11 @@ async def create_reorder(data: dict = Body(...), current_user: User = Depends(ge
         "order_number": new_order_number,
         "parent_order_number": original_order_number,
         "project_number": project_number,
-        "sales_quote_id": order.get("sales_quote_id"),
-        "quote_number": order.get("quote_number"),
-        "customer_id": order.get("customer_id"),
-        "customer_name": order.get("customer_name"),
+        "sales_quote_id": herkunft["quote_id"],
+        "quote_number": (herkunft["bestellung"].get("quote_number")
+                         if herkunft["quote_id"] else None),
+        "customer_id": herkunft["customer_id"],
+        "customer_name": herkunft["customer_name"],
         "supplier_id": order.get("supplier_id"),
         "supplier_name": order.get("supplier_name"),
         "folder_id": order.get("folder_id"),
@@ -1114,17 +1167,19 @@ async def shift_item_week(data: dict = Body(...), current_user: User = Depends(g
     if reason:
         note += f" - {reason}"
     
-    existing_notes = order.get("notes") or ""
-    if existing_notes:
-        updated_notes = f"{existing_notes}\n[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
-    else:
-        updated_notes = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
-    
+    # Der Vermerk geht in die **internen** Notizen der Bestellung (seit
+    # 2026-11-25). Vorher stand er in `notes` - und damit auf dem Bestell-PDF
+    # und in der Mail an den Lieferanten, samt Grund. Das Format bleibt,
+    # `scripts/migrate_kw_verschiebung_notizen` erkennt Altbestand daran.
+    zeile = f"[{datetime.now(timezone.utc).strftime('%d.%m.%Y')}] {note}"
+    existing_notes = order.get("internal_notes") or ""
+    updated_notes = f"{existing_notes}\n{zeile}" if existing_notes else zeile
+
     await db.purchase_orders.update_one(
         {"id": order_id},
         {"$set": {
             **termine,
-            "notes": updated_notes,
+            "internal_notes": updated_notes,
             "updated_at": datetime.now(timezone.utc).isoformat()
         }}
     )
@@ -1821,68 +1876,83 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     # Frachtsatz.** Am Frachtsatz steht, was der Spediteur kostet; berechnet
     # wird dem Kunden, was mit ihm vereinbart wurde (CLAUDE.md 5.6b). Die
     # beiden auseinanderzuhalten ist der Unterschied zwischen Marge und
-    # Selbstkostenpreis.
-    fracht_kosten = await belegfracht(db, oc)
+    # Selbstkostenpreis. Und **nur auf der ersten Rechnung des Auftrags**
+    # (`rechnungsfracht`, seit 2026-11-26): pruefen und anlegen geschehen
+    # unter der Sperre je AB, sonst berechneten zwei gleichzeitig abgeholte
+    # Lieferungen beide die Fracht. Wer die Sperre nicht bekommt, schreibt 0.
+    async with fracht_sperre(db, oc_id if oc else None) as gesperrt:
+        fracht_kosten, _schon = await rechnungsfracht(db, oc)
+        if not gesperrt:
+            fracht_kosten = 0.0
     
-    # Calculate totals
-    # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
-    # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
-    # PDF, das ueber `document_totals` rechnet.
-    subtotal, tax_amount, total, _gruppen = document_totals(
-        invoice_items, customer, await load_cliche_multipliers(db),
-        transport_costs=fracht_kosten)
+        # Calculate totals
+        # Steuerfall aus dem Kunden, nicht pauschal 19 % (AUDIT.md #17) - sonst
+        # traegt die automatisch erzeugte Rechnung andere Summen als ihr eigenes
+        # PDF, das ueber `document_totals` rechnet.
+        subtotal, tax_amount, total, _gruppen = document_totals(
+            invoice_items, customer, await load_cliche_multipliers(db),
+            transport_costs=fracht_kosten)
     
-    # Payment terms from customer. Die Tage aus derselben Tabelle wie
-    # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
-    # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
-    zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
-    payment_days = zahlungsziel_tage(zahlungsziel)
+        # Payment terms from customer. Die Tage aus derselben Tabelle wie
+        # `calculate_due_date` (`helpers.zahlungsziel_tage`, seit 2026-10-21 samt
+        # Vorkasse = 0 Tage); vorher stand hier eine eigene Liste.
+        zahlungsziel = (customer or {}).get("payment_terms") or "net_30"
+        payment_days = zahlungsziel_tage(zahlungsziel)
     
-    invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
-    invoice_id = str(uuid.uuid4())
-    now_str = datetime.now(timezone.utc).isoformat()
+        invoice_number = await generate_invoice_number(InvoiceType.OUTGOING)
+        invoice_id = str(uuid.uuid4())
+        # **Echte Daten, kein ISO-Text** (seit 2026-11-10, CLAUDE.md 5.10): das
+        # Mahnwesen und die Dashboard-Kachel filtern `due_date` per `$lt` gegen ein
+        # datetime, und MongoDB vergleicht Text nie mit einem Datum. Bis dahin
+        # tauchte keine automatische Rechnung je in Ueberfaelligenliste, Mahnlauf
+        # oder Kachel auf - alle anderen Erzeuger schreiben ueber `Invoice(...)`
+        # schon immer ein datetime. Altbestand: `scripts/migrate_rechnungsdaten`.
+        jetzt = datetime.now(timezone.utc)
+
+        # Due date
+        from datetime import timedelta
+        due = jetzt + timedelta(days=payment_days)
+
+        laufzettel = await laufzettel_zu_angebot(db, quote_id)
+        invoice_doc = {
+            "id": invoice_id,
+            "invoice_number": invoice_number,
+            "invoice_type": "outgoing",
+            "customer_id": customer_id,
+            "customer_name": customer_name,
+            "order_confirmation_id": oc_id,
+            "order_confirmation_number": oc.get("confirmation_number") if oc else None,
+            "sales_quote_id": quote_id,
+            "quote_number": oc.get("quote_number") if oc else None,
+            "order_number": oc.get("order_number") if oc else None,
+            "freight_id": freight.get("id"),
+            "delivery_note_id": freight.get("delivery_note_id"),
+            "items": invoice_items,
+            "status": "draft",
+            # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
+            # der Wert, den `Invoice` fuehrt. Stand nur der erste im Dokument, gab
+            # das Modell beim Lesen die Vorgabe `net_30` zurueck - und die Rechnung
+            # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
+            "payment_terms": zahlungsziel,
+            "payment_terms_days": payment_days,
+            "transport_costs": fracht_kosten,
+            "transport_provider": (oc or {}).get("transport_provider"),
+            # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
+            # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
+            # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
+            # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
+            # CLAUDE.md 5.6f).
+            # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26).
+            **rechnungsangaben(laufzettel, customer, referenz=await kundenreferenz(
+                db, laufzettel, {"sales_quote_id": quote_id})),
+            "invoice_date": jetzt,
+            "due_date": due,
+            "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
+            "created_by": current_user.id,
+            "created_at": jetzt,
+            "updated_at": jetzt,
+        }
     
-    # Due date
-    from datetime import timedelta
-    due = datetime.now(timezone.utc) + timedelta(days=payment_days)
-    
-    invoice_doc = {
-        "id": invoice_id,
-        "invoice_number": invoice_number,
-        "invoice_type": "outgoing",
-        "customer_id": customer_id,
-        "customer_name": customer_name,
-        "order_confirmation_id": oc_id,
-        "order_confirmation_number": oc.get("confirmation_number") if oc else None,
-        "sales_quote_id": quote_id,
-        "quote_number": oc.get("quote_number") if oc else None,
-        "order_number": oc.get("order_number") if oc else None,
-        "freight_id": freight.get("id"),
-        "delivery_note_id": freight.get("delivery_note_id"),
-        "items": invoice_items,
-        "status": "draft",
-        # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
-        # der Wert, den `Invoice` fuehrt. Stand nur der erste im Dokument, gab
-        # das Modell beim Lesen die Vorgabe `net_30` zurueck - und die Rechnung
-        # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
-        "payment_terms": zahlungsziel,
-        "payment_terms_days": payment_days,
-        "transport_costs": fracht_kosten,
-        "transport_provider": (oc or {}).get("transport_provider"),
-        # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
-        # des Angebots, wie in beiden Vorbelegungen (seit 2026-09-28; vorher
-        # fehlten sie auf jeder automatischen Rechnung). Seit 2026-10-22 auch
-        # die Referenz (`internal_reference` = Kundenreferenz des Laufzettels,
-        # CLAUDE.md 5.6f).
-        **rechnungsangaben(await laufzettel_zu_angebot(db, quote_id), customer),
-        "invoice_date": now_str,
-        "due_date": due.isoformat(),
-        "notes": f"{AUTO_RECHNUNGS_NOTIZ} (Fracht: {freight.get('freight_number', '-')})",
-        "created_by": current_user.id,
-        "created_at": datetime.now(timezone.utc),
-        "updated_at": now_str,
-    }
-    
-    await db.invoices.insert_one(invoice_doc)
+        await db.invoices.insert_one(invoice_doc)
 
     return invoice_id, invoice_number, ohne_preis

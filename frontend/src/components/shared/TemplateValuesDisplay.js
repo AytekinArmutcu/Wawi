@@ -45,7 +45,7 @@ const TemplateValuesDisplay = ({
     if (!extra) return rendered;
     return (
       <>
-        {rendered} <span className="text-purple-600">{extra}</span>
+        {rendered} <span className="text-[#86154B]">{extra}</span>
       </>
     );
   };

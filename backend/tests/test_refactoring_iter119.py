@@ -23,6 +23,8 @@ import re
 import time
 import pytest
 import requests
+
+from _testdaten import api_oder_direkt
 from datetime import datetime
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "http://localhost:8001").rstrip("/")
@@ -516,8 +518,8 @@ class TestZZCleanup:
 
     def test_cleanup_oc(self, auth_headers):
         if TestSalesWorkflow.oc_id:
-            requests.delete(f"{BASE_URL}/api/order-confirmations/{TestSalesWorkflow.oc_id}",
-                            headers=auth_headers, timeout=10)
+            api_oder_direkt(requests.delete(f"{BASE_URL}/api/order-confirmations/{TestSalesWorkflow.oc_id}",
+                            headers=auth_headers, timeout=10), "order_confirmations", TestSalesWorkflow.oc_id)
 
     def test_cleanup_customer(self, auth_headers):
         if TestCustomerCRUD.created_id:

@@ -1,13 +1,21 @@
 import { useState, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 
-import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
 import { validierungstext } from '../../../utils/apiClient';
 import { ladefehler } from '../../../utils/ladefehler';
-import { getDefaultCreatorFilters, matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { matchesCreatorFilter } from '../../shared/CreatorFilter';
+import { anzeigeWort } from '../../shared/belegStatus';
+import { useVorgaenge } from '../../shared/useVorgaenge';
+import { useOrdner } from '../../shared/ordner/useOrdner';
+import { useCreatorFilters } from '../../shared/useCreatorFilters';
+import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
 import { positionenZumSpeichern, staffelnFuersFormular } from './positionenZumSpeichern';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
+import { kundenName } from '../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../utils/produktAuswahl';
 /**
  * Anzeigename eines Kunden.
  *
@@ -17,11 +25,13 @@ import { createPropertyResolver } from '../../../utils/propertyResolver';
  * optisch: `POST /purchase-inquiries` leitet `customer_name` serverseitig aus
  * dem Kundenstamm ab (`routes/purchase.py`), gespeichert war also immer das
  * Richtige.
+ *
+ * Seit 2026-11-24 über `utils/kundenAuswahl.kundenName`, die eine Stelle für
+ * den Namen; hier nur der Rückfall auf die Nummer.
  */
 export const customerLabel = (c) => {
   if (!c) return '';
-  const person = `${c.first_name || ''} ${c.last_name || ''}`.trim();
-  return c.company || person || c.customer_number || 'Unbenannter Kunde';
+  return kundenName(c) || c.customer_number || 'Unbenannter Kunde';
 };
 
 function createEmptyPosition(positionNumber) {
@@ -45,38 +55,37 @@ function createEmptyPosition(positionNumber) {
 
 export default function usePurchaseInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const location = useLocation();
 
   const [inquiries, setInquiries] = useState([]);
-  const [customers, setCustomers] = useState([]);
-  const [articles, setArticles] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10);
+  // die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
-  const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [productSettings, setProductSettings] = useState(null);
   const [productTemplates, setProductTemplates] = useState([]);
 
-  // Folder
-  const [folderName, setFolderName] = useState('');
-  const [folderColor, setFolderColor] = useState('#3B82F6');
-  const [folderIsPublic, setFolderIsPublic] = useState(false);
-  const [showFolderModal, setShowFolderModal] = useState(false);
-  const [selectedFolder, setSelectedFolder] = useState('all');
-
   // Search & Filter
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter (Mehrfachauswahl), Vorbelegung = nur eigene Anfragen
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Form
   const [selectedCustomer, setSelectedCustomer] = useState('');
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
+  // Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md §5.1d).
+  const [internalNotes, setInternalNotes] = useState('');
   const [editingInquiryId, setEditingInquiryId] = useState(null);
   // Gesetzt, wenn das Formular aus „Nachbestellen" heraus geöffnet wurde.
   // Der Empfänger steht dann fest (das eigene Lager) und ist nicht wählbar —
@@ -88,6 +97,9 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const [variantSearchTerms, setVariantSearchTerms] = useState({});
   const [showArticleDropdown, setShowArticleDropdown] = useState({});
   const [showVariantDropdown, setShowVariantDropdown] = useState({});
+  // Höchstens eine Suchliste offen, über alle Positionen: wer ein Suchfeld
+  // betritt, schließt zuerst alle (wie useSalesInquiries.schliesseAlleListen).
+  const schliesseAlleListen = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); };
 
   useEffect(() => {
     fetchData();
@@ -96,26 +108,23 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     if (editId) loadInquiryForEdit(editId);
     const stockArticleId = params.get('stock_article');
     if (stockArticleId) loadStockArticleForReorder(stockArticleId);
-    const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [location.search]);
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, templatesRes] = await Promise.all([
-        apiClient.get('/purchase-inquiries'), apiClient.get('/customers'),
-        apiClient.get('/articles'), apiClient.get('/suppliers'),
-        apiClient.get('/purchase-folders'),
+      const [inquiriesRes, suppliersRes, settingsRes, templatesRes] = await Promise.all([
+        apiClient.get('/purchase-inquiries'),
+        apiClient.get('/suppliers'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-        apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
-      setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
-      setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
-      setFolders(foldersRes.data); setProductSettings(settingsRes.data);
-      setUsers(usersRes.data);
+      setSuppliers(suppliersRes.data);
+      setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
     } catch (error) { console.error('Error loading data:', error); }
     finally { setLoading(false); }
@@ -129,6 +138,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setSelectedCustomer(inquiry.customer_id);
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       setNotes(inquiry.notes || '');
+      setInternalNotes(inquiry.internal_notes || '');
       const loaded = inquiry.items.map((item, i) => ({
         ...createEmptyPosition(i + 1), ...item, position_number: item.position_number || i + 1,
         staffed_prices: staffelnFuersFormular(item),
@@ -148,26 +158,35 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
    * wieder im Lagerbestand landet (CLAUDE.md §5.5a). Ein Abbruch hinterlässt so
    * weder eine Anfrage noch eine Lücke im Nummernkreis — dieselbe Begründung
    * wie beim Duplizieren eines Angebots.
+   *
+   * Den Lager-Kunden holt `GET /customers/internal-warehouse` gezielt (seit
+   * 2026-11-24). Vorher wurde er in `GET /customers` gesucht; die Liste
+   * liefert höchstens 2.000 Kunden, neueste zuerst, und bei einem großen
+   * Stamm fiel er heraus — der Knopf meldete dann „Kein Lager-Kunde".
+   *
+   * Der Artikel kommt seit 2026-11-24 über `ladeArtikel` (ein Artikel statt
+   * aller Produkte samt Artikel, CLAUDE.md §5.10).
    */
   const loadStockArticleForReorder = async (stockArticleId) => {
     try {
-      const [stockRes, customersRes, articlesRes] = await Promise.all([
+      const [stockRes, warehouseRes] = await Promise.all([
         apiClient.get('/stock-articles'),
-        apiClient.get('/customers'),
-        apiClient.get('/articles'),
+        apiClient.get('/customers/internal-warehouse'),
       ]);
       const stockArticle = (stockRes.data || []).find((sa) => sa.id === stockArticleId);
       if (!stockArticle) {
         toast({ title: 'Lagerware nicht gefunden', description: 'Sie wurde inzwischen entfernt.', variant: 'destructive' });
         return;
       }
-      const warehouse = (customersRes.data || []).find((c) => c.is_internal_warehouse);
+      const warehouse = warehouseRes.data;
       if (!warehouse) {
         toast({ title: 'Kein Lager-Kunde', description: 'Der Lager-Kunde konnte nicht ermittelt werden.', variant: 'destructive' });
         return;
       }
-      const article = (articlesRes.data || []).find((a) => a.id === stockArticle.article_id);
-      const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+      // Ohne Variante oder gelöscht: `null`, die Position trägt dann nur den Stammsatz.
+      const artikel = await ladeArtikel(apiClient, stockArticle.variant_id);
+      const article = artikel?.article || null;
+      const variant = artikel?.variant || null;
 
       const position = {
         ...createEmptyPosition(1),
@@ -201,7 +220,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
 
       setEditingInquiryId(null);
       setSelectedCustomer(warehouse.id);
-      setReorderStockArticle({ ...stockArticle, customer_name: warehouse.company });
+      setReorderStockArticle({ ...stockArticle, customer_name: customerLabel(warehouse) });
       setPositions([position]);
       setNotes(`Nachbestellung Lagerware: ${position.article_name}`);
       setArticleSearchTerms({ 0: position.article_name });
@@ -209,31 +228,6 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
       setShowForm(true);
     } catch {
       toast({ title: 'Fehler', description: 'Nachbestellung konnte nicht vorbereitet werden', variant: 'destructive' });
-    }
-  };
-
-  // Folder CRUD
-  const createFolder = async () => {
-    if (!folderName.trim()) {
-      toast({ title: 'Name fehlt', description: 'Bitte einen Ordner-Namen eingeben', variant: 'destructive' });
-      return;
-    }
-    try {
-      await apiClient.post('/purchase-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
-      toast({ title: 'Erfolg', description: 'Ordner erfolgreich erstellt' });
-      setFolderName(''); setFolderColor('#3B82F6'); setFolderIsPublic(false); setShowFolderModal(false); fetchData();
-    } catch { toast({ title: 'Fehler', description: 'Ordner konnte nicht erstellt werden', variant: 'destructive' }); }
-  };
-  const deleteFolder = async (folderId) => {
-    if (!(await confirm('Ordner wirklich löschen?'))) return;
-    try { await apiClient.delete(`/purchase-folders/${folderId}`); toast({ title: 'Erfolg', description: 'Ordner erfolgreich gelöscht' }); fetchData(); }
-    catch { toast({ title: 'Fehler', description: 'Ordner konnte nicht gelöscht werden', variant: 'destructive' }); }
-  };
-  const assignToFolder = async (inquiryId, folderId) => {
-    try { await apiClient.put(`/purchase-inquiries/${inquiryId}`, { folder_id: folderId }); fetchData(); }
-    catch (e) {
-      console.error('Ordner-Zuweisung fehlgeschlagen:', e);
-      toast({ title: "Fehler", description: e.response?.data?.detail || "Ordner konnte nicht zugewiesen werden", variant: "destructive" });
     }
   };
 
@@ -285,6 +279,8 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
         article_name: article.name,
         variant_id: '',
         variant_number: '',
+        // Der Verbund gehört zum Artikel des alten Produkts (seit 2026-11-25).
+        compound_materials: [],
         template_id: tpl?.id || null,
         template_version: tpl?.version || null,
         template_values: defaults,
@@ -335,7 +331,7 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
     // angeglichen (`positionenZumSpeichern`).
     const resolveProperty = productSettings ? createPropertyResolver(productSettings) : undefined;
     const items = positionenZumSpeichern(positions, resolveProperty);
-    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer), folder_id: selectedFolderForNewInquiry || null, items, notes, status: 'pending' };
+    const data = { customer_id: selectedCustomer, customer_name: customerLabel(customer) || reorderStockArticle?.customer_name || '', folder_id: selectedFolderForNewInquiry || null, items, notes, internal_notes: internalNotes || null, status: 'pending' };
     try {
       if (editingInquiryId) { await apiClient.put(`/purchase-inquiries/${editingInquiryId}`, data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage aktualisiert' }); }
       else { await apiClient.post('/purchase-inquiries', data); toast({ title: 'Erfolg', description: 'Einkaufsanfrage erstellt' }); }
@@ -355,51 +351,52 @@ export default function usePurchaseInquiries({ apiClient, toast }) {
   const resetForm = () => {
     setShowForm(false); setEditingInquiryId(null); setSelectedCustomer('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
+    setNotes(''); setInternalNotes(''); setArticleSearchTerms({}); setVariantSearchTerms({});
     setReorderStockArticle(null);
     navigate('/purchase/inquiries', { replace: true });
   };
 
   // Derived
-  const filteredInquiries = inquiries.filter(i => {
-    const folderMatch = selectedFolder === 'all' ? true : selectedFolder === 'none' ? !i.folder_id : i.folder_id === selectedFolder;
-    const searchMatch = !searchTerm || i.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) || i.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) || i.sales_inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase());
-    const statusMatch = statusFilter === 'all' || i.status === statusFilter;
+  // Vorgangsstand für die **ungefilterte** Liste - ein Aufruf je Übersicht;
+  // Filter, Optionen und Tabelle nehmen dieselbe Karte.
+  const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
+  // Alle Filter außer Suche und Ordner - darüber zählen die Ordner-Chips.
+  const ohneSuche = inquiries.filter(i => {
+    // Gefiltert wird über das Wort der Pille (`belegStatus.belegAnzeige`).
+    const statusMatch = statusFilter === 'all'
+      || anzeigeWort(vorgaenge, i, 'Einkaufsanfrage') === statusFilter;
     const creatorMatch = matchesCreatorFilter(creatorFilters, i.created_by);
-    return folderMatch && searchMatch && statusMatch && creatorMatch;
+    return statusMatch && creatorMatch;
   });
-
-  const getUserShortName = (userId) => {
-    const user = users.find(u => u.id === userId);
-    if (!user) return '–';
-    const fn = (user.first_name || '').trim();
-    const ln = (user.last_name || '').trim();
-    if (fn && ln) return (fn.substring(0, 2) + ln.substring(0, 1)).toUpperCase();
-    if (fn) return fn.substring(0, 3).toUpperCase();
-    return (user.email || '').split('@')[0].substring(0, 3).toUpperCase();
-  };
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  const ordner = useOrdner({
+    pfad: 'purchase-folders', apiClient, toast, belege: inquiries, zaehlBelege: ohneSuche, vorgaenge,
+    suchbegriff: searchTerm, nachLaden: fetchData,
+  });
+  const vorgefiltert = ohneSuche.filter(i => !searchTerm || i.inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()) || i.customer_name?.toLowerCase().includes(searchTerm.toLowerCase()) || i.sales_inquiry_number?.toLowerCase().includes(searchTerm.toLowerCase()));
+  // Der Ordner zuletzt: nach dem wirksamen Ordner, mit Ausblenden (`ordnerRegel`).
+  const { sichtbar: filteredInquiries, ausgeblendet } = ordner.filtern(vorgefiltert);
 
   return {
-    inquiries, customers, articles, suppliers, folders, users, loading,
+    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, users, loading,
+    // Die Ordner lädt `useOrdner`; `folders` bleibt für das Ordnerfeld des Formulars.
+    folders: ordner.ordner, ordner, ausgeblendet,
     showForm, setShowForm, productSettings, productTemplates,
-    folderName, setFolderName, folderColor, setFolderColor,
-    folderIsPublic, setFolderIsPublic,
-    showFolderModal, setShowFolderModal, selectedFolder, setSelectedFolder,
     searchTerm, setSearchTerm, statusFilter, setStatusFilter,
     creatorFilters, setCreatorFilters,
     selectedCustomer, setSelectedCustomer,
     selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId, reorderStockArticle,
+    positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, reorderStockArticle,
     articleSearchTerms, setArticleSearchTerms,
     variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown,
     showVariantDropdown, setShowVariantDropdown,
-    filteredInquiries,
-    createFolder, deleteFolder, assignToFolder,
+    schliesseAlleListen,
+    filteredInquiries, vorgaenge,
     addPosition, removePosition, updatePosition, updatePositionFields,
     selectArticle, selectVariant,
     setAttachments,
-    saveInquiry, resetForm, getUserShortName, navigate,
+    saveInquiry, resetForm, navigate,
     // für den Anhang-Upload in den Positionen
     apiClient, toast
   };

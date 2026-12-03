@@ -89,7 +89,7 @@ const SamplesPage = ({ apiClient }) => {
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900" data-testid="samples-page-title">Muster</h1>
           <p className="text-gray-600">

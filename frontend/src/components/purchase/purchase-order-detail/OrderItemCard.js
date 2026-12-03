@@ -1,5 +1,6 @@
+import { masseText } from '../../shared/masse';
 import React, { useEffect, useState } from 'react';
-import { Package, Sparkles, Warehouse } from 'lucide-react';
+import { AlertTriangle, Package, Sparkles, Warehouse } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
@@ -7,6 +8,20 @@ import AttachmentUploader from '../../shared/AttachmentUploader';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import DynamicFormRenderer from '../../shared/DynamicFormRenderer';
 import ClicheCostsDisplay from '../../shared/ClicheCostsDisplay';
+
+// Ist an dieser Position schon Ware erfasst? Dieselben Felder, mit denen der
+// Server die Spezifikation sperrt (`purchase._ware_an_der_position`,
+// CLAUDE.md §5.5d). Der Server prüft zusätzlich die Verpackungspositionen und
+// bleibt maßgeblich; hier geht es nur darum, die Felder gar nicht erst
+// anzubieten.
+const menge = (wert) => (parseFloat(wert) || 0) > 0;
+export const positionMitWare = (item) => Boolean(item && (
+  (Array.isArray(item.deliveries) && item.deliveries.length > 0)
+  || menge(item.delivered_quantity)
+  || menge(item.received_quantity)
+  || menge(item.sample_quantity)
+  || item.sent_to_logistics
+));
 
 const OrderItemCard = ({
   item,
@@ -23,6 +38,10 @@ const OrderItemCard = ({
   toast,
 }) => {
   const colorCountOptions = productSettings?.color_count_options || [];
+  // Lagerware (auch die Fehlmenge einer Lagerware) und Positionen mit Ware:
+  // die Spezifikation bleibt beim Bearbeiten nur lesbar (§5.5c, §5.5d).
+  const lagerware = Boolean(item.is_stock_item || item.is_stock_shortfall);
+  const specGesperrt = lagerware || positionMitWare(item);
 
   // Load product-template for dynamic form in edit mode
   const [template, setTemplate] = useState(null);
@@ -146,7 +165,7 @@ const OrderItemCard = ({
               </span>
             )}
             {item.decorated_number && (
-              <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
+              <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full">{item.decoration_name || item.decorated_number}</span>
             )}
             {item.source_order_number && (
               <span className="text-xs bg-gray-100 text-gray-600 px-2 py-0.5 rounded-full" title={`Ursprung: ${item.source_order_number}`}>
@@ -166,14 +185,29 @@ const OrderItemCard = ({
         </div>
         {!editing && (
           <Button variant="outline" size="sm" onClick={() => openDecorateModal(item, index)}
-            className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-purple-50 border-purple-300 text-purple-700' : ''}`}
+            className={`${item.decorations && Object.keys(item.decorations).length > 0 ? 'bg-[#86154B]/5 border-[#86154B]/30 text-[#86154B]' : ''}`}
             data-testid={`decorate-btn-${index}`}>
             <Sparkles className="h-3 w-3 mr-1" />Schmücken
-            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-purple-200 px-1 rounded">✓</span>}
+            {item.decorations && Object.keys(item.decorations).length > 0 && <span className="ml-1 text-xs bg-[#86154B]/20 px-1 rounded">✓</span>}
           </Button>
         )}
       </div>
       <div className="card-body space-y-4">
+        {/* Das Angebot berechnet dem Kunden Klischee, der Einkauf des
+            Lieferanten ist nicht bekannt (§5.4). Weg, sobald das Klischeefeld
+            geändert und gespeichert ist. */}
+        {(editing ? editItem?.cliche_ek_pruefen : item.cliche_ek_pruefen) && (
+          <div
+            className="flex items-start gap-2 bg-yellow-50 border border-yellow-200 text-yellow-800 rounded-lg p-2 text-xs"
+            data-testid={`cliche-ek-pruefen-${index}`}
+          >
+            <AlertTriangle className="h-3.5 w-3.5 mt-0.5 shrink-0" />
+            <span>
+              Klischee EK prüfen: Im Angebot sind Klischeekosten berechnet, der Einkaufsbetrag
+              des Lieferanten ist nicht bekannt. Bitte hier eintragen (0, wenn keine anfallen).
+            </span>
+          </div>
+        )}
         {/* Menge, Preis, Lieferzeit */}
         <div className="grid grid-cols-4 gap-4">
           <div>
@@ -294,7 +328,7 @@ const OrderItemCard = ({
             <p className="font-medium">
               {(() => {
                 const parts = [
-                  (item.width || item.length) ? `${item.width || '-'} x ${item.length || '-'} mm` : null,
+                  masseText(item.width, item.length) || null,
                   item.bottom_width ? `Breite u.: ${item.bottom_width}` : null,
                   item.bottom_fold ? `Bodenf.: ${item.bottom_fold}` : null,
                   item.header_size ? `Header: ${item.header_size}` : null,
@@ -313,16 +347,34 @@ const OrderItemCard = ({
         </div>
 
         {/* Specs section */}
-        {editing ? renderEditableSpecs() : (
+        {editing && !specGesperrt ? renderEditableSpecs() : (
           <div className="border-t pt-4">
             <div className="flex items-center justify-between mb-3">
               <h4 className="font-semibold text-gray-900 text-sm">Produktspezifikation</h4>
               {item.decorated_number && (
-                <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full flex items-center gap-1">
+                <span className="text-xs bg-[#86154B]/10 text-[#86154B] px-2 py-0.5 rounded-full flex items-center gap-1">
                   <Sparkles className="h-3 w-3" />{item.decoration_name || item.decorated_number}
                 </span>
               )}
             </div>
+            {editing && lagerware && (
+              <p className="text-xs text-gray-500 mb-2" data-testid={`spez-lagerware-${index}`}>
+                Lagerware: Spezifikation wird am Artikel gepflegt.
+              </p>
+            )}
+            {editing && !lagerware && (
+              <p className="text-xs text-gray-500 mb-2" data-testid={`spez-gesperrt-${index}`}>
+                Spezifikation gesperrt: zu dieser Position ist bereits Ware erfasst.
+              </p>
+            )}
+            {/* Das Gewicht gehört nicht zum Artikel (nicht im Fingerprint) und
+                bleibt deshalb auch bei gesperrter Spezifikation änderbar. */}
+            {editing && (
+              <div className="mb-3 max-w-[12rem]">
+                <label className="text-xs text-gray-500">Gewicht/1000 (kg)</label>
+                <Input type="number" step="0.1" value={editItem?.weight_per_1000 ?? ''} onChange={(e) => updateItem(index, 'weight_per_1000', e.target.value ? parseFloat(e.target.value) : null)} data-testid={`item-weight-${index}`} />
+              </div>
+            )}
             <div className="bg-gray-50 rounded-lg p-3">
               <ProductSpecDisplay item={item} resolveProperty={resolveProperty} decorations={item.decorations} />
             </div>

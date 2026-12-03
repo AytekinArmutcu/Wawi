@@ -91,6 +91,12 @@ services:
       # schicken. Erst setzen, wenn der Versand wirklich gezeigt werden soll.
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       SENDER_EMAIL: ${SENDER_EMAIL:-}
+      # Weg B des Absenders (CLAUDE.md 5.9a); leer = alle Mails von SENDER_EMAIL.
+      MAIL_FROM_DOMAINS: ${MAIL_FROM_DOMAINS:-}
+      # Eigenes Postfach der Mitarbeiter (SMTP, CLAUDE.md 5.9a): Schluessel fuer
+      # die gespeicherten Postfach-Passwoerter, `openssl rand -hex 32`. Leer =
+      # Funktion aus, alle Mails ueber Resend.
+      SMTP_SECRET_KEY: ${SMTP_SECRET_KEY:-}
       MAKE_TRANSPORT_WEBHOOK_URL: ${MAKE_TRANSPORT_WEBHOOK_URL:-}
       MAKE_PRICECALC_WEBHOOK_URL: ${MAKE_PRICECALC_WEBHOOK_URL:-}
       # Passwort der vier Demo-Zugaenge beim DB-Reset mit Demobestand

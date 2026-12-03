@@ -44,54 +44,101 @@ SAMMLUNGEN = {
 # Sucher
 # ---------------------------------------------------------------------------
 
-def _ist_text(wert: ast.AST) -> bool:
-    """`….isoformat()`, `str(…)` oder ein Name wie `now_str`/`jetzt_iso`."""
+def _ist_text(wert: ast.AST, textnamen=frozenset()) -> bool:
+    """`….isoformat()`, `str(…)`, ein Name wie `now_str`/`jetzt_iso` oder ein
+    Name, dem in derselben Funktion ein Text-Datum zugewiesen wurde
+    (`now = datetime.now(…).isoformat()`, seit 2026-11-24)."""
     if isinstance(wert, ast.Call):
         f = wert.func
         if isinstance(f, ast.Attribute) and f.attr in ("isoformat", "strftime"):
             return True
         if isinstance(f, ast.Name) and f.id == "str":
             return True
-    if isinstance(wert, ast.Name) and wert.id.endswith(("_str", "_iso")):
+    if isinstance(wert, ast.Name) and (wert.id.endswith(("_str", "_iso"))
+                                       or wert.id in textnamen):
         return True
     return isinstance(wert, ast.Constant) and isinstance(wert.value, str)
 
 
-def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND):
+def _textnamen(funktion) -> set:
+    """Namen, denen in der Funktion ein Text-Datum zugewiesen wird."""
+    namen = set()
+    for knoten in ast.walk(funktion):
+        if (isinstance(knoten, ast.Assign) and len(knoten.targets) == 1
+                and isinstance(knoten.targets[0], ast.Name)
+                and isinstance(knoten.value, ast.Call) and _ist_text(knoten.value)):
+            namen.add(knoten.targets[0].id)
+    return namen
+
+
+def _felder_im_dict(knoten, felder) -> list:
+    if not isinstance(knoten, ast.Dict):
+        return []
+    return [v for k, v in zip(knoten.keys, knoten.values)
+            if isinstance(k, ast.Constant) and k.value in felder]
+
+
+def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND, felder=("created_at",),
+                                    sammlungen=SAMMLUNGEN, verzeichnisse=("routes",),
+                                    mit_aenderungen=False):
+    """Einfuegestellen, die eines der `felder` als Text in eine der
+    `sammlungen` schreiben. Vorgabe: `created_at` der Belege (AUDIT.md #88);
+    die Rechnungsdaten prueft `test_rechnung_entsteht_ohne_text_datum`.
+
+    Gesehen werden `insert_one` (Dict direkt oder ueber einen Namen) und
+    `insert_many` (Liste von Dicts, direkt oder ueber einen Namen); mit
+    `mit_aenderungen` auch das `$set` von `update_one`/`update_many`
+    (Stammdaten, seit 2026-11-24)."""
     funde = []
-    for datei in sorted((wurzel / "routes").rglob("*.py")):
+    methoden = {"insert_one", "insert_many"}
+    if mit_aenderungen:
+        methoden |= {"update_one", "update_many"}
+    dateien = sorted(d for v in verzeichnisse for d in (wurzel / v).rglob("*.py"))
+    for datei in dateien:
         baum = ast.parse(datei.read_text(encoding="utf-8"))
         for funktion in ast.walk(baum):
             if not isinstance(funktion, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
+            textnamen = _textnamen(funktion)
             # Was in dieser Funktion an `created_at` eines Namens geht.
             werte = {}
             for knoten in ast.walk(funktion):
                 if isinstance(knoten, ast.Assign) and len(knoten.targets) == 1:
                     ziel = knoten.targets[0]
                     if isinstance(ziel, ast.Name) and isinstance(knoten.value, ast.Dict):
-                        for k, v in zip(knoten.value.keys, knoten.value.values):
-                            if isinstance(k, ast.Constant) and k.value == "created_at":
+                        for v in _felder_im_dict(knoten.value, felder):
+                            werte.setdefault(ziel.id, []).append(v)
+                    if isinstance(ziel, ast.Name) and isinstance(knoten.value, ast.List):
+                        for element in knoten.value.elts:
+                            for v in _felder_im_dict(element, felder):
                                 werte.setdefault(ziel.id, []).append(v)
                     if (isinstance(ziel, ast.Subscript) and isinstance(ziel.value, ast.Name)
                             and isinstance(ziel.slice, ast.Constant)
-                            and ziel.slice.value == "created_at"):
+                            and ziel.slice.value in felder):
                         werte.setdefault(ziel.value.id, []).append(knoten.value)
             for knoten in ast.walk(funktion):
                 if not (isinstance(knoten, ast.Call) and isinstance(knoten.func, ast.Attribute)
-                        and knoten.func.attr == "insert_one" and knoten.args):
+                        and knoten.func.attr in methoden and knoten.args):
                     continue
                 sammlung = knoten.func.value
-                if not (isinstance(sammlung, ast.Attribute) and sammlung.attr in SAMMLUNGEN):
+                if not (isinstance(sammlung, ast.Attribute) and sammlung.attr in sammlungen):
                     continue
-                arg = knoten.args[0]
+                if knoten.func.attr.startswith("update"):
+                    if len(knoten.args) < 2 or not isinstance(knoten.args[1], ast.Dict):
+                        continue
+                    setzen = [v for k, v in zip(knoten.args[1].keys, knoten.args[1].values)
+                              if isinstance(k, ast.Constant) and k.value == "$set"]
+                    arg = setzen[0] if setzen else None
+                else:
+                    arg = knoten.args[0]
                 kandidaten = []
                 if isinstance(arg, ast.Dict):
-                    kandidaten = [v for k, v in zip(arg.keys, arg.values)
-                                  if isinstance(k, ast.Constant) and k.value == "created_at"]
+                    kandidaten = _felder_im_dict(arg, felder)
+                elif isinstance(arg, ast.List):
+                    kandidaten = [v for e in arg.elts for v in _felder_im_dict(e, felder)]
                 elif isinstance(arg, ast.Name):
                     kandidaten = werte.get(arg.id, [])
-                if any(_ist_text(v) for v in kandidaten):
+                if any(_ist_text(v, textnamen) for v in kandidaten):
                     funde.append(f"{datei.name}:{knoten.lineno} {funktion.name} -> {sammlung.attr}")
     return funde
 
@@ -99,6 +146,19 @@ def _text_datum_an_einfuegestellen(wurzel: Path = BACKEND):
 def test_kein_beleg_entsteht_mit_text_datum():
     funde = _text_datum_an_einfuegestellen()
     assert not funde, "created_at als Text an einer Einfuegestelle:\n  " + "\n  ".join(funde)
+
+
+#: Rechnungsdaten, mit denen MongoDB vergleicht (CLAUDE.md 5.10): Mahnwesen,
+#: Mahnlauf und Dashboard filtern `due_date` per `$lt` gegen ein Datum - einen
+#: Text findet der Vergleich nie. Die automatische Rechnung beim Warenausgang
+#: schrieb beide bis 2026-11-10 als Text und fehlte damit im Mahnwesen.
+RECHNUNGSDATEN = ("invoice_date", "due_date", "updated_at")
+
+
+def test_rechnung_entsteht_ohne_text_datum():
+    funde = _text_datum_an_einfuegestellen(felder=RECHNUNGSDATEN, sammlungen={"invoices"})
+    assert not funde, ("Rechnungsdatum/Faelligkeit als Text an einer Einfuegestelle:\n  "
+                       + "\n  ".join(funde))
 
 
 def test_der_sucher_sieht_das_muster(tmp_path):
@@ -122,6 +182,80 @@ async def k(db):
     (tmp_path / "routes" / "beispiel.py").write_text(quelle, encoding="utf-8")
     funde = _text_datum_an_einfuegestellen(tmp_path)
     assert [f.split(" ")[1] for f in funde] == ["f", "g", "k"], funde
+
+
+def test_der_sucher_sieht_rechnungsdaten(tmp_path):
+    """Der Stand der automatischen Rechnung vor 2026-11-10: `now_str` und
+    `due.isoformat()` im Dokument. Ein datetime bleibt unbeanstandet, ebenso
+    ein Text-Datum in einer anderen Sammlung."""
+    quelle = '''
+async def alt(db):
+    now_str = datetime.now(timezone.utc).isoformat()
+    due = datetime.now(timezone.utc)
+    doc = {"id": "a", "invoice_date": now_str, "due_date": due.isoformat()}
+    await db.invoices.insert_one(doc)
+async def neu(db):
+    jetzt = datetime.now(timezone.utc)
+    await db.invoices.insert_one({"id": "b", "invoice_date": jetzt, "due_date": jetzt})
+async def fremd(db):
+    await db.incoming_invoices.insert_one({"id": "c", "due_date": "2026-01-01"})
+'''
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "routes" / "beispiel.py").write_text(quelle, encoding="utf-8")
+    funde = _text_datum_an_einfuegestellen(tmp_path, felder=RECHNUNGSDATEN,
+                                          sammlungen={"invoices"})
+    assert [f.split(" ")[1] for f in funde] == ["alt"], funde
+
+
+#: Stammdaten (seit 2026-11-24, CLAUDE.md 5.10): die Kundenliste sortiert
+#: `created_at` absteigend; ein Interessent aus `quick-create` (Text) stand
+#: hinter allen anderen Kunden und fiel ab 2.000 Kunden aus der Liste.
+#: Gesucht wird auch in `services/` (Lager-Kunde), in `insert_many`
+#: (Seed des DB-Resets) und im `$set` (Interessent wird Kunde).
+STAMMDATEN = {"customers", "suppliers"}
+STAMMDATEN_FELDER = ("created_at", "updated_at")
+
+
+def test_stammdaten_entstehen_ohne_text_datum():
+    funde = _text_datum_an_einfuegestellen(
+        felder=STAMMDATEN_FELDER, sammlungen=STAMMDATEN,
+        verzeichnisse=("routes", "services"), mit_aenderungen=True)
+    assert not funde, ("Datum der Stammdaten als Text an einer Schreibstelle:" + chr(10)
+                       + "  " + (chr(10) + "  ").join(funde))
+
+
+def test_der_sucher_sieht_stammdaten(tmp_path):
+    """Die Staende vor 2026-11-24: `quick-create` ueber einen Namen `now`,
+    der Seed als Liste, das `$set` beim Umwandeln zum Kunden. Ein datetime
+    bleibt unbeanstandet, ebenso `$push` und eine fremde Sammlung."""
+    quelle = '''
+async def quick(db):
+    now = datetime.now(timezone.utc).isoformat()
+    kunde = {"id": "a", "created_at": now, "updated_at": now}
+    await db.customers.insert_one(kunde)
+async def seed(db):
+    now = datetime.now(timezone.utc).isoformat()
+    kunden = [{"id": "b", "created_at": now}, {"id": "c", "created_at": now}]
+    await db.customers.insert_many(kunden)
+    await db.suppliers.insert_many([{"id": "d", "updated_at": now}])
+async def umwandeln(db):
+    await db.customers.update_one({"id": "e"}, {"$set": {
+        "customer_type": "kunde", "updated_at": datetime.now(timezone.utc).isoformat()}})
+async def gut(db):
+    now = datetime.now(timezone.utc)
+    await db.customers.insert_one({"id": "f", "created_at": now, "updated_at": now})
+    await db.suppliers.update_one({"id": "g"}, {"$set": {"updated_at": now}})
+    await db.customers.update_one({"id": "h"}, {"$push": {"notes": {"updated_at": "x"}}})
+async def fremd(db):
+    await db.articles.insert_one({"id": "i", "created_at": "2026-01-01"})
+'''
+    (tmp_path / "routes").mkdir()
+    (tmp_path / "services").mkdir()
+    (tmp_path / "routes" / "beispiel.py").write_text(quelle, encoding="utf-8")
+    funde = _text_datum_an_einfuegestellen(
+        tmp_path, felder=STAMMDATEN_FELDER, sammlungen=STAMMDATEN,
+        verzeichnisse=("routes", "services"), mit_aenderungen=True)
+    assert [f.split(" ")[1] for f in funde] == ["quick", "seed", "seed", "umwandeln"], funde
 
 
 # ---------------------------------------------------------------------------

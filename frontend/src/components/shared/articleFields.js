@@ -2,8 +2,8 @@
  * Welche Felder ein Produkt hat, und wie daraus eine Angebotsposition wird.
  *
  * Das Produkt (`articles`) legt fest, welche Zusatzmaße es kennt
- * (`has_bottom_width`, `has_header` …) und ob Material und Druck überhaupt
- * erfasst werden (`has_material`, `has_printing`). Alles Weitere steht im
+ * (`has_bottom_width`, `has_header` …) und ob Material, Druck und Länge überhaupt
+ * erfasst werden (`has_material`, `has_printing`, `has_length`). Alles Weitere steht im
  * Produkt-Template (CLAUDE.md §5.1).
  *
  * Bis 2026-10-07 zeigte „Position hinzufügen" auf der Angebotsseite alle
@@ -48,6 +48,16 @@ export const hatMaterial = (article) => !article || article.has_material !== fal
 
 /** Druck erfassen? Am Produkt standardmäßig an. */
 export const hatDruck = (article) => !article || article.has_printing !== false;
+
+/**
+ * Länge erfassen? Am Produkt standardmäßig an (`has_length`, seit 2026-11-26);
+ * Meterware (Folie auf Rolle) schaltet sie ab, dort zählt nur die Breite.
+ * Ohne Produkt an. Trägt die Position schon eine Länge, bleibt das Feld
+ * sichtbar — dieselbe Regel wie bei `zusatzmasse`: der Wert wird weiter
+ * gedruckt, also muss er sichtbar und änderbar bleiben. Nichts wird geleert.
+ */
+export const hatLaenge = (article, position = null) =>
+  !article || article.has_length !== false || Boolean(position && gesetzt(position.length));
 
 /**
  * Template-Felder einer neuen Position.
@@ -102,14 +112,24 @@ export const staffelnBereinigt = (staffeln) => {
  * Artikeltabelle, dort kommen EK und Lieferant dazu. Anders als dort auch
  * ohne Material: sonst gäbe es für ein Produkt ohne Material keinen VK je
  * Menge. Der eingegebene VK steht in `selected_vk_per_1000`.
+ *
+ * Seit 2026-11-27 trägt jede Zeile ihre volle Identität wie die aus
+ * `generateVariants` (`key_version` 2: Optik und Druck der Position,
+ * „Anbieten“ an, CLAUDE.md §5.4).
  */
 const staffelVarianten = (position, staffeln) => staffeln.map((s) => ({
   material: position.material,
   material_thickness: position.material_thickness,
+  material_look: position.material_look ?? null,
   compound_materials: position.compound_materials,
+  print_sides: position.print_sides ?? null,
+  color_count: position.color_count == null ? null : String(position.color_count),
+  print_motif: position.print_motif ?? null,
   quantity: s.quantity,
   is_base: s.quantity === position.quantity,
   label: `${s.quantity.toLocaleString('de-DE')} Stk`,
+  is_offered: true,
+  key_version: 2,
   supplier_id: null,
   supplier_name: null,
   purchase_price_per_1000: null,

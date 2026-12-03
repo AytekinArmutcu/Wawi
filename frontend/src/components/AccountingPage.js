@@ -7,13 +7,15 @@ import CreditNotesTab from './accounting/CreditNotesTab';
 import DunningTab from './accounting/DunningTab';
 import DatevExportTab from './accounting/DatevExportTab';
 import { ladefehler } from '../utils/ladefehler';
+import { useKundenAuswahl } from './shared/useKundenAuswahl';
 
 const AccountingPage = ({ apiClient }) => {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState('outgoing');
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl für das Rechnungsformular (seit
+  // 2026-11-24). Die Namen in den Listen kommen vom Server (`customer_name`).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
-  const [articles, setArticles] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
   const [deliveryNotes, setDeliveryNotes] = useState([]);
   const [orderConfirmations, setOrderConfirmations] = useState([]);
@@ -22,17 +24,13 @@ const AccountingPage = ({ apiClient }) => {
   useEffect(() => {
     const fetchSharedData = async () => {
       try {
-        const [customersRes, suppliersRes, articlesRes, psRes, dnRes, ocRes] = await Promise.all([
-          apiClient.get('/customers'),
+        const [suppliersRes, psRes, dnRes, ocRes] = await Promise.all([
           apiClient.get('/suppliers'),
-          apiClient.get('/articles'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/delivery-notes'),
           apiClient.get('/order-confirmations'),
         ]);
-        setCustomers(customersRes.data);
         setSuppliers(suppliersRes.data);
-        setArticles(articlesRes.data || []);
         if (psRes.data) setProductSettings(psRes.data);
         const dnData = dnRes.data;
         setDeliveryNotes(Array.isArray(dnData) ? dnData : (dnData?.items || dnData?.delivery_notes || []));
@@ -72,7 +70,7 @@ const AccountingPage = ({ apiClient }) => {
       {/* Tabs */}
       <div className="card">
         <div className="card-body p-0">
-          <div className="flex border-b border-gray-200">
+          <div className="reiterleiste border-b border-gray-200">
             {tabs.map(({ key, label, icon: Icon }) => (
               <button key={key} onClick={() => setActiveTab(key)}
                 className={`px-6 py-3 font-medium text-sm ${activeTab === key ? 'border-b-2 border-primary text-primary bg-blue-50' : 'text-gray-500 hover:text-gray-700'}`}
@@ -88,7 +86,7 @@ const AccountingPage = ({ apiClient }) => {
       {/* Tab Content */}
       {activeTab === 'outgoing' && (
         <OutgoingInvoicesTab apiClient={apiClient} toast={toast}
-          customers={customers} suppliers={suppliers} articles={articles}
+          customers={customers} suppliers={suppliers}
           productSettings={productSettings} deliveryNotes={deliveryNotes}
           orderConfirmations={orderConfirmations} />
       )}
@@ -96,7 +94,7 @@ const AccountingPage = ({ apiClient }) => {
         <div className="card"><div className="card-body"><IncomingInvoicesTab toast={toast} suppliers={suppliers} /></div></div>
       )}
       {activeTab === 'credit_notes' && (
-        <CreditNotesTab apiClient={apiClient} toast={toast} customers={customers} />
+        <CreditNotesTab apiClient={apiClient} toast={toast} />
       )}
       {activeTab === 'dunning' && (
         <DunningTab apiClient={apiClient} toast={toast} />

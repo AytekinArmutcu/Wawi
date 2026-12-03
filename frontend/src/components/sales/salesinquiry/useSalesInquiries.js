@@ -1,49 +1,59 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { createEmptyPosition, calculateWeight } from './InquiryFormHelpers';
+import { createEmptyPosition, calculateWeight, rptPreisAusBestellung } from './InquiryFormHelpers';
 import { findDuplicatePosition } from '../../../utils/itemFingerprint';
-import { getDefaultCreatorFilters } from '../../shared/CreatorFilter';
+import { ohneEkPreis } from '../../../utils/rptPreis';
+import { useCreatorFilters } from '../../shared/useCreatorFilters';
 
-import { useConfirm } from '../../../hooks/useConfirm';
 import { meldeUnlesbare } from '../../../utils/unreadableNotice';
-import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { kundenName, kundeTrifft, waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../shared/useKundenAuswahl';
+import { useMitarbeiterAuswahl } from '../../shared/useMitarbeiterAuswahl';
+import { useProduktAuswahl } from '../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../utils/produktAuswahl';
 import { ladefehler } from '../../../utils/ladefehler';
+import { useVorgaenge } from '../../shared/useVorgaenge';
+import { useOrdner } from '../../shared/ordner/useOrdner';
+import { anfrageImFilter } from './anfrageFilter';
 export default function useSalesInquiries({ apiClient, toast }) {
   const navigate = useNavigate();
-  const confirm = useConfirm();
   const location = useLocation();
 
   const [inquiries, setInquiries] = useState([]);
-  const [customers, setCustomers] = useState([]);
-  const [articles, setArticles] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10);
+  // die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
-  const [folders, setFolders] = useState([]);
-  const [users, setUsers] = useState([]);
+  // Schlanke Mitarbeiterliste fuer Kuerzel, Namen und Ersteller-Filter -
+  // fuer jeden Angemeldeten (GET /users/lookup, CLAUDE.md §5.11).
+  const { mitarbeiter: users } = useMitarbeiterAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [productSettings, setProductSettings] = useState(null);
   const [weightRules, setWeightRules] = useState(null);
   const [productTemplates, setProductTemplates] = useState([]);
 
-  // Folder
-  const [folderName, setFolderName] = useState('');
-  const [folderColor, setFolderColor] = useState('#3B82F6');
-  const [folderIsPublic, setFolderIsPublic] = useState(false);
-  const [showFolderModal, setShowFolderModal] = useState(false);
-  const [selectedFolder, setSelectedFolder] = useState('all');
-
   // Search & Filter
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   // Ersteller-Filter: Liste von user_ids (Mehrfachauswahl). Leere Liste = alle
   // Ersteller anzeigen, Vorbelegung = nur eigene Anfragen.
-  const [creatorFilters, setCreatorFilters] = useState(getDefaultCreatorFilters);
+  // Gemeinsam für alle fünf Belegübersichten, je Benutzer gemerkt (shared/useCreatorFilters).
+  const [creatorFilters, setCreatorFilters] = useCreatorFilters(users);
 
   // Form
   const [selectedCustomer, setSelectedCustomer] = useState('');
   const [selectedFolderForNewInquiry, setSelectedFolderForNewInquiry] = useState('');
   const [positions, setPositions] = useState([createEmptyPosition(1)]);
   const [notes, setNotes] = useState('');
+  // Nur intern, nie in Mail oder PDF; läuft bei jeder Umwandlung mit (CLAUDE.md §5.1d).
+  const [internalNotes, setInternalNotes] = useState('');
+  // Bestellnummer o. Ä. des Kunden; steht im Angebot bei „Ihre Anfrage“ (CLAUDE.md §5.13).
+  const [customerReference, setCustomerReference] = useState('');
+  // Schnellanlage eines Interessenten mit optionaler Anschrift (§5.1b).
+  const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   const [editingInquiryId, setEditingInquiryId] = useState(null);
 
   // Article search
@@ -69,9 +79,22 @@ export default function useSalesInquiries({ apiClient, toast }) {
   const [poAttachmentSelection, setPoAttachmentSelection] = useState({});
   // Der Import kopiert Anhänge ggf. serverseitig — solange läuft er asynchron.
   const [poImporting, setPoImporting] = useState(false);
+  // Artikelnummern der Bestellpositionen, je `variant_id` über `ladeArtikel`
+  // aufgelöst (vorher in der Liste aller Produkte gesucht).
+  const [poArtikelnummern, setPoArtikelnummern] = useState({});
+  const poArtikelnummernLauf = useRef(0);
 
   // Mode: Create for Purchase Inquiry
   const [createForPurchaseMode, setCreateForPurchaseMode] = useState(false);
+
+  // Schließt alle Suchlisten (Kunde, Produkt, Artikel, Bestellimport). Beim
+  // Klick ins Leere und beim Betreten eines Suchfelds (`onFocus`, auch per
+  // Tab) – das Feld öffnet danach nur seine eigene Liste. Die Listen-Hüllen
+  // stoppen den Klick, deshalb reichte der Dokument-Handler allein nicht.
+  const schliesseAlleListen = () => {
+    setShowArticleDropdown({}); setShowVariantDropdown({});
+    setShowCustomerDropdown(false); setShowPoSearchDropdown(false);
+  };
 
   useEffect(() => {
     fetchData();
@@ -80,7 +103,7 @@ export default function useSalesInquiries({ apiClient, toast }) {
     if (editId) loadInquiryForEdit(editId);
     const createForPurchase = params.get('createForPurchase');
     if (createForPurchase === 'true') { setShowForm(true); setCreateForPurchaseMode(true); }
-    const handleClickOutside = () => { setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false); setShowPoSearchDropdown(false); };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [location.search]);
@@ -89,25 +112,34 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const fetchData = async () => {
     try {
-      const [inquiriesRes, customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, usersRes, rulesRes, templatesRes] = await Promise.all([
-        apiClient.get('/sales-inquiries'), apiClient.get('/customers'),
-        apiClient.get('/articles'), apiClient.get('/suppliers'),
-        apiClient.get('/sales-folders'),
+      const [inquiriesRes, suppliersRes, settingsRes, rulesRes, templatesRes] = await Promise.all([
+        apiClient.get('/sales-inquiries'),
+        apiClient.get('/suppliers'),
         apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-        apiClient.get('/users').catch(() => ({ data: [] })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
         apiClient.get('/product-templates').catch(() => ({ data: [] }))
       ]);
-      setInquiries(inquiriesRes.data); setCustomers(customersRes.data);
+      setInquiries(inquiriesRes.data);
       meldeUnlesbare(inquiriesRes, toast, 'Anfrage(n)');
-      setArticles(articlesRes.data); setSuppliers(suppliersRes.data);
-      setFolders(foldersRes.data); setProductSettings(settingsRes.data);
-      setUsers(usersRes.data);
+      setSuppliers(suppliersRes.data);
+      setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
     } catch (error) { console.error('Error loading data:', error); }
     finally { setLoading(false); }
   };
+
+  // Vorgangsstand der ganzen Liste (ein Aufruf je Übersicht) - für Pille,
+  // Statusfilter und die Ordnerregeln.
+  const vorgaenge = useVorgaenge(inquiries.map((i) => i.project_number));
+  // Ordner samt Regeln, Ausblenden und Sammelzuordnung (`shared/ordner`).
+  // Die Chips zählen über die Liste nach allen Filtern außer der Suche -
+  // dieselben Bedingungen wie die Tabelle (`anfrageFilter.js`).
+  const ordner = useOrdner({
+    pfad: 'sales-folders', apiClient, toast, belege: inquiries,
+    zaehlBelege: inquiries.filter((i) => anfrageImFilter(i, { statusFilter, creatorFilters, vorgaenge })),
+    vorgaenge, suchbegriff: searchTerm, nachLaden: fetchData,
+  });
 
   // Lookup: active template for a given article_id (from loaded list)
   const templateForArticle = (articleId) => {
@@ -126,6 +158,10 @@ export default function useSalesInquiries({ apiClient, toast }) {
       setSelectedFolderForNewInquiry(inquiry.folder_id || '');
       const transformedItems = (inquiry.items || []).map(item => ({
         ...item,
+        // Ein Positionspreis, der dem Preis einer RPT-Angabe gleicht, ist
+        // der alte Spiegel des Einkaufspreises (bis 2026-11-25) - weg damit,
+        // sonst bliebe er nach einer Korrektur der RPT-Angabe als VK stehen.
+        price_per_1000: ohneEkPreis(item.price_per_1000, item) || '',
         rpt_infos: item.rpt_infos && item.rpt_infos.length > 0
           ? item.rpt_infos.map(rpt => ({
               id: rpt.id || Date.now().toString() + Math.random(),
@@ -137,49 +173,17 @@ export default function useSalesInquiries({ apiClient, toast }) {
       }));
       setPositions(transformedItems.length > 0 ? transformedItems : [createEmptyPosition(1)]);
       setNotes(inquiry.notes || '');
+      setInternalNotes(inquiry.internal_notes || '');
+      setCustomerReference(inquiry.customer_reference || '');
       setShowForm(true);
       if (inquiry.customer_name) setCustomerSearchTerm(inquiry.customer_name);
-      else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`); }
+      else { const customer = customers.find(c => c.id === inquiry.customer_id); if (customer) setCustomerSearchTerm(kundenName(customer)); }
       const searchTermsObj = {};
       (inquiry.items || []).forEach((item, index) => { if (item.article_name) searchTermsObj[index] = item.article_name; });
       setArticleSearchTerms(searchTermsObj);
       toast({ title: "Bearbeitungs-Modus", description: `Anfrage ${inquiry.inquiry_number} wird bearbeitet` });
     } catch {
       toast({ title: "Fehler", description: "Anfrage konnte nicht geladen werden", variant: "destructive" });
-    }
-  };
-
-  // ─── Folder Operations ────────────────────────────────────────
-
-  const createFolder = async () => {
-    if (!folderName.trim()) {
-      toast({ title: "Name fehlt", description: "Bitte einen Ordner-Namen eingeben", variant: "destructive" });
-      return;
-    }
-    try {
-      await apiClient.post('/sales-folders', { name: folderName, color: folderColor, is_public: folderIsPublic });
-      toast({ title: "Erfolg", description: "Ordner erfolgreich erstellt" });
-      setFolderName(''); setFolderColor('#3B82F6'); setFolderIsPublic(false); setShowFolderModal(false); fetchData();
-    } catch { toast({ title: "Fehler", description: "Ordner konnte nicht erstellt werden", variant: "destructive" }); }
-  };
-
-  const deleteFolder = async (folderId) => {
-    if (!(await confirm('Ordner wirklich löschen?'))) return;
-    try { await apiClient.delete(`/sales-folders/${folderId}`); toast({ title: "Erfolg", description: "Ordner erfolgreich gelöscht" }); fetchData(); }
-    catch { toast({ title: "Fehler", description: "Ordner konnte nicht gelöscht werden", variant: "destructive" }); }
-  };
-
-  const assignToFolder = async (inquiryId, folderId) => {
-    // Nur das eine Feld (AUDIT.md #38). Vorher ging das komplette, lokal
-    // zwischengespeicherte Objekt als PUT zurueck: hatte ein Kollege die
-    // Anfrage inzwischen geaendert, ueberschrieb der Ordner-Klick seine
-    // Positionen mit dem alten Stand - und der leere `catch` verschwieg es.
-    try {
-      await apiClient.patch(`/sales-inquiries/${inquiryId}/folder`, { folder_id: folderId });
-      fetchData();
-    } catch (e) {
-      console.error('Ordner-Zuweisung fehlgeschlagen:', e);
-      toast({ title: "Fehler", description: e.response?.data?.detail || "Ordner konnte nicht zugewiesen werden", variant: "destructive" });
     }
   };
 
@@ -273,7 +277,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
       if (field === 'order_number') updated[positionIndex].order_number = value;
       if (field === 'date') updated[positionIndex].date = value;
       if (field === 'quantity') updated[positionIndex].quantity = value;
-      if (field === 'price_per_1000') updated[positionIndex].price_per_1000 = value;
+      // Der Preis bleibt in der RPT-Angabe: er ist ein Einkaufspreis und
+      // wurde bis 2026-11-25 hier zum Positionspreis - daraus machten
+      // Angebot und Einkaufsanfrage den VK (CLAUDE.md §5.5g).
       if (field === 'supplier_id') updated[positionIndex].supplier_id = value;
       if (field === 'supplier_name') updated[positionIndex].supplier_name = value;
     }
@@ -311,8 +317,31 @@ export default function useSalesInquiries({ apiClient, toast }) {
         fullOrder.items.forEach((item, idx) => { if (item.attachments?.length > 0) preselected[idx] = true; });
         setPoAttachmentSelection(preselected);
         setShowPoImportModal(true);
+        ladePoArtikelnummern(fullOrder.items);
       } else { toast({ title: "Keine Positionen", description: "Diese Bestellung enthält keine Positionen zum Importieren.", variant: "destructive" }); }
     } catch { toast({ title: "Fehler", description: "Bestellung konnte nicht geladen werden.", variant: "destructive" }); }
+  };
+
+  /**
+   * Die Artikelnummern der Bestellpositionen für den Import-Dialog: je
+   * `variant_id` ein `ladeArtikel`, parallel und entdoppelt. Ein gelöschter
+   * Artikel (404) bleibt ohne Nummer; ein anderer Fehler wird einmal gemeldet.
+   */
+  const ladePoArtikelnummern = async (items) => {
+    const lauf = ++poArtikelnummernLauf.current;
+    setPoArtikelnummern({});
+    const ids = [...new Set((items || []).map((i) => i.variant_id).filter(Boolean))];
+    if (ids.length === 0) return;
+    const ergebnisse = await Promise.allSettled(ids.map((id) => ladeArtikel(apiClient, id)));
+    if (lauf !== poArtikelnummernLauf.current) return;
+    const nummern = {};
+    const fehler = ergebnisse.find((e) => e.status === 'rejected');
+    ergebnisse.forEach((e, i) => {
+      const nummer = e.status === 'fulfilled' ? e.value?.variant?.article_number_7 : null;
+      if (nummer) nummern[ids[i]] = nummer;
+    });
+    if (fehler) ladefehler(toast, 'Artikelnummern der Bestellung')(fehler.reason);
+    setPoArtikelnummern(nummern);
   };
 
   const togglePoItemSelection = (itemIndex) => setSelectedPoItems(prev => prev.includes(itemIndex) ? prev.filter(i => i !== itemIndex) : [...prev, itemIndex]);
@@ -380,7 +409,8 @@ export default function useSalesInquiries({ apiClient, toast }) {
       const newRptInfo = {
         id: Date.now().toString() + Math.random().toString(36).substr(2, 9),
         order_number: selectedPurchaseOrder.order_number, date: poDate,
-        quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+        // Nur der EK der alten Bestellung, nie ihr VK (`rptPreisAusBestellung`).
+        quantity: poItem.quantity || '', price_per_1000: rptPreisAusBestellung(poItem),
         supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || ''
       };
       const existingPositionIndex = findDuplicatePosition(updatedPositions, poItem);
@@ -400,7 +430,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
         updatedPositions.push({
           position_number: updatedPositions.length + 1, rpt_infos: [newRptInfo],
           order_number: selectedPurchaseOrder.order_number, date: poDate,
-          quantity: poItem.quantity || '', price_per_1000: poItem.purchase_price_per_1000 || poItem.price_per_1000 || '',
+          // Kein Positionspreis aus der alten Bestellung: ihr EK steht in der
+          // RPT-Angabe, ihr VK galt für einen früheren Auftrag (seit 2026-11-25).
+          quantity: poItem.quantity || '', price_per_1000: '',
           article_id: poItem.article_id || '', article_name: poItem.article_name || '',
           variant_id: poItem.variant_id || '', variant_number: poItem.variant_number || '',
           supplier_id: poItem.supplier_id || '', supplier_name: poItem.supplier_name || '',
@@ -476,7 +508,9 @@ export default function useSalesInquiries({ apiClient, toast }) {
             order_number: firstRpt.order_number || pos.order_number || null,
             date: firstRpt.date || pos.date || null,
             quantity: parseInt(pos.staffed_prices?.[0]?.quantity) || parseInt(firstRpt.quantity || pos.quantity) || 0,
-            price_per_1000: parseFloat(firstRpt.price_per_1000 || pos.price_per_1000) || 0,
+            // Nur der Positionspreis, nie der der RPT-Angabe: der ist ein
+            // Einkaufspreis und bleibt in `rpt_infos` (seit 2026-11-25).
+            price_per_1000: parseFloat(pos.price_per_1000) || 0,
             rpt_infos: (pos.rpt_infos || []).map(rpt => ({ order_number: rpt.order_number || null, date: rpt.date || null, quantity: parseInt(rpt.quantity) || 0, price_per_1000: parseFloat(rpt.price_per_1000) || 0, supplier_id: rpt.supplier_id || null, supplier_name: rpt.supplier_name || null })),
             article_id: pos.article_id, article_name: pos.article_name || '',
             variant_id: pos.variant_id || null, variant_number: pos.variant_number || null,
@@ -524,28 +558,40 @@ export default function useSalesInquiries({ apiClient, toast }) {
             template_values: pos.template_values || {},
           };
         }),
-        notes: notes || null, folder_id: selectedFolderForNewInquiry || null, status: 'draft'
+        notes: notes || null, internal_notes: internalNotes || null,
+        // Leer heißt beim Bearbeiten: entfernen. Der Server macht aus "" None.
+        customer_reference: customerReference.trim() || null,
+        folder_id: selectedFolderForNewInquiry || null, status: 'draft'
       };
 
       let response;
       if (editingInquiryId) {
         response = await apiClient.put(`/sales-inquiries/${editingInquiryId}`, inquiryData);
         toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich aktualisiert` });
+        // Auf die bearbeitete Anfrage (seit 2026-11-26). Vorher lief danach
+        // noch `resetForm()`, das auf die Liste navigierte - die zweite
+        // Navigation gewann. Die Detailseite laedt beim Betreten neu.
+        formularLeeren();
         navigate(`/sales/inquiries/${editingInquiryId}`);
-      } else {
-        response = await apiClient.post('/sales-inquiries', inquiryData);
-        if (createForPurchaseMode) {
-          try {
-            const convertResponse = await apiClient.post(`/sales-inquiries/${response.data.id}/convert-to-purchase`);
-            toast({ title: "Erfolg", description: `Einkaufsanfrage ${convertResponse.data.purchase_inquiry_number} erfolgreich erstellt` });
-            setCreateForPurchaseMode(false); navigate(`/purchase/inquiries/${convertResponse.data.id}`); return;
-          } catch { toast({ title: "Warnung", description: `Verkaufsanfrage erstellt, aber Konvertierung fehlgeschlagen`, variant: "destructive" }); }
-        } else {
-          toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich erstellt` });
-          navigate(`/sales/inquiries/${response.data.id}`); return;
+        return;
+      }
+      response = await apiClient.post('/sales-inquiries', inquiryData);
+      if (createForPurchaseMode) {
+        try {
+          const convertResponse = await apiClient.post(`/sales-inquiries/${response.data.id}/convert-to-purchase`);
+          toast({ title: "Erfolg", description: `Einkaufsanfrage ${convertResponse.data.purchase_inquiry_number} erfolgreich erstellt` });
+          setCreateForPurchaseMode(false); navigate(`/purchase/inquiries/${convertResponse.data.id}`); return;
+        } catch {
+          // Die Anfrage gibt es - also auf sie, mit einer Meldung (vorher
+          // fiel das auf die Liste durch).
+          toast({ title: "Warnung", description: `Verkaufsanfrage ${response.data.inquiry_number} erstellt, aber die Umwandlung in eine Einkaufsanfrage ist fehlgeschlagen`, variant: "destructive" });
+          formularLeeren();
+          navigate(`/sales/inquiries/${response.data.id}`);
+          return;
         }
       }
-      resetForm(); fetchData();
+      toast({ title: "Erfolg", description: `Verkaufsanfrage ${response.data.inquiry_number} erfolgreich erstellt` });
+      navigate(`/sales/inquiries/${response.data.id}`);
     } catch (error) {
       let errorMessage = "Anfrage konnte nicht erstellt werden";
       if (error.response?.data?.detail) {
@@ -555,14 +601,20 @@ export default function useSalesInquiries({ apiClient, toast }) {
         else errorMessage = JSON.stringify(d);
       } else if (error.message) errorMessage = error.message;
       toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
-      toast({ title: "Fehler", description: errorMessage, variant: "destructive" });
     }
   };
 
-  const resetForm = () => {
+  // Formular leeren, ohne wegzunavigieren - das Speichern navigiert selbst.
+  const formularLeeren = () => {
     setShowForm(false); setSelectedCustomer(''); setCustomerSearchTerm('');
     setSelectedFolderForNewInquiry(''); setPositions([createEmptyPosition(1)]);
-    setNotes(''); setEditingInquiryId(null); setCreateForPurchaseMode(false);
+    setNotes(''); setInternalNotes(''); setCustomerReference('');
+    setEditingInquiryId(null); setCreateForPurchaseMode(false);
+  };
+
+  // „Abbrechen“: Formular leeren und zurück auf die Liste.
+  const resetForm = () => {
+    formularLeeren();
     navigate('/sales/inquiries');
   };
 
@@ -570,55 +622,55 @@ export default function useSalesInquiries({ apiClient, toast }) {
 
   const getFilteredCustomers = () => {
     const auswahl = waehlbareKunden(customers, selectedCustomer);
-    if (!customerSearchTerm) return auswahl;
-    const term = customerSearchTerm.toLowerCase();
-    return auswahl.filter(c => c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term) || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term) || c.email?.toLowerCase().includes(term));
+    // Name, Nummer, Ort und PLZ (`kundeTrifft`); ein Feld `email` hatte die
+    // Liste nie.
+    return auswahl.filter(c => kundeTrifft(c, customerSearchTerm));
   };
 
   const selectCustomer = (customer) => {
     setSelectedCustomer(customer.id);
-    setCustomerSearchTerm(customer.company || `${customer.first_name} ${customer.last_name}`);
+    setCustomerSearchTerm(kundenName(customer));
     setShowCustomerDropdown(false);
   };
 
-  const quickCreateCustomer = async () => {
-    try {
-      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
-      const newCustomer = res.data;
-      setCustomers(prev => [newCustomer, ...prev]);
-      setSelectedCustomer(newCustomer.id);
-      setCustomerSearchTerm(newCustomer.company);
-      setShowCustomerDropdown(false);
-      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
-    } catch (err) {
-      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
-    }
+  // Öffnet den Dialog (`shared/InteressentSchnellanlage`); angelegt wird dort.
+  const quickCreateCustomer = () => {
+    setShowCustomerDropdown(false);
+    setSchnellanlageOffen(true);
+  };
+
+  const interessentAngelegt = (newCustomer) => {
+    kundeAufnehmen(newCustomer);
+    setSelectedCustomer(newCustomer.id);
+    setCustomerSearchTerm(newCustomer.company);
+    setSchnellanlageOffen(false);
   };
 
   return {
     // Data
-    inquiries, customers, articles, suppliers, folders, users, loading,
+    inquiries, customers, articles, mitArtikeln, laedtArtikel, suppliers, users, loading,
+    // Die Ordner lädt `useOrdner`; `folders` bleibt für das Ordnerfeld des Formulars.
+    folders: ordner.ordner, ordner, vorgaenge, fetchData,
     productSettings, weightRules, productTemplates, templateForArticle,
     // UI state
     showForm, setShowForm,
-    folderName, setFolderName, folderColor, setFolderColor,
-    folderIsPublic, setFolderIsPublic,
-    showFolderModal, setShowFolderModal, selectedFolder, setSelectedFolder,
     searchTerm, setSearchTerm, statusFilter, setStatusFilter,
     creatorFilters, setCreatorFilters,
     // Form state
     selectedCustomer, selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-    positions, notes, setNotes, editingInquiryId, createForPurchaseMode,
+    positions, notes, setNotes, internalNotes, setInternalNotes, editingInquiryId, createForPurchaseMode,
+    customerReference, setCustomerReference,
+    schnellanlageOffen, setSchnellanlageOffen, interessentAngelegt,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
+    schliesseAlleListen,
     // PO import
     poSearchTerm, poSearchResults, showPoSearchDropdown, loadingPoSearch, showPoImportModal,
     selectedPurchaseOrder, selectedPoItems, poImportMode, setPoImportMode,
-    poAttachmentSelection, togglePoAttachmentSelection, poImporting,
+    poAttachmentSelection, togglePoAttachmentSelection, poImporting, poArtikelnummern,
     setShowPoSearchDropdown, setSelectedPoItems,
     // Actions
-    createFolder, deleteFolder, assignToFolder,
     addPosition, removePosition, updatePosition, updatePositionFields, duplicatePositionForDimensions,
     addRptInfo, updateRptInfo, removeRptInfo,
     searchPurchaseOrders, selectPurchaseOrderForImport, togglePoItemSelection, importSelectedPoItems,

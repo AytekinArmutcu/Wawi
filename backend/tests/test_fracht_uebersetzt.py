@@ -28,15 +28,18 @@ DEUTSCH = ("Frachtkosten", "Kombination", "Warenwert", "Transportkosten",
 
 
 def _angebot(sprache: str) -> str:
-    """Drei Staffeln: frei Haus, Spediteur mit Paletten-Aufschlag, ohne Preis."""
+    """Drei Staffeln: Spediteur mit Paletten-Aufschlag, frei Haus, ohne Preis.
+
+    Die kleinste Staffel liegt unter der Frei-Haus-Grenze (seit 2026-11-26):
+    sonst sagt der Liefertext „Frei“ und jede Zelle „frei Haus“."""
     pos = {"position_number": 1, "article_name": "Beutel", "quantity": 10000,
            "staffed_prices": [{"quantity": 10000}, {"quantity": 20000}, {"quantity": 30000}]}
     eins, zwei, drei = (f"Pos. 1 – Beutel ({m} Stk)" for m in ("10.000", "20.000", "30.000"))
     quote = {"quote_number": "ANG-1", "items": [pos], "transport_calculation_data": {
         "country": "de", "results": [],
-        "combinations": [{"label": eins, "wert_eur": 1000}, {"label": zwei, "wert_eur": 200},
+        "combinations": [{"label": eins, "wert_eur": 200}, {"label": zwei, "wert_eur": 1000},
                          {"label": drei, "wert_eur": 300}],
-        "combo_selections": {zwei: {"finalPrice": 105.0, "baseName": "DHL", "basePrice": 45.0,
+        "combo_selections": {eins: {"finalPrice": 105.0, "baseName": "DHL", "basePrice": 45.0,
                                     "palette": 60.0, "paletteKey": "x-2xeuropalette"}},
     }}
     return PDFService().generate_sales_quote_html(quote, {"company": "K"}, language=sprache)

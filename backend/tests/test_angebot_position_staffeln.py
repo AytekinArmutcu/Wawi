@@ -74,8 +74,9 @@ def test_drei_staffeln_ergeben_drei_varianten():
 
 
 def test_ohne_material_trotzdem_je_menge_eine_variante():
-    """`generateVariants` liefert ohne Material gar keine Variante - dann gaebe
-    es keinen VK je Menge. Hier gibt es sie, mit leerem Material."""
+    """Auch ohne Material je Menge eine Variante, mit leerem Material - sonst
+    gaebe es keinen VK je Menge. (Bis 2026-11-27 lieferte `generateVariants`
+    ohne Material gar keine; seit Preis je Kombination baut es sie ebenso.)"""
     pos = _position(ETIKETT, [{"quantity": "1000", "price_per_1000": "9"},
                               {"quantity": "2000", "price_per_1000": "8"}])
     assert [x["quantity"] for x in pos["variants"]] == [1000, 2000]

@@ -10,6 +10,7 @@ from typing import List
 from datetime import datetime, timezone, timedelta
 from urllib.parse import quote
 
+from pydantic import TypeAdapter, ValidationError
 from pymongo import ReturnDocument
 
 from models import (
@@ -29,28 +30,28 @@ from .helpers import (
     validiere_gegen,
     assert_keine_negativen_betraege,
     as_id, as_ids, optional_id,
-    belegfracht,
+    rechnungsfracht,
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text,
+    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text, kundenreferenz,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
-    auskunft, loeschen, mit_namen,
-    markiere_versendet, protokoll, protokolliere, pruefe_empfaenger,
+    auskunft, kunden as kundenhilfe, loeschen, mit_namen,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
     erlaubte_adressen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
     lade_abs_zur_verpackung, ab_zur_verpackung, angebotsposition,
 )
-from utils.pricing import (calculate_item_cliche, effective_quantity, getilgt,
+from utils.pricing import (calculate_item_cliche, document_lines, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier, skonto_gilt, skontobetrag)
-from utils.format import kunden_anzeige, masszahl
+from utils.format import kunden_anzeige, masse_text, masszahl
 from utils.liefertermine import als_speicherdatum, deutsche_zeit
 
 import logging
@@ -312,8 +313,15 @@ async def get_invoices(antwort: Response, q: str = "", jahr: int = 0,
     unlesbar = []
     for inv_data in invoices:
         try:
-            invoice = Invoice(**inv_data)
             customer = customers.get(inv_data.get("customer_id"))
+            # Der Name aus dem Stamm, wenn der Beleg keinen traegt (seit
+            # 2026-11-24, CLAUDE.md 5.10): die Liste suchte ihn vorher im
+            # Browser in der Kundenliste, las dort `company_name` und zeigte
+            # beim Firmenkunden die Person. Ein gespeicherter Name bleibt - so
+            # ging die Rechnung hinaus. Gespeichert wird hier nichts.
+            if not inv_data.get("customer_name") and kunden_anzeige(customer):
+                inv_data["customer_name"] = kunden_anzeige(customer)
+            invoice = Invoice(**inv_data)
             errors = generator.validate(inv_data, company=company, customer=customer)
             # Summen wie im PDF: inklusive Klischeekosten und mit dem
             # tatsächlichen Steuerfall (die Model-Properties kennen beides nicht).
@@ -389,6 +397,45 @@ async def get_invoice(invoice_id: str, current_user: User = Depends(get_current_
     )
 
 
+#: Datumsfelder der Rechnung, die `PUT /invoices/{id}` als Datum speichert
+#: (seit 2026-11-10, CLAUDE.md 5.10). Der Rumpf ist ein freies dict, und
+#: `validiere_gegen` prueft nur: ein Datum als Text ("2026-12-01") ging bis
+#: dahin als Text in die Datenbank, und das Mahnwesen vergleicht `due_date`
+#: per `$lt` mit einem datetime - die Rechnung fiel dort heraus.
+RECHNUNGSDATEN = ("invoice_date", "due_date", "ordered_date")
+#: Nur diese darf leer sein; das Formular schickt ein leeres "Bestellt am" als "".
+_RECHNUNGSDATUM_LEER_ERLAUBT = ("ordered_date",)
+_DATUM = TypeAdapter(datetime)
+
+
+def rechnungsdaten_leeren(daten: dict) -> dict:
+    """Ein leeres "Bestellt am" (``""``, nur Leerzeichen) heisst ``None`` - vor
+    `validiere_gegen`, das einen leeren Text als Datum ablehnt. Rechnungsdatum
+    und Faelligkeit sind Pflicht; dort bleibt ``""`` stehen und wird ein 422."""
+    for feld in _RECHNUNGSDATUM_LEER_ERLAUBT:
+        wert = daten.get(feld)
+        if isinstance(wert, str) and not wert.strip():
+            daten[feld] = None
+    return daten
+
+
+def rechnungsdaten_als_datum(daten: dict) -> dict:
+    """Die Datumsfelder aus `RECHNUNGSDATEN` als datetime in UTC - **nach**
+    `validiere_gegen`, mit derselben Lesart wie das Modell (``TypeAdapter``):
+    ein reines Datum wird 00:00 UTC, eine Zeitangabe mit Zone wird nach UTC
+    umgerechnet, eine ohne Zone gilt als UTC. Was das Modell nicht lesen kann,
+    hat `validiere_gegen` schon mit 422 abgelehnt."""
+    for feld in RECHNUNGSDATEN:
+        if feld not in daten or daten[feld] is None:
+            continue
+        wert = daten[feld]
+        if not isinstance(wert, datetime):
+            wert = _DATUM.validate_python(wert)
+        daten[feld] = (wert.replace(tzinfo=timezone.utc) if wert.tzinfo is None
+                       else wert.astimezone(timezone.utc))
+    return daten
+
+
 @router.put("/invoices/{invoice_id}")
 async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User = Depends(get_current_user)):
     """Rechnung aendern.
@@ -413,10 +460,12 @@ async def update_invoice(invoice_id: str, invoice_data: dict, current_user: User
     # Freier Rumpf, keine Modellpruefung: die Kunden-Artikelnummer der
     # Positionen wie beim Angebot bereinigen (CLAUDE.md 5.6d).
     kunden_artikelnummern_pruefen(invoice_data.get("items"))
-    invoice_data = filter_update(invoice_data, Invoice, INVOICE_GESPERRT)
+    invoice_data = rechnungsdaten_leeren(filter_update(invoice_data, Invoice, INVOICE_GESPERRT))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): Liste und
     # Detailseite bauen `Invoice(**…)`, ein Text als Menge fiele erst dort.
     validiere_gegen(Invoice, existing, invoice_data)
+    # Daten als Datum speichern, nicht als Text aus dem Rumpf (CLAUDE.md 5.10).
+    rechnungsdaten_als_datum(invoice_data)
     invoice_data["updated_at"] = datetime.now(timezone.utc)
     await db.invoices.update_one({"id": invoice_id}, {"$set": invoice_data})
     
@@ -551,8 +600,11 @@ async def create_credit_note(credit_note_data: CreditNoteCreate, current_user: U
         created_by=current_user.id
     )
     
-    await db.credit_notes.insert_one(credit_note.dict())
-    return credit_note
+    # `customer_name` steht nur in der Antwort (`mit_kundennamen`), nie im
+    # Dokument: der Name gehoert zum Kundenstamm (seit 2026-11-24).
+    dokument = credit_note.dict(exclude={"customer_name"})
+    await db.credit_notes.insert_one(dict(dokument))
+    return CreditNote(**(await kundenhilfe.mit_kundennamen(db, dokument)))
 
 
 @router.get("/credit-notes", response_model=List[CreditNote])
@@ -567,6 +619,8 @@ async def get_credit_notes(antwort: Response, q: str = "", jahr: int = 0,
     )
     credit_notes = await uebersicht(db, "credit_notes", filter_, antwort=antwort,
                                     skip=skip, limit=limit)
+    # Der Kundenname kommt vom Server, beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, credit_notes)
     return [CreditNote(**cn) for cn in credit_notes]
 
 
@@ -577,7 +631,7 @@ async def get_credit_note(credit_note_id: str, current_user: User = Depends(get_
     credit_note = await db.credit_notes.find_one({"id": credit_note_id})
     if not credit_note:
         raise HTTPException(status_code=404, detail="Credit note not found")
-    return CreditNote(**credit_note)
+    return CreditNote(**(await kundenhilfe.mit_kundennamen(db, credit_note)))
 
 
 @router.put("/credit-notes/{credit_note_id}/settle")
@@ -1563,8 +1617,10 @@ async def create_commission(commission_data: CommissionCreate, current_user: Use
         period_end=period_end
     )
     
-    await db.commissions.insert_one(commission.dict())
-    return commission
+    # `customer_name` nur in der Antwort, nie im Dokument (seit 2026-11-24).
+    dokument = commission.dict(exclude={"customer_name"})
+    await db.commissions.insert_one(dict(dokument))
+    return Commission(**(await kundenhilfe.mit_kundennamen(db, dokument)))
 
 
 @router.get("/commissions", response_model=List[Commission])
@@ -1580,6 +1636,8 @@ async def get_commissions(antwort: Response, skip: int = 0,
     commissions = await uebersicht(db, "commissions", {}, antwort=antwort,
                                    skip=skip, limit=limit,
                                    sortierung="commission_date")
+    # Der Kundenname kommt vom Server (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, commissions)
     return [Commission(**c) for c in commissions]
 
 
@@ -1592,6 +1650,8 @@ async def get_commissions_by_partner(partner_id: str, antwort: Response,
     commissions = await uebersicht(db, "commissions", {"partner_id": partner_id},
                                    antwort=antwort, skip=skip, limit=limit,
                                    sortierung="commission_date")
+    # Der Kundenname kommt vom Server (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, commissions)
     return [Commission(**c) for c in commissions]
 
 
@@ -1668,7 +1728,17 @@ async def _prepare_pdf_service(db, items: list) -> tuple:
         pdf_service.set_company_info(company_settings)
 
     product_settings = await db.product_settings.find_one({}, {"_id": 0})
-    articles = await db.articles.find({}, {"_id": 0}).to_list(1000)
+    # Fuer die Uebersetzung des Produktnamens nur die Produkte des Belegs und
+    # nur `id` und `translations` (seit 2026-11-24, wie `sales.py`). Vorher
+    # bis zu 1.000 volle Produkte samt allen Artikeln je PDF.
+    article_ids = sorted({item.get('article_id') for item in (items or [])
+                          if isinstance(item, dict) and isinstance(item.get('article_id'), str)
+                          and item.get('article_id')})
+    articles = []
+    if article_ids:
+        articles = await db.articles.find(
+            {"id": {"$in": article_ids}}, {"_id": 0, "id": 1, "translations": 1}
+        ).to_list(len(article_ids))
     pdf_service.set_translation_data(product_settings, articles)
 
     pdf_service.set_templates_data(await load_templates_for_items(items or []))
@@ -1901,6 +1971,39 @@ async def update_invoice_status(invoice_id: str, status_data: dict, current_user
     return {"message": "Invoice status updated successfully"}
 
 
+#: Belegkopf, den Storno und Schlussrechnung von ihrer Ausgangsrechnung
+#: uebernehmen (seit 2026-11-10, CLAUDE.md 5.6a/5.6e): Kundenname (die Suche
+#: der Uebersicht laeuft darueber), Vorgangsbezug und alles, was das
+#: Rechnungs-PDF druckt. **Nicht** `freight_id`/`delivery_note_id`:
+#: `warehouse._rechnung_zur_fracht` sucht ueber `freight_id` die Rechnung zur
+#: Fracht, und weder Storno noch Schlussrechnung ist sie.
+BELEGKOPF = (
+    "customer_name",
+    "order_confirmation_id", "order_confirmation_number",
+    "sales_quote_id", "quote_number", "order_number",
+    "internal_reference", "delivery_note_number", "ordered_by", "ordered_date",
+    "customer_vat_id", "delivery_terms", "payment_method_text",
+    "delivery_address_name", "delivery_address_street", "delivery_address_city",
+    "delivery_address_country", "foil_weight",
+)
+
+
+async def belegkopf_der_rechnung(db, rechnung: Invoice) -> dict:
+    """Die Felder aus `BELEGKOPF` der Rechnung, fuer ``Invoice(**…)``.
+
+    Fehlt der Kundenname (Altbestand, Rechnungen aus dem Formular vor
+    2026-09-18), kommt er aus dem Kundenstamm (`kunden_anzeige`) - wie in den
+    Vorbelegungen.
+    """
+    kopf = {feld: getattr(rechnung, feld) for feld in BELEGKOPF}
+    if not kopf["customer_name"] and rechnung.customer_id:
+        kunde = await db.customers.find_one(
+            {"id": rechnung.customer_id},
+            {"_id": 0, "company": 1, "first_name": 1, "last_name": 1})
+        kopf["customer_name"] = kunden_anzeige(kunde) or None
+    return kopf
+
+
 @router.post("/invoices/{invoice_id}/storno")
 async def create_storno_invoice(invoice_id: str, current_user: User = Depends(get_current_user)):
     """Storniert eine Rechnung und erstellt eine zugehörige Storno-Rechnung.
@@ -1935,6 +2038,7 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         )
     
     original_obj = Invoice(**original)
+    kopf = await belegkopf_der_rechnung(db, original_obj)
     storno_number = await generate_storno_number()
 
     # Der Storno hebt die Rechnung **vollstaendig** auf (CLAUDE.md 5.6e):
@@ -2003,19 +2107,9 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
         payment_terms=original_obj.payment_terms,
         items=storno_items,
         notes=f"Storno zu Rechnung {original_obj.invoice_number}",
-        internal_reference=original_obj.internal_reference,
-        delivery_note_number=original_obj.delivery_note_number,
-        ordered_by=original_obj.ordered_by,
-        ordered_date=original_obj.ordered_date,
-        customer_vat_id=original_obj.customer_vat_id,
-        delivery_terms=original_obj.delivery_terms,
-        payment_method_text=original_obj.payment_method_text,
-        delivery_address_name=original_obj.delivery_address_name,
-        delivery_address_street=original_obj.delivery_address_street,
-        delivery_address_city=original_obj.delivery_address_city,
-        delivery_address_country=original_obj.delivery_address_country,
-        foil_weight=original_obj.foil_weight,
-        order_confirmation_id=original_obj.order_confirmation_id,
+        # Belegkopf samt Kundenname und Vorgangsbezug (seit 2026-11-10): ohne
+        # `customer_name` fand die Uebersicht den Storno nicht (CLAUDE.md 5.6e).
+        **kopf,
         transport_costs=-fracht if fracht > 0 else None,
         transport_provider=original_obj.transport_provider if fracht > 0 else None,
         storno_of_invoice_id=original_obj.id,
@@ -2037,7 +2131,7 @@ async def create_storno_invoice(invoice_id: str, current_user: User = Depends(ge
             "status": "storniert",
             "storno_invoice_id": storno_invoice.id,
             "storno_invoice_number": storno_number,
-            "updated_at": datetime.now(timezone.utc).isoformat()
+            "updated_at": datetime.now(timezone.utc)
         }}
     )
     if markiert.modified_count != 1:
@@ -2370,7 +2464,7 @@ async def _zahlung_buchen(db, invoice: dict, *, amount, skonto_applied, payment_
             "skonto_applied": skonto_applied,
             "skonto_amount": skonto_amount,
             "payment_notes": notes,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc),
         }
         if not kopffelder:
             for feld in ("skonto_applied", "skonto_amount", "payment_notes"):
@@ -2507,7 +2601,7 @@ async def mark_invoice_as_vorkasse(invoice_id: str, data: dict = Body(...), curr
             "created_by": current_user.id,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }],
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "updated_at": datetime.now(timezone.utc),
     }
     if gedeckt:
         update["status"] = "paid"
@@ -2517,25 +2611,17 @@ async def mark_invoice_as_vorkasse(invoice_id: str, data: dict = Body(...), curr
             "status": update.get("status", invoice.get("status"))}
 
 
-@router.post("/invoices/{invoice_id}/create-final-invoice")
-async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
-    """Schlussrechnung erstellen nach Wareneingang (bei Vorkasse).
-    
-    Berechnet die Differenz zwischen tatsächlichem Warenwert und Vorkasse-Betrag.
-    Body: { "final_items": [...], "notes": "..." }
-    
-    Falls final_items nicht angegeben, werden die Originalpositionen übernommen.
-    """
-    db = get_db()
-    
-    vorkasse_invoice = await db.invoices.find_one({"id": invoice_id})
+async def _vorkasse_fuer_schlussrechnung(db, invoice_id: str) -> dict:
+    """Die Vorkasse-Rechnung, zu der eine Schlussrechnung entstehen darf -
+    sonst 404/400/409. Dieselben Absagen fuer Anlegen und Vorschau."""
+    vorkasse_invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not vorkasse_invoice:
         raise HTTPException(status_code=404, detail="Vorkasse-Rechnung nicht gefunden")
     if not vorkasse_invoice.get("is_vorkasse"):
         raise HTTPException(status_code=400, detail="Rechnung ist keine Vorkasse-Rechnung")
-    
-    # Die Verlinkung unten ueberschreibt `vorkasse_invoice_id`. Ohne diese
-    # Pruefung liessen sich beliebig viele Schlussrechnungen zur selben
+
+    # Die Verlinkung beim Anlegen ueberschreibt `vorkasse_invoice_id`. Ohne
+    # diese Pruefung liessen sich beliebig viele Schlussrechnungen zur selben
     # Vorkasse anlegen - jede mit eigener Nummer, jede beim Kunden faellig,
     # und nur die letzte noch auffindbar (AUDIT.md #13).
     if vorkasse_invoice.get("vorkasse_invoice_id"):
@@ -2544,25 +2630,153 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
             detail=(f"Zur Vorkasse gibt es bereits die Schlussrechnung "
                     f"{vorkasse_invoice.get('vorkasse_invoice_number')}."),
         )
-    
-    vorkasse_amount = vorkasse_invoice.get("vorkasse_amount") or vorkasse_invoice.get("paid_amount") or 0
-    
-    # Items für Schlussrechnung
-    final_items_data = data.get("final_items")
-    if final_items_data:
-        items = [InvoiceItem(**it) for it in final_items_data]
+    return vorkasse_invoice
+
+
+#: Was der Schlussrechnungs-Dialog an einer Position aendern darf. Alles
+#: andere (Spezifikation, Klischee, Positionsnummer ...) kommt von der
+#: Ursprungsposition der Vorkasse-Rechnung.
+SCHLUSS_AENDERBAR = ("quantity", "price_per_1000", "total_price", "tax_rate",
+                     "article_name", "article_number", "description")
+
+
+def _schlussrechnung_positionen(vorkasse_invoice: dict, final_items) -> list:
+    """Die Positionen der Schlussrechnung als `InvoiceItem`, mit **neuen** IDs.
+
+    * Ohne ``final_items``: alle Positionen der Vorkasse-Rechnung.
+    * Eine Position mit der ``id`` einer Ursprungsposition: die
+      Ursprungsposition, nur `SCHLUSS_AENDERBAR` aus dem Rumpf. So schickt es
+      der Dialog seit 2026-11-10; vorher baute der Server die Position allein
+      aus Name, Menge und Preis neu, und Klischee, Spezifikation,
+      Positionsnummer und Kunden-Artikelnummer gingen verloren.
+    * Ohne oder mit unbekannter ``id`` (aeltere Aufrufer): so, wie sie kommt.
+
+    Neue IDs, weil zwei Belege nie dieselben Positions-IDs tragen
+    (CLAUDE.md 5.1b); vorher uebernahm die Schlussrechnung ohne
+    ``final_items`` die der Vorkasse.
+    """
+    ursprung = {it["id"]: it for it in vorkasse_invoice.get("items") or []
+                if isinstance(it, dict) and isinstance(it.get("id"), str)}
+    if final_items is not None and not isinstance(final_items, list):
+        raise HTTPException(status_code=422, detail="final_items muss eine Liste sein")
+    if not final_items:
+        roh = [dict(it) for it in vorkasse_invoice.get("items") or [] if isinstance(it, dict)]
     else:
-        items = [InvoiceItem(**it) for it in vorkasse_invoice.get("items", [])]
-    
-    # Warenwert - aus derselben Quelle wie der Beleg selbst (AUDIT.md #17).
-    # Vorher stand hier eine eigene Formel mit festem 19-Prozent-Rueckfall und
-    # ohne Klischee; die Schlussrechnung wich damit von ihrem eigenen PDF ab.
-    _n, _s, final_gross, _g = await invoice_totals(
-        db, {"customer_id": vorkasse_invoice.get("customer_id"),
-             "items": [it.dict() for it in items]})
-    
-    difference = round(final_gross - vorkasse_amount, 2)
-    
+        # Geld und Mengen nie negativ (AUDIT.md #77, CLAUDE.md 7).
+        assert_keine_negativen_betraege({"final_items": final_items})
+        roh = []
+        for i, it in enumerate(final_items):
+            if not isinstance(it, dict):
+                raise HTTPException(status_code=422,
+                                    detail=f"final_items[{i}] ist keine Position")
+            basis = ursprung.get(it.get("id")) if isinstance(it.get("id"), str) else None
+            if basis is None:
+                roh.append(dict(it))
+                continue
+            pos = {**basis, **{k: it[k] for k in SCHLUSS_AENDERBAR if k in it}}
+            # Menge oder Preis geaendert, Betrag nicht mitgeschickt: neu
+            # rechnen wie `create_invoice`, sonst stuende der alte Betrag da.
+            if "total_price" not in it and ("quantity" in it or "price_per_1000" in it):
+                try:
+                    pos["total_price"] = (float(pos.get("quantity") or 0) / 1000
+                                          * float(pos.get("price_per_1000") or 0))
+                except (TypeError, ValueError):
+                    pass  # dann meldet `InvoiceItem` unten den Wert mit 422
+            roh.append(pos)
+    positionen = []
+    for i, pos in enumerate(roh):
+        pos.pop("id", None)
+        try:
+            positionen.append(InvoiceItem(**pos))
+        except ValidationError as fehler:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["final_items", i, *f["loc"]], "msg": f["msg"]}
+                for f in fehler.errors()[:5]])
+    return positionen
+
+
+async def _schlussrechnung_entwurf(db, vorkasse_invoice: dict, final_items) -> dict:
+    """Positionen und Summen der Schlussrechnung - **eine** Rechnung fuer
+    Anlegen und Vorschau (`final-invoice-preview`), damit der Dialog zeigt,
+    was entsteht.
+
+    Fracht und Spediteur kommen unveraendert von der Vorkasse-Rechnung (seit
+    2026-11-10; vorher fehlten sie, und die Differenz wies dem Kunden eine
+    Gutschrift in Hoehe der Fracht aus). Summen ueber `invoice_totals` (mit
+    Klischee-Faktor und Steuerfall des Kunden, AUDIT.md #17), die
+    Klischeesumme aus denselben Belegzeilen (`document_lines`).
+    """
+    positionen = _schlussrechnung_positionen(vorkasse_invoice, final_items)
+    try:
+        fracht = round(float(vorkasse_invoice.get("transport_costs") or 0), 2)
+    except (TypeError, ValueError):
+        fracht = 0.0
+    fracht = fracht if fracht > 0 else None
+    zeilen = [it.dict() for it in positionen]
+    netto, steuer, brutto, _gruppen = await invoice_totals(
+        db, {"customer_id": vorkasse_invoice.get("customer_id"), "items": zeilen,
+             "transport_costs": fracht})
+    klischee = sum(z["net"] for z in document_lines(
+        zeilen, await load_cliche_multipliers(db), fracht) if z["is_cliche"])
+    vorkasse_amount = (vorkasse_invoice.get("vorkasse_amount")
+                       or vorkasse_invoice.get("paid_amount") or 0)
+    differenz = round(brutto - vorkasse_amount, 2)
+    return {
+        "items": positionen,
+        "transport_costs": fracht,
+        "transport_provider": vorkasse_invoice.get("transport_provider") if fracht else None,
+        "net_total": netto,
+        "tax_total": steuer,
+        "gross_total": brutto,
+        # Warenwert netto ohne Klischee und Fracht - fuer den Dialog, der beide
+        # getrennt ausweist (die Fracht verteilt `transport_lines` centgenau).
+        "goods_total": round(netto - klischee - (fracht or 0), 2),
+        "cliche_total": round(klischee, 2),
+        "vorkasse_amount": vorkasse_amount,
+        "difference": differenz,
+        "difference_label": ("Nachzahlung" if differenz > 0
+                             else "Gutschrift" if differenz < 0 else "Ausgeglichen"),
+    }
+
+
+@router.post("/invoices/{invoice_id}/final-invoice-preview")
+async def preview_final_invoice(invoice_id: str, data: dict = Body(default={}),
+                                current_user: User = Depends(get_current_user)):
+    """Summen der Schlussrechnung, ohne sie anzulegen (seit 2026-11-10).
+
+    Rumpf ``{final_items?}`` wie `create-final-invoice`. Schreibt nichts und
+    zieht keine Nummer. Der Dialog zeigt damit dieselben Zahlen, die das
+    Anlegen ergibt; vorher rechnete er selbst (ohne Klischee, Fracht und
+    Steuerbefreiung, ein Satz 0 wurde 19).
+    """
+    db = get_db()
+    vorkasse_invoice = await _vorkasse_fuer_schlussrechnung(db, invoice_id)
+    entwurf = await _schlussrechnung_entwurf(db, vorkasse_invoice, data.get("final_items"))
+    return {k: v for k, v in entwurf.items() if k not in ("items", "transport_provider")}
+
+
+@router.post("/invoices/{invoice_id}/create-final-invoice")
+async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_user: User = Depends(get_current_user)):
+    """Schlussrechnung erstellen nach Wareneingang (bei Vorkasse).
+
+    Berechnet die Differenz zwischen tatsächlichem Warenwert und Vorkasse-Betrag.
+    Body: { "final_items": [...], "notes": "..." }
+
+    Falls final_items nicht angegeben, werden die Originalpositionen übernommen.
+    Positionen und Summen: `_schlussrechnung_entwurf`, dieselbe Rechnung wie
+    die Vorschau. Belegkopf, Fracht und Klischee kommen von der Vorkasse
+    (CLAUDE.md 5.6a).
+    """
+    db = get_db()
+
+    vorkasse_invoice = await _vorkasse_fuer_schlussrechnung(db, invoice_id)
+    entwurf = await _schlussrechnung_entwurf(db, vorkasse_invoice, data.get("final_items"))
+    vorkasse_amount = entwurf["vorkasse_amount"]
+    items = entwurf["items"]
+    final_gross = entwurf["gross_total"]
+    difference = entwurf["difference"]
+    kopf = await belegkopf_der_rechnung(db, Invoice(**vorkasse_invoice))
+
     from models import InvoiceType
     inv_type = vorkasse_invoice.get("invoice_type", "outgoing")
     try:
@@ -2591,7 +2805,12 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
         payment_terms=pt_enum,
         items=items,
         notes=data.get("notes") or f"Schlussrechnung zu Vorkasse {vorkasse_invoice.get('invoice_number')}",
-        order_confirmation_id=vorkasse_invoice.get("order_confirmation_id"),
+        # Belegkopf, Fracht und Spediteur der Vorkasse (seit 2026-11-10; vorher
+        # nur `order_confirmation_id` - die Schlussrechnung druckte keine
+        # Kopfangaben und war ueber den Kundennamen nicht auffindbar).
+        **kopf,
+        transport_costs=entwurf["transport_costs"],
+        transport_provider=entwurf["transport_provider"],
         is_final_invoice=True,
         vorkasse_invoice_id=invoice_id,
         vorkasse_invoice_number=vorkasse_invoice.get("invoice_number"),
@@ -2631,7 +2850,7 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
             "vorkasse_invoice_id": final_invoice.id,
             "vorkasse_invoice_number": final_invoice.invoice_number,
             "is_final_invoice": False,
-            "updated_at": datetime.now(timezone.utc).isoformat(),
+            "updated_at": datetime.now(timezone.utc),
         }}
     )
     if verknuepft.modified_count != 1:
@@ -2727,11 +2946,11 @@ async def build_article_description(item: dict, db=None) -> str:
     lines = []
 
     # 1. Dimensions
-    w, ln = item.get('width'), item.get('length')
-    if w or ln:
-        # masszahl: das Modell fuehrt Masse als Kommazahl - roh stand hier
-        # "89.0 x 67.0 mm" auf der Rechnung (bis 2026-09-28).
-        lines.append(f"{masszahl(w) or '-'} x {masszahl(ln) or '-'} mm")
+    # masse_text (mit masszahl): roh stand hier "89.0 x 67.0 mm" auf der
+    # Rechnung (bis 2026-09-28), ohne Laenge "400 x - mm" (bis 2026-11-26).
+    format_text = masse_text(item.get('width'), item.get('length'))
+    if format_text:
+        lines.append(format_text)
 
     # Extra dimensions
     extras = []
@@ -3032,8 +3251,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     da_city = f'{dn.get("recipient_zip", "")} {dn.get("recipient_city", "")}'.strip()
     da_country = dn.get("recipient_country", "")
 
-    # Payment terms from running sheet or customer
-    angaben = rechnungsangaben(running_sheet, customer)
+    # Payment terms from running sheet or customer. Referenz: Laufzettel,
+    # sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+    angaben = rechnungsangaben(running_sheet, customer, referenz=await kundenreferenz(
+        db, running_sheet, ab, packing_items[0] if packing_items else None))
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
@@ -3054,6 +3275,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
 
     kunden_name = kunden_anzeige(customer)
+
+    # Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md 5.6b); ein
+    # Vorschlag - das Formular nennt die Rechnung, die sie schon traegt.
+    fracht, fracht_schon = await rechnungsfracht(db, ab)
 
     return {
         "positions_without_price": ohne_preis,
@@ -3087,8 +3312,10 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "customer_name": kunden_name,
         # **Nicht `ab["transport_costs"]`**: erreicht der Warenwert die
         # Freigrenze, liefert das Haus frei, und das Feld traegt trotzdem den
-        # Preis des Spediteurs (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        # Preis des Spediteurs (CLAUDE.md §5.6b). Und nur auf der ersten
+        # Rechnung des Auftrags (`rechnungsfracht`, seit 2026-11-26).
+        "transport_costs": fracht,
+        "fracht_bereits_berechnet": fracht_schon,
         "transport_provider": (ab or {}).get("transport_provider"),
         # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
         # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
@@ -3193,7 +3420,9 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    angaben = rechnungsangaben(running_sheet, customer)
+    # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+    angaben = rechnungsangaben(running_sheet, customer,
+                               referenz=await kundenreferenz(db, running_sheet, ab))
     payment_text = angaben["payment_method_text"]
     delivery_terms = angaben["delivery_terms"]
     ordered_by = angaben["ordered_by"]
@@ -3215,6 +3444,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
 
     kunden_name = kunden_anzeige(customer) or ab.get("customer_name", "")
+
+    fracht, fracht_schon = await rechnungsfracht(db, ab)
 
     return {
         "positions_without_price": ohne_preis,
@@ -3241,8 +3472,12 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
         # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.
         "internal_reference": angaben["internal_reference"],
-        # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b).
-        "transport_costs": await belegfracht(db, ab),
+        # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b) -
+        # und nur auf der ersten des Auftrags (`rechnungsfracht`, seit
+        # 2026-11-26). Ein Vorschlag; das Formular nennt die Rechnung, die
+        # sie schon traegt.
+        "transport_costs": fracht,
+        "fracht_bereits_berechnet": fracht_schon,
         "transport_provider": ab.get("transport_provider"),
         # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
         # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
@@ -3264,43 +3499,49 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
 # INVOICE EMAIL SEND
 # ============================================================================
 
-async def render_invoice_email(db, invoice: dict, language: str, message, empfaenger=()):
+async def render_invoice_email(db, invoice: dict, language: str, message, empfaenger=(), *,
+                               current_user):
     """E-Mail-HTML der Rechnung, fuer **Versand und Vorschau** (CLAUDE.md 5.9c).
 
     Ein reines Anschreiben wie bei Angebot und AB: Anrede (``anrede``, mit
     ``interne`` bei mehr als einem Empfaenger), Dank fuer die Bestellung beim
     Markennamen, Rechnungsnummer und -datum, Freitext, Rueckfrage-Satz mit
-    Rechnungsmail und Telefon, Grussformel und die **Firma** als Signatur -
-    nicht der Absender. Jeder eingesetzte Wert ist escaped (AUDIT.md #65),
-    das baut `email_service.generate_customer_email_html`.
+    Rechnungsmail und Telefon, Grussformel und die Signatur „Buchhaltung“
+    (CLAUDE.md 5.9c, „Mail-Signaturen“; ``current_user`` nur, wenn sie den
+    persoenlichen Teil zeigt oder abgeschaltet ist). Jeder eingesetzte Wert
+    ist escaped (AUDIT.md #65), das baut
+    `email_service.generate_customer_email_html`.
 
     Die Sprache wirkt nur auf den Mailtext: das Rechnungs-PDF kennt keine
     (`pdf_service.generate_invoice_html`) und bleibt deutsch.
 
-    Liefert ``(html, customer_data)``.
+    Liefert ``(html, customer_data, inline_anhaenge)``; ``inline_anhaenge``
+    ist das Logo der Signatur (Versand: an ``send_email``, Vorschau: als
+    ``data:`` eingesetzt).
     """
     from services import email_service
-    from services.email_service import firmensignatur, rechnungsfelder
+    from services.email_service import rechnungsfelder
+    from .helpers.signaturen import signatur_fuer_mail
 
     customer_data = None
     if invoice.get("customer_id"):
         customer_data = await db.customers.find_one({"id": invoice["customer_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0}) or {}
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     interne = ()
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, "invoice", current_user, language, company_settings=company_settings)
     html = email_service.generate_customer_email_html(
         "invoice", customer_data, language=language, custom_message=message,
         empfaenger=empfaenger, interne=interne,
         felder=rechnungsfelder(invoice, company_settings, language),
-        signatur_html=firmensignatur(company_settings),
+        signatur_html=signatur_html,
     )
-    return html, customer_data
+    return html, customer_data, inline_anhaenge
 
 
 @router.post("/invoices/{invoice_id}/email-preview")
@@ -3311,6 +3552,8 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
     bestimmen die Anrede wie beim Versand, sind aber keine Pflicht und werden
     nicht geprueft: die Vorschau verschickt nichts.
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     invoice = await db.invoices.find_one({"id": invoice_id}, {"_id": 0})
     if not invoice:
@@ -3324,12 +3567,16 @@ async def preview_invoice_email(invoice_id: str, preview_data: dict = Body(defau
     empfaenger = [a.strip() for a in roh if isinstance(a, str) and a.strip()]
 
     language = preview_data.get("language") or "de"
-    html, _ = await render_invoice_email(
-        db, invoice, language, preview_data.get("message", ""), empfaenger)
+    html, _, inline_anhaenge = await render_invoice_email(
+        db, invoice, language, preview_data.get("message", ""), empfaenger,
+        current_user=current_user)
     number = invoice.get("invoice_number", "")
     return {
         "subject": preview_data.get("subject") or f"Rechnung {number}",
-        "html": html,
+        # Das Logo der Signatur als data:-URI (CLAUDE.md 5.9c). Nur in der Vorschau.
+        "html": vorschau_mit_logo(html, inline_anhaenge),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Rechnung_{number}.pdf",
     }
@@ -3361,8 +3608,9 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     language = email_data.get("language") or "de"
 
     # E-Mail-HTML ueber denselben Renderer wie die Vorschau.
-    email_html, customer_data = await render_invoice_email(
-        db, invoice, language, email_data.get("message", ""), [recipient_email])
+    email_html, customer_data, inline_anhaenge = await render_invoice_email(
+        db, invoice, language, email_data.get("message", ""), [recipient_email],
+        current_user=current_user)
 
     company_settings, cliche_multipliers = await _prepare_pdf_service(db, invoice.get('items'))
 
@@ -3395,11 +3643,16 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     if geprueft:
         attachments.append(geprueft)
 
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur inline (cid:), nicht in `attachments` (CLAUDE.md 5.9c).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_email,
         subject=subject,
         html_content=email_html,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     # Der teuerste Fall des Befunds: die Rechnung galt als versendet, obwohl
@@ -3407,7 +3660,7 @@ async def send_invoice_email(invoice_id: str, email_data: dict, current_user: Us
     # nichts passiert ist (AUDIT.md #16).
     assert_mail_versendet(result, "Die Rechnung")
     await protokolliere(
-        db, belegart="invoice", beleg_id=invoice_id,
+        db, absender=absender, belegart="invoice", beleg_id=invoice_id,
         belegnummer=invoice.get("invoice_number"), empfaenger=recipient_email,
         herkunft=herkunft, betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=invoice.get("customer_id"))

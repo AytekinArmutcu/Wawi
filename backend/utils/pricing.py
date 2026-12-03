@@ -2,6 +2,10 @@
 Shared pricing and total calculation utilities.
 Used by sales routes and PDF service to avoid duplicated pricing logic.
 """
+import math
+import re
+
+from .preiszeilen import angebotene_zeilen, angebotsbasis, gewaehlte_zeile
 
 
 # ---------------------------------------------------------------------------
@@ -71,10 +75,20 @@ def effective_quantity(item: dict) -> int:
 
 def calculate_item_total(item: dict, quote_status: str = None) -> float:
     """Calculate total_price for a quote/order item, considering variants and approval status.
-    
-    For quotes with variants:
-    - Before approval (draft/sent): Use Basis variant (first) only
-    - After approval (approved/ordered): Use selected variant only (by selected_quantity)
+
+    For quotes with variants (nur **angebotene** Zeilen zaehlen, ``is_offered``
+    nicht ``False`` - seit 2026-11-27, Preis je Kombination):
+    - Before approval (draft/sent): die Basiszeile unter den angebotenen
+      (`utils.preiszeilen.angebotsbasis`: ``is_base``, sonst Hauptauswahl mit
+      der Basismenge, sonst die erste angebotene)
+    - After approval (approved/ordered): die gewaehlte Zeile
+      (`utils.preiszeilen.gewaehlte_zeile`: Menge, dann Material mit Staerke
+      und Verbund, Optik und Druck). Bis 2026-11-27 galt die **erste** Zeile
+      der Menge - nach der Freigabe einer Material-Alternative also das
+      Hauptmaterial. Gibt es zur freigegebenen Menge keine Zeile, rechnet die
+      Summe wie bisher mit der ersten (angebotenen) Zeile weiter.
+    Fuer Altbestand (alle Zeilen angeboten, eine mit ``is_base``) dieselbe
+    Zeile wie vorher (`tests/test_angebot_summe_angeboten.py`).
     """
     if item.get("approved") is False:
         return 0.0
@@ -84,14 +98,18 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
     variants = item.get("variants", [])
     if variants:
         is_approved = quote_status in ("approved", "ordered")
-        
+        angeboten = angebotene_zeilen(item)
+        if not angeboten:
+            # Keine Zeile angeboten: nichts, das zaehlt.
+            return 0.0
+
         if is_approved and selected_qty:
-            # Nach Freigabe: nur ausgewählte Variante (selected_quantity)
-            target_variant = next((v for v in variants if v.get("quantity") == selected_qty), variants[0])
+            # Nach Freigabe: die gewaehlte Zeile (Rueckfall: erste angebotene)
+            target_variant = gewaehlte_zeile(item) or angeboten[0]
         else:
-            # Vor Freigabe: Basis-Variante (erste)
-            target_variant = variants[0]
-        
+            # Vor Freigabe: Basiszeile unter den angebotenen
+            target_variant = angebotsbasis(item) or angeboten[0]
+
         vk = float(target_variant.get("selected_vk_per_1000") or 0)
         qty = float(target_variant.get("quantity") or 0)
         if vk and qty:
@@ -133,42 +151,15 @@ def calculate_item_total(item: dict, quote_status: str = None) -> float:
 def selected_variant(item: dict) -> dict | None:
     """Die Variante, die verkauft wurde — oder ``None`` ohne Varianten.
 
-    Gesucht wird ueber ``selected_quantity`` (die Freigabe). Tragen mehrere
-    Varianten dieselbe Menge, gewinnt die, deren Spezifikation zur Position
-    passt — dieselbe Auswahl wie in ``sales.py::convert-to-purchase-order``,
-    damit Bestellung und Rechnung nicht verschiedene Varianten meinen.
-
-    Ohne Freigabe gilt die Basisvariante. Das ist derselbe Wert, den
-    ``build_quote_item`` ins flache ``price_per_1000`` spiegelt — hier hilft er
-    nur dort, wo die Spiegelung leer geblieben ist.
+    Seit 2026-11-27 nur noch der alte Name fuer
+    `utils.preiszeilen.gewaehlte_zeile` - die eine Regel, nach der auch
+    Summe (:func:`calculate_item_total`), Bestellung
+    (``sales.py::convert-to-purchase-order``) und Laufzettel die Zeile
+    waehlen: ohne Freigabe die Basiszeile, sonst die Zeile der freigegebenen
+    Menge mit dem Material der Position (Staerke und Verbund eingeschlossen),
+    ``None``, wenn es zur Menge keine Zeile gibt.
     """
-    variants = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
-    if not variants:
-        return None
-
-    selected = item.get("selected_quantity")
-    if selected in (None, ""):
-        return next((v for v in variants if v.get("is_base")), variants[0])
-    try:
-        selected = int(selected)
-    except (TypeError, ValueError):
-        return next((v for v in variants if v.get("is_base")), variants[0])
-
-    passend = [v for v in variants if v.get("quantity") == selected]
-    if not passend:
-        return None
-    if len(passend) == 1:
-        return passend[0]
-
-    def punkte(variant: dict) -> int:
-        treffer = 0
-        for feld in ("material", "print_sides", "color_count"):
-            wert = item.get(feld)
-            if wert and variant.get(feld) == wert:
-                treffer += 1
-        return treffer
-
-    return max(passend, key=punkte)
+    return gewaehlte_zeile(item)
 
 
 def approved_price_per_1000(source: dict) -> float:
@@ -179,12 +170,14 @@ def approved_price_per_1000(source: dict) -> float:
     3. das flache ``price_per_1000`` der Position,
     4. zurueckgerechnet aus dem hinterlegten ``total_price``.
 
-    **Der Verkaufspreis steht vor dem flachen Feld**, und zwar aus einem
-    konkreten Grund: ``convert_purchase_inquiry_to_quote`` schreibt im
-    EA-Pfad den **Einkaufspreis** nach ``price_per_1000`` und legt den VK
-    daneben in ``sales_price_per_1000`` (CLAUDE.md §5.1b nennt das
-    ausdruecklich „kein Vorbild"). Wer diese Reihenfolge dreht, stellt dem
-    Kunden den Einkaufspreis in Rechnung — also die eigene Marge mit.
+    **Der Verkaufspreis steht vor dem flachen Feld** - wegen des Altbestands:
+    ``convert_purchase_inquiry_to_sales_quote`` schrieb bis 2026-11-25 den
+    **Einkaufspreis** nach ``price_per_1000`` und legte den VK daneben in
+    ``sales_price_per_1000``. Seitdem steht auch dort der VK in
+    ``price_per_1000`` (``build_quote_item``, CLAUDE.md §5.1b), und neue
+    Angebotspositionen tragen kein ``sales_price_per_1000`` mehr. Wer die
+    Reihenfolge dreht, stellt bei alten Belegen, die das Feld noch tragen,
+    den Einkaufspreis in Rechnung.
 
     ``unit_price`` ist dagegen bewusst **keine** Quelle: das ist der Preis je
     **Stueck** und war als Rueckfall ein Faktor 1.000 — eine Rechnung ueber ein
@@ -262,6 +255,82 @@ def invoice_position_price(source: dict, quantity=None) -> tuple:
     if gespeichert and menge and basis and menge == float(basis):
         return preis, round(gespeichert, 2)
     return preis, 0.0
+
+
+def _vk(variante) -> float:
+    try:
+        return float((variante or {}).get("selected_vk_per_1000") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def ohne_verkaufspreis(item: dict) -> bool:
+    """Fehlt der Angebotsposition der Verkaufspreis, zu dem sie berechnet wird?
+
+    * **Nach der Freigabe** (``selected_quantity`` gesetzt) bei einer Position
+      mit Varianten: die gewaehlte Variante (`selected_variant`) braucht einen
+      VK. Hat die freigegebene Staffel keinen, waere die Rechnung falsch - auch
+      wenn eine andere Staffel einen hat.
+    * **Sonst**: kein VK aus der Basis-Variante, kein ``sales_price_per_1000``
+      (Altbestand), kein ``price_per_1000`` und keine Variante mit VK
+      (``approved_price_per_1000`` plus die uebrigen Varianten). Fehlt vor der
+      Freigabe nur der Preis einzelner Staffeln, ist das keine Position ohne
+      VK - das meldet die Detailseite (``staffelnOhnePreis``).
+
+    Nicht angebotene Preiszeilen (``is_offered: False``) zaehlen nirgends -
+    sie verlangen keinen VK und geben keinen.
+
+    Abgewaehlte Positionen (``approved is False``) zaehlen nicht. Lagerware
+    zaehlt seit 2026-11-26 wie jede Position: ihr Festpreis steht in
+    ``price_per_1000`` (Varianten hat sie keine, CLAUDE.md 5.5c), und ein
+    Stammsatz ohne Preis gab bis dahin eine Lagerware-Position zu 0 frei.
+    Gespiegelt in ``frontend/src/components/sales/quote/verkaufspreis.js``.
+    """
+    if not isinstance(item, dict) or item.get("approved") is False:
+        return False
+    varianten = [v for v in (item.get("variants") or []) if isinstance(v, dict)]
+    if varianten and item.get("selected_quantity") not in (None, ""):
+        return not _vk(selected_variant(item)) > 0
+    if approved_price_per_1000(item) > 0:
+        return False
+    # Nur angebotene Zeilen: eine nicht angebotene verlangt keinen VK und
+    # gibt auch keinen (seit 2026-11-27, Preis je Kombination).
+    return not any(_vk(v) > 0 for v in varianten if v.get("is_offered") is not False)
+
+
+def positionen_ohne_verkaufspreis(items: list) -> list:
+    """Die Positionsnummern der Positionen ohne Verkaufspreis
+    (:func:`ohne_verkaufspreis`), in Belegreihenfolge."""
+    return [item.get("position_number") or nummer
+            for nummer, item in enumerate(items or [], start=1)
+            if ohne_verkaufspreis(item)]
+
+
+def ohne_menge(item: dict) -> bool:
+    """Fehlt der Angebotsposition die Menge, zu der sie berechnet wird?
+
+    Ja, wenn die wirksame Menge (:func:`effective_quantity`: freigegebene,
+    sonst angebotene) nicht ueber 0 liegt. Abgewaehlte Positionen
+    (``approved is False``) zaehlen nicht; Lagerware zaehlt wie jede Position.
+
+    Fundament fuer „Preis je Kombination“ (CLAUDE.md 5.4): Preiszeilen gibt es
+    kuenftig auch ohne Menge, und ein Angebot ohne Menge soll nicht freigegeben,
+    versendet oder bestaetigt werden - an denselben Stellen wie
+    :func:`ohne_verkaufspreis` (`routes/sales.assert_mengen`, seit Schritt C:
+    Freigabe, Versand, ``convert-to-confirmation``). Gespiegelt in
+    ``frontend/src/components/sales/quote/verkaufspreis.js`` (``ohneMenge``).
+    """
+    if not isinstance(item, dict) or item.get("approved") is False:
+        return False
+    return effective_quantity(item) <= 0
+
+
+def positionen_ohne_menge(items: list) -> list:
+    """Die Positionsnummern der Positionen ohne Menge (:func:`ohne_menge`),
+    in Belegreihenfolge."""
+    return [item.get("position_number") or nummer
+            for nummer, item in enumerate(items or [], start=1)
+            if ohne_menge(item)]
 
 
 def positions_without_price(items: list) -> list:
@@ -369,6 +438,46 @@ def bestellsumme(items: list, multipliers: dict = None) -> float:
     positionen = [it for it in (items or []) if isinstance(it, dict)]
     return round(sum(float(it.get("total_price") or 0) for it in positionen)
                  + sum_cliche(positionen, multipliers), 2)
+
+
+def positiver_betrag(wert):
+    """``wert`` als Zahl > 0, sonst ``None`` - auch fuer Text, Wahrheitswerte
+    und NaN, ohne Ausnahme."""
+    if isinstance(wert, bool) or wert is None:
+        return None
+    try:
+        zahl = float(wert)
+    except (TypeError, ValueError):
+        return None
+    return zahl if zahl > 0 and zahl != float("inf") else None
+
+
+def klischee_fuer_bestellung(position: dict) -> tuple:
+    """Klischeekosten einer Bestellposition aus der Angebotsposition:
+    ``(betrag, pruefen)`` (seit 2026-11-11, CLAUDE.md 5.4).
+
+    Am Angebot ist ``cliche_costs`` der **Kundenbetrag** (beim Weg ueber die
+    Einkaufsanfrage nach ``cliche_cost_rounding`` aufgerundet, danach von Hand
+    aenderbar); der Betrag des Lieferanten steht ungerundet in
+    ``cliche_costs_original``. Die Bestellung geht an den Lieferanten und
+    rechnet mit dem **Einkauf**:
+
+    * ``cliche_costs_original`` > 0 -> dieser Betrag, auch wenn der
+      Kundenbetrag 0 oder leer ist;
+    * sonst und Kundenbetrag > 0 -> ``None`` und ``pruefen`` (der Einkauf ist
+      nicht bekannt; die Bestell-Detailseite zeigt "Klischee EK pruefen");
+    * sonst wie bisher: der Wert der Angebotsposition, ohne Kennzeichen.
+
+    Vorher trug die Bestellung den Kundenbetrag - auf der Detailseite, in
+    ``total_amount`` und als Klischeezeile auf dem Bestell-PDF.
+    """
+    position = position if isinstance(position, dict) else {}
+    einkauf = positiver_betrag(position.get("cliche_costs_original"))
+    if einkauf is not None:
+        return einkauf, False
+    if positiver_betrag(position.get("cliche_costs")) is not None:
+        return None, True
+    return position.get("cliche_costs"), False
 
 
 def bestellsummen(items: list, multipliers: dict = None, steuerfrei: bool = False) -> tuple:
@@ -492,50 +601,178 @@ def frei_haus_schwelle(regeln: dict | None) -> float:
         return float(FREI_HAUS_SCHWELLE)
 
 
-def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> bool:
+_RECHNERBETRAG_ANFANG = re.compile(r"[0-9]*\.?[0-9]+")
+_DEZIMALZAHL = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
+def rechnerbetrag(wert) -> float:
+    """Ein Betrag aus dem Transportrechner wie ``pp`` im Browser
+    (`transportConstants.js`): alles ausser Ziffern, Punkt und Komma weg, das
+    erste Komma als Dezimalpunkt, dann die fuehrende Zahl. Unlesbar 0 - die
+    Daten sind ungeprueft (AUDIT.md #74). Nur Zahl und Text werden gelesen,
+    alles andere (Liste, Objekt, Wahrheitswert) ist 0.
+
+    Gespiegelt in `transportKombinationen.rechnerBetrag` (CLAUDE.md §7)."""
+    if isinstance(wert, bool) or not isinstance(wert, (int, float, str)) or wert == "":
+        return 0.0
+    if isinstance(wert, (int, float)):
+        zahl = float(wert)
+        return zahl if math.isfinite(zahl) else 0.0
+    text = re.sub(r"[^0-9.,]", "", wert).replace(",", ".", 1)
+    treffer = _RECHNERBETRAG_ANFANG.match(text)
+    return float(treffer.group(0)) if treffer else 0.0
+
+
+def stueckzahl(wert) -> int:
+    """Eine Stueckzahl als ganze Zahl (abgeschnitten): Zahl oder Text mit
+    einer Dezimalzahl ("10000", " 2.5e4 "); Wahrheitswert, anderer Text,
+    nicht endlich oder sonst etwas: 0. Gespiegelt in
+    `transportKombinationen.stueckzahl` (CLAUDE.md §7)."""
+    if isinstance(wert, bool):
+        return 0
+    if isinstance(wert, (int, float)):
+        zahl = float(wert)
+    elif isinstance(wert, str) and _DEZIMALZAHL.fullmatch(wert.strip()):
+        zahl = float(wert.strip())
+    else:
+        return 0
+    return int(zahl) if math.isfinite(zahl) else 0
+
+
+def angebotsmengen(pos: dict) -> list:
+    """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
+    der Varianten, aufsteigend, ohne Doppelte (die Spalten des Angebots-PDFs,
+    CLAUDE.md 5.5i)."""
+    werte = [pos.get("quantity")]
+    werte += [s.get("quantity") for s in pos.get("staffed_prices") or [] if isinstance(s, dict)]
+    werte += [v.get("quantity") for v in pos.get("variants") or [] if isinstance(v, dict)]
+    return sorted({m for m in (stueckzahl(w) for w in werte) if m > 0})
+
+
+def _grenzwert(schwelle) -> float:
+    """Die Frei-Haus-Grenze als Zahl: Zahl oder Text mit einer Dezimalzahl;
+    unlesbar (auch Wahrheitswert) oder nicht endlich die Vorgabe."""
+    if isinstance(schwelle, bool):
+        return float(FREI_HAUS_SCHWELLE)
+    if isinstance(schwelle, (int, float)):
+        grenze = float(schwelle)
+    elif isinstance(schwelle, str) and _DEZIMALZAHL.fullmatch(schwelle.strip()):
+        grenze = float(schwelle.strip())
+    else:
+        return float(FREI_HAUS_SCHWELLE)
+    return grenze if math.isfinite(grenze) else float(FREI_HAUS_SCHWELLE)
+
+
+def frei_haus(wert, schwelle=FREI_HAUS_SCHWELLE) -> bool:
+    """Erreicht ein Warenwert die Frei-Haus-Grenze? **Der** Vergleich fuer
+    die Frachtregel (`auftrag_frei_haus`) und die Zellen „Versandkosten“ des
+    Angebots-PDFs."""
+    return rechnerbetrag(wert) >= _grenzwert(schwelle)
+
+
+def auftrag_warenwert(items: list, tcd: dict | None, *, bestaetigt: bool = False):
+    """Der **Warenwert des Auftrags** fuer die Frei-Haus-Regel, ``None``, wenn
+    er sich nicht bestimmen laesst (CLAUDE.md 5.6b).
+
+    * Summe ueber alle Positionen; abgewaehlte (``approved is False``)
+      zaehlen nicht, Lagerware zaehlt (sie wird ebenso verschickt).
+    * Je Position **eine** Menge:
+      - ``bestaetigt`` (Auftragsbestaetigung): die bestaetigte Menge wie
+        `effective_quantity` - ``selected_quantity``, sonst ``quantity``. Eine
+        neue AB traegt die freigegebene Menge in ``quantity`` (CLAUDE.md 5.5e),
+        eine aeltere fuehrt daneben noch die angebotene Basismenge; wer dort
+        nur ``quantity`` laese, rechnete mit 10.000 statt der freigegebenen
+        3.000 und gaebe die Fracht faelschlich frei. Nie die kleinste Staffel;
+      - sonst (Angebot) nach der Freigabe die freigegebene
+        (``selected_quantity``), davor die **kleinste** angebotene
+        (`angebotsmengen`) - der unguenstigste Fall.
+    * Warenwert je Position und Menge: die Einzelkombination des
+      Transportrechners (``combinations[label].wert_eur``, Beschriftung aus
+      `transport_kombinationen.einzel_label_der_menge`), ohne sie der Wert, den
+      `transport_kombinationen.virtuelle_positionen` bildet (VK x Menge).
+    * Ein Wert <= 0 oder nicht bestimmbar, keine Position oder keine Menge:
+      ``None`` - damit gilt unfrei, keine Zusage.
+
+    Gespiegelt in `transportKombinationen.auftragWarenwert` (Browser);
+    `tests/test_fracht_nach_summe.py` schickt dieselben Faelle durch beide.
+    """
+    from .transport_kombinationen import einzel_label_der_menge, menge_de, virtuelle_positionen
+    kombis = tcd.get("combinations") if isinstance(tcd, dict) else None
+    kombis = {k.get("label"): k for k in (kombis if isinstance(kombis, list) else [])
+              if isinstance(k, dict)}
+    positionen = [p if isinstance(p, dict) else {} for p in (items if isinstance(items, list) else [])]
+    # Die Daten sind ungeprueft (AUDIT.md #74): nur Eintraege, die Objekte sind.
+    bereinigt = [{**p, "variants": [v for v in p.get("variants") or [] if isinstance(v, dict)],
+                  "staffed_prices": [s for s in p.get("staffed_prices") or [] if isinstance(s, dict)]}
+                 for p in positionen]
+    berechnet = {(vp["posIndex"], vp["qtyLabel"]): vp["value"]
+                 for vp in virtuelle_positionen(bereinigt)}
+    summe, gezaehlt = 0.0, 0
+    for index, pos in enumerate(bereinigt):
+        if not positionen[index] or pos.get("approved") is False:
+            continue
+        if bestaetigt:
+            menge = stueckzahl(pos.get("selected_quantity")) or stueckzahl(pos.get("quantity"))
+        else:
+            menge = stueckzahl(pos.get("selected_quantity"))
+            if menge <= 0:
+                mengen = angebotsmengen(pos)
+                menge = mengen[0] if mengen else 0   # aufsteigend: die kleinste
+        if menge <= 0:
+            return None
+        label = einzel_label_der_menge(pos, index, menge)
+        if label in kombis:
+            wert = rechnerbetrag(kombis[label].get("wert_eur"))
+        else:
+            wert = rechnerbetrag(berechnet.get((index, menge_de(float(menge)))))
+        if wert <= 0:
+            return None
+        summe += wert
+        gezaehlt += 1
+    return summe if gezaehlt else None
+
+
+def auftrag_frei_haus(items: list, tcd: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                      bestaetigt: bool = False) -> bool:
+    """Erreicht der Warenwert des Auftrags (`auftrag_warenwert`) die
+    Frei-Haus-Grenze? **Die eine Regel** fuer den Liefertext des
+    Angebots-PDFs, die Zellen „Versandkosten“ und die berechnete Fracht
+    (`frachtbetrag`)."""
+    wert = auftrag_warenwert(items, tcd, bestaetigt=bestaetigt)
+    return wert is not None and frei_haus(wert, schwelle)
+
+
+def ist_frei_haus(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                  bestaetigt: bool = False) -> bool:
     """Wird die Fracht dem Kunden **erlassen**?
 
-    Erreicht der Warenwert der gewaehlten Transportkombination die Freigrenze
-    aus den Geschaeftsregeln, liefert das Haus frei. Das Feld
-    ``transport_costs`` bleibt dabei **gesetzt** — es ist der Betrag, den der
-    Spediteur nimmt, nicht der, den der Kunde zahlt. Wer die beiden
-    verwechselt, stellt eine zugesagte Gratislieferung in Rechnung.
+    Seit 2026-11-26 entscheidet der **Warenwert des Auftrags**
+    (`auftrag_frei_haus` ueber die Positionen des Belegs), nicht mehr die
+    gewaehlte Transportkombination (Entscheidung des Betreibers: Liefertext
+    des Angebots, Zellen und Berechnung sagen dasselbe). ``bestaetigt`` fuer
+    die Auftragsbestaetigung (deren Menge), sonst Angebotsregel.
 
-    Die Regel stand bis 2026-09-18 nur im AB-Template und wirkte damit
-    ausschliesslich auf die Anzeige eines einzigen Dokuments. Sie steht jetzt
-    hier, weil Angebot, Auftragsbestaetigung und Rechnung dieselbe Antwort
-    geben muessen.
+    Das Feld ``transport_costs`` bleibt dabei **gesetzt** — es ist der Betrag,
+    den der Spediteur nimmt, nicht der, den der Kunde zahlt. Wer die beiden
+    verwechselt, stellt eine zugesagte Gratislieferung in Rechnung.
 
     **Das Kundenkennzeichen `frei_haus` zaehlt hier bewusst nicht.** Es ist ein
     Hinweis fuers Lager (Laufzettel, Fracht-Badge) und war noch nie eine
     Preisregel; es dazu zu machen waere eine kaufmaennische Entscheidung.
     """
-    daten = (beleg or {}).get("transport_calculation_data") or {}
-    kombinationen = daten.get("combinations") or []
-    auswahl = daten.get("combo_selections") or {}
-    if not kombinationen or not auswahl:
-        return False
-    try:
-        grenze = float(schwelle)
-    except (TypeError, ValueError):
-        grenze = FREI_HAUS_SCHWELLE
-    for kombination in kombinationen:
-        bezeichnung = kombination.get("label") or kombination.get("titel") or ""
-        if bezeichnung in auswahl:
-            try:
-                wert = float(kombination.get("wert_eur") or 0)
-            except (TypeError, ValueError):
-                wert = 0.0
-            return wert >= grenze
-    return False
+    beleg = beleg if isinstance(beleg, dict) else {}
+    return auftrag_frei_haus(beleg.get("items"), beleg.get("transport_calculation_data"),
+                             schwelle, bestaetigt=bestaetigt)
 
 
-def frachtbetrag(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE) -> float:
+def frachtbetrag(beleg: dict | None, schwelle=FREI_HAUS_SCHWELLE, *,
+                 bestaetigt: bool = False) -> float:
     """Was dem Kunden an Fracht **berechnet** wird: ``0.0`` bei Frei Haus.
 
-    Die eine Stelle, die Angebot, Auftragsbestaetigung und Rechnung fragen.
+    Die eine Stelle, die Angebot, Auftragsbestaetigung und Rechnung fragen
+    (die Rechnung ueber ihre AB, `helpers.belegfracht`).
     """
-    if ist_frei_haus(beleg, schwelle):
+    if ist_frei_haus(beleg, schwelle, bestaetigt=bestaetigt):
         return 0.0
     try:
         return round(float((beleg or {}).get("transport_costs") or 0), 2)

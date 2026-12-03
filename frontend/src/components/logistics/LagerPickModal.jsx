@@ -1,11 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Loader2, Truck, Search } from 'lucide-react';
 import apiClient from '../../utils/apiClient';
 import { getCurrentIsoWeek, mondayOfIsoWeek } from '../../utils/isoWeek';
-import { waehlbareKunden } from '../../utils/kundenAuswahl';
+import { kundenName, kundeTrifft, waehlbareKunden } from '../../utils/kundenAuswahl';
+import { useToast } from '../../hooks/use-toast';
+import { useKundenAuswahl } from '../shared/useKundenAuswahl';
 
 const PAKET_CARRIERS = ['DPD', 'UPS'];
 const PALETTE_CARRIERS = ['Raben', 'Hellmann', 'PM Logistics', 'Paul Weidlich'];
@@ -38,7 +40,13 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
   const [customerId, setCustomerId] = useState('');
   const [changeCustomer, setChangeCustomer] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
-  const [customers, setCustomers] = useState([]);
+  const { toast } = useToast();
+  // Schlanke, vollständige Kundenauswahl, geladen bei jedem Öffnen (seit
+  // 2026-11-24). Vorher `GET /customers` mit höchstens 2.000 Kunden, und ein
+  // Ladefehler ließ das Feld stumm leer.
+  const { kunden } = useKundenAuswahl(apiClient, toast, { aktiv: open });
+  // Lager-Kunde rausfiltern (kann sich nicht selbst auslagern)
+  const customers = kunden.filter((c) => !c.is_internal_warehouse);
   const [transportProvider, setTransportProvider] = useState('');
   const [packType, setPackType] = useState('palette');
   const [timing, setTiming] = useState('sofort');
@@ -66,29 +74,8 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
     setLastOpen(false);
   }
 
-  useEffect(() => {
-    if (!open) return;
-    (async () => {
-      try {
-        const res = await apiClient.get('/customers');
-        // Lager-Kunde rausfiltern (kann sich nicht selbst auslagern)
-        setCustomers((res.data || []).filter((c) => !c.is_internal_warehouse));
-      } catch {
-        setCustomers([]);
-      }
-    })();
-  }, [open]);
-
   const auswahl = waehlbareKunden(customers, customerId);
-  const filteredCustomers = customerSearch.trim()
-    ? auswahl.filter((c) => {
-        const q = customerSearch.toLowerCase();
-        return (c.company || '').toLowerCase().includes(q)
-          || (c.last_name || '').toLowerCase().includes(q)
-          || (c.first_name || '').toLowerCase().includes(q)
-          || (c.customer_number || '').toLowerCase().includes(q);
-      })
-    : auswahl;
+  const filteredCustomers = auswahl.filter((c) => kundeTrifft(c, customerSearch));
 
   const selectedCustomer = customers.find((c) => c.id === customerId);
   const carriers = packType === 'paket' ? PAKET_CARRIERS : PALETTE_CARRIERS;
@@ -246,7 +233,7 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
             >
               <option value="">Bitte wählen...</option>
               {filteredCustomers.map((c) => {
-                const label = c.company || `${c.first_name || ''} ${c.last_name || ''}`.trim();
+                const label = kundenName(c);
                 return (
                   <option key={c.id} value={c.id} data-testid={`lager-pick-customer-${c.id}`}>
                     {c.customer_number} · {label}
@@ -256,7 +243,7 @@ const LagerPickModal = ({ open, onClose, onConfirm, groupInfo, submitting = fals
             </select>
             {selectedCustomer && (
               <p className="text-[11px] text-gray-500 mt-1">
-                Gewählt: {selectedCustomer.customer_number} · {selectedCustomer.company || `${selectedCustomer.first_name || ''} ${selectedCustomer.last_name || ''}`.trim()}
+                Gewählt: {selectedCustomer.customer_number} · {kundenName(selectedCustomer)}
               </p>
             )}
             </>

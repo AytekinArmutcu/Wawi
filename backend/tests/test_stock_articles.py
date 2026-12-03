@@ -15,7 +15,7 @@ import uuid
 import pytest
 import requests
 
-from _testdaten import artikelnummer
+from _testdaten import artikelnummer, api_oder_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN_EMAIL = os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de")
@@ -66,8 +66,9 @@ def test_article(headers, request):
     # `POST /articles` antwortet mit {"article": {...}, "duplicate_warning": ...}
     article = r.json()["article"]
     request.addfinalizer(
-        lambda: requests.delete(f"{BASE_URL}/api/articles/{article['id']}",
-                                headers=headers, timeout=TIMEOUT)
+        lambda: api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{article['id']}",
+                                                headers=headers, timeout=TIMEOUT),
+                                "articles", article["id"])
     )
     assert article["variants"], "Variante wurde nicht mit angelegt"
     return article

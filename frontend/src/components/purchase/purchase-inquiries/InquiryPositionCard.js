@@ -1,14 +1,30 @@
-import React from 'react';
+import { masseText } from '../../shared/masse';
+import React, { useEffect } from 'react';
 import { Trash2 } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
+import VerbundMaterialien from '../../shared/VerbundMaterialien';
+import { hatMaterial } from '../../shared/articleFields';
+import { waehlbareProdukte } from '../../../utils/produktAuswahl';
+
+/** Enthält `wert` den Suchbegriff? Ohne Begriff passt alles; ein fehlender
+ *  Name (Altbestand, Artikel ohne `name`) passt nur ohne Begriff – vorher
+ *  stürzte der Filter über `undefined.toLowerCase()` ab. */
+const enthaelt = (wert, begriff) => !begriff
+  || String(wert || '').toLowerCase().includes(String(begriff).toLowerCase());
+
+/** Artikel über Artikelnummer **oder** Namen finden, wie `InquiryPositionForm`. */
+export const artikelTrifft = (variant, begriff) => !begriff
+  || enthaelt(variant?.article_number_7, begriff) || enthaelt(variant?.name, begriff);
 
 const InquiryPositionCard = ({
   position, index, positionsCount,
   articles, suppliers, productSettings, productTemplates = [],
+  // Produktauswahl ohne Artikel (`shared/useProduktAuswahl`, §5.10).
+  mitArtikeln, laedtArtikel,
   articleSearchTerms, setArticleSearchTerms,
   variantSearchTerms, setVariantSearchTerms,
   showArticleDropdown, setShowArticleDropdown,
@@ -16,7 +32,16 @@ const InquiryPositionCard = ({
   updatePosition, updatePositionFields, removePosition,
   selectArticle, selectVariant,
   customerId, apiClient, toast, setAttachments
-}) => (
+}) => {
+  // Die Artikel des gewählten Produkts nachladen – beim Wählen und beim
+  // Öffnen einer bestehenden Anfrage (je Produkt höchstens ein Abruf).
+  useEffect(() => {
+    if (position.article_id && mitArtikeln) mitArtikeln(position.article_id);
+  }, [position.article_id, mitArtikeln]);
+  const gewaehlt = articles.find(a => a.id === position.article_id);
+  const artikelLaden = Boolean(laedtArtikel?.(position.article_id)) && !Array.isArray(gewaehlt?.variants);
+
+  return (
   <div className="border rounded-lg p-4 space-y-4 bg-gray-50">
     <div className="flex justify-between items-center">
       <h4 className="font-medium">Position {position.position_number}</h4>
@@ -32,12 +57,13 @@ const InquiryPositionCard = ({
       <div className="relative" onClick={(e) => e.stopPropagation()}>
         <label className="form-label">Produkt</label>
         <Input value={articleSearchTerms[index] || position.article_name || ''}
-          onChange={(e) => { setArticleSearchTerms({ ...articleSearchTerms, [index]: e.target.value }); setShowArticleDropdown({ ...showArticleDropdown, [index]: true }); }}
-          onFocus={() => setShowArticleDropdown({ ...showArticleDropdown, [index]: true })}
+          onChange={(e) => { setArticleSearchTerms({ ...articleSearchTerms, [index]: e.target.value }); setShowArticleDropdown({ [index]: true }); setShowVariantDropdown({}); }}
+          onFocus={() => { /* nur die eigene Liste offen, alle anderen zu */ setShowArticleDropdown({ [index]: true }); setShowVariantDropdown({}); }}
           placeholder="Produkt suchen..." />
         {showArticleDropdown[index] && (
           <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-48 overflow-y-auto">
-            {articles.filter(a => !articleSearchTerms[index] || a.name.toLowerCase().includes(articleSearchTerms[index].toLowerCase())).slice(0, 10)
+            {/* Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a). */}
+            {waehlbareProdukte(articles, position.article_id).filter(a => enthaelt(a.name, articleSearchTerms[index])).slice(0, 10)
               .map(article => (
                 <div key={article.id} className="px-3 py-2 hover:bg-gray-100 cursor-pointer" onClick={() => selectArticle(index, article)}>
                   <div className="font-medium">{article.name}</div>
@@ -49,18 +75,22 @@ const InquiryPositionCard = ({
       <div className="relative" onClick={(e) => e.stopPropagation()}>
         <label className="form-label">Artikel</label>
         <Input value={variantSearchTerms[index] || position.variant_number || ''}
-          onChange={(e) => { setVariantSearchTerms({ ...variantSearchTerms, [index]: e.target.value }); setShowVariantDropdown({ ...showVariantDropdown, [index]: true }); }}
-          onFocus={() => setShowVariantDropdown({ ...showVariantDropdown, [index]: true })}
-          placeholder="Artikel suchen..." disabled={!position.article_id} />
+          onChange={(e) => { setVariantSearchTerms({ ...variantSearchTerms, [index]: e.target.value }); setShowVariantDropdown({ [index]: true }); setShowArticleDropdown({}); }}
+          onFocus={() => { setShowVariantDropdown({ [index]: true }); setShowArticleDropdown({}); }}
+          placeholder={artikelLaden ? 'Artikel werden geladen…' : 'Artikel suchen...'} disabled={!position.article_id} />
         {showVariantDropdown[index] && position.article_id && (
           <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-48 overflow-y-auto">
+            {artikelLaden && (
+              <div className="px-3 py-2 text-sm text-gray-500">Artikel werden geladen…</div>
+            )}
             {(() => {
-              const art = articles.find(a => a.id === position.article_id);
-              return (art?.variants || []).filter(v => !variantSearchTerms[index] || v.name.toLowerCase().includes(variantSearchTerms[index].toLowerCase()))
+              const art = gewaehlt;
+              return (art?.variants || []).filter(v => artikelTrifft(v, variantSearchTerms[index]))
                 .map(variant => (
                   <div key={variant.id} className="px-3 py-2 hover:bg-gray-100 cursor-pointer" onClick={() => selectVariant(index, variant, art)}>
-                    <div className="font-medium">{variant.name}</div>
-                    <div className="text-xs text-gray-500">{variant.material} | {variant.width}x{variant.length}cm</div>
+                    <div className="font-medium">{variant.name || variant.article_number_7 || variant.id}</div>
+                    {/* Maße in mm - bis 2026-11-26 stand hier „cm“ hinter Millimeterwerten. */}
+                    <div className="text-xs text-gray-500">{[variant.material, masseText(variant.width, variant.length)].filter(Boolean).join(' | ')}</div>
                   </div>
                 ));
             })()}
@@ -148,6 +178,19 @@ const InquiryPositionCard = ({
               </select></div>
           )}
         </div>
+        {/* Verbundmaterialien wie in der Verkaufsanfrage (seit 2026-11-25).
+            Vorher kam ein Verbund hier nur über die Verkaufsanfrage oder den
+            übernommenen Artikel herein und ließ sich nicht ändern. */}
+        {hatMaterial(gewaehlt) && (
+          <div className="mt-4">
+            <VerbundMaterialien
+              value={position.compound_materials}
+              materialTypes={(productSettings?.material_types || []).filter((m) => m.is_active)}
+              onChange={(cm) => updatePosition(index, 'compound_materials', cm)}
+              testIdPrefix={`inquiry-verbund-${index}`}
+            />
+          </div>
+        )}
       </div>
     )}
 
@@ -178,6 +221,7 @@ const InquiryPositionCard = ({
       />
     </div>
   </div>
-);
+  );
+};
 
 export default InquiryPositionCard;

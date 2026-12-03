@@ -85,6 +85,52 @@ code {
     }
 }
 
+/* Schmale Bildschirme (CLAUDE.md §7, seit 2026-12-03): die Bausteine, mit
+   denen eine Seite auch bei 390 px nichts abschneidet - <main> schneidet
+   rechts ab (overflow-x-hidden).
+
+   Was das Layout veraendert (Umbruch, schrumpfende Teile), greift nur unter
+   768 px (max-md), derselben Grenze wie die Overlay-Seitenleiste
+   (hooks/useIstDesktop); ab 768 px bleibt alles, wie es war. Die
+   Reiterleiste darf immer wischen: passt sie, sieht sie aus wie vorher.
+
+   Als Komponenten-Klassen, damit Tailwind-Klassen am selben Element sie
+   ergaenzen (`knopfleiste items-center`), und bewusst ohne die Namen aus
+   App.css (.flex, .gap-2, .hidden ...), die hinter Tailwind stehen und
+   md:-Varianten schlagen. */
+@layer components {
+  /* Kopfzeile einer Seite: Titel links, Knoepfe rechts. Schmal rutschen die
+     Knoepfe in die naechste Zeile, jeder Teil darf schrumpfen, lange Woerter
+     im Titel brechen. */
+  .seitenkopf {
+    @apply flex items-center justify-between max-md:flex-wrap max-md:gap-x-4 max-md:gap-y-3;
+  }
+  .seitenkopf > * {
+    @apply max-md:min-w-0;
+  }
+  .seitenkopf h1 {
+    @apply max-md:break-words;
+  }
+  /* Knopfgruppe oder Filterzeile: schmal brechen die Teile um, statt
+     hinauszulaufen. Ohne Ausrichtung - die bleibt, wie sie war
+     (`knopfleiste items-center`). */
+  .knopfleiste {
+    @apply flex gap-2 max-md:flex-wrap;
+  }
+  /* Reiterleiste: wischbar statt abgeschnitten, die Reiter behalten ihre
+     Breite. */
+  .reiterleiste {
+    @apply flex overflow-x-auto;
+  }
+  .reiterleiste > * {
+    @apply shrink-0 whitespace-nowrap;
+  }
+  /* Tabellen stehen in einem eigenen <div className="overflow-x-auto">, wie
+     die meisten Listen schon; breite Raster aus festen Spalten (Pickliste,
+     Lagerbestand ...) schmal in max-md:overflow-x-auto mit
+     max-md:min-w-[60rem]. */
+}
+
 /* Ensure proper scrolling behavior */
 html {
   height: 100%;
@@ -112,6 +158,18 @@ main {
 /* Modal scrolling */
 .fixed.inset-0 {
   overflow-y: auto;
+}
+
+/* Overlays erben keinen Abstand (seit 2026-12-03). Die eigenen Dialoge
+   stehen meist direkt in einer Seite mit space-y-6; Tailwinds
+   `.space-y-6 > :not([hidden]) ~ :not([hidden])` gab dem Overlay
+   margin-top: 1.5rem - es begann 24 px unter der Oberkante, der Kopf blieb
+   hell, auf jeder Breite. Spezifitaet (0,4,0), eins ueber den space-Regeln
+   (0,3,0): auch ueber deren Varianten (sm:space-x-4 ...), die Tailwind ans
+   Ende des Stylesheets setzt, also hinter alles hier. Ein margin: 0 an
+   .fixed.inset-0 (0,2,0) allein verliert. */
+:is([class*="space-y-"], [class*="space-x-"]) > :is(.fixed.inset-0, .modal-overlay):not([hidden]) {
+  margin: 0;
 }
 
 /* Table containers */

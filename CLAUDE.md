@@ -33,9 +33,9 @@ Interne Bezeichnung: *Business Central* / *Warenwirtschaft*. API-Version 2.1.
 | Frontend     | React 19, React Router 7, **Vite 8** (seit 2026-09-25, vorher CRA + CRACO), Tailwind CSS 3, **shadcn/ui** (Radix), lucide-react, axios, sonner (Toasts), DOMPurify |
 | Backend      | **FastAPI** 0.141 / Starlette 1.7 (Python 3.11), Pydantic v2, uvicorn |
 | Datenbank    | **MongoDB 8** via `motor` 3.7 / `pymongo` 4.18 (async) — kein ODM, rohe Collections |
-| Auth         | JWT (PyJWT, **HS256**) + bcrypt — deshalb braucht es kein `cryptography` |
+| Auth         | JWT (PyJWT, **HS256**) + bcrypt (dafür kein `cryptography`); `cryptography` (Fernet) nur für das Passwort des eigenen Postfachs (§5.9a) |
 | PDF          | **WeasyPrint** 70 (HTML→PDF **und** PDF/A-3 mit eingebetteter ZUGFeRD-XML) |
-| E-Mail       | **Resend** API |
+| E-Mail       | **Resend** API; eigenes HTML in Mail-Signaturen bereinigt **nh3** (Rust-„ammonia“, §5.9c) |
 | E-Rechnung   | **ZUGFeRD 2.0 BASIC** (Factur-X 1.0) via `lxml` — XRechnung entfernt (reiner B2B-Betrieb; `EInvoiceFormat.XRECHNUNG` in `models/enums.py` ist ein toter Rest) |
 | Deployment   | Lokal `docker-compose.yml` (mongodb, backend:8001, frontend:3000, alles auf `127.0.0.1`); Server `docker-compose.server.yml` mit **Caddy** als einzigem Einstieg (80/443). Kein nginx-Proxy mehr (§8) |
 | Sonstiges    | Make.com-Webhooks für Transport- **und** Preiskalkulation, beide nur über das Backend |
@@ -129,7 +129,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 |-------|----------------|--------|
 | `auth.py` | keiner | Login/Register, User-CRUD, Passwortwechsel, Download-Token |
 | `dashboard.py` | keiner (nur angemeldet) | Kennzahlen |
-| `oeffentlich.py` | keiner, **ohne Anmeldung** | `GET /public/imprint`: Betreiber, Empfänger und Protokollfrist für Impressum und Datenschutzerklärung (§5.8) |
+| `oeffentlich.py` | keiner, **ohne Anmeldung** | `GET /public/imprint`: Betreiber, Empfänger und Protokollfrist für Impressum und Datenschutzerklärung; `GET /public/branding`: Firmenname und Logo (§5.8) |
 | `customers.py` | `master_data` | Kunden, Interessenten, Historie, Analytics (Sales/Products/Documents), DSGVO-Auskunft |
 | `customer_files.py` | `master_data` | Kundendateien/Druckdaten, Auswahlliste `GET /print-files/…` (§5.9) |
 | `suppliers.py` | `master_data` | Lieferanten |
@@ -195,6 +195,16 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
 - **Alternativen** (`allow_alternatives`): Wert wird als `{primary, alternatives: []}`
   gespeichert. Werden bei der **Angebotsfreigabe** (`ApprovalModal`) auf einen Einzelwert
   aufgelöst und propagieren dann in AB/Bestellung/Produktionsplan/Rechnung.
+- **Material- und Druck-Alternativen** (Kernfelder, `material_alternatives`/
+  `print_alternatives`) wählt dieselbe Freigabe (seit 2026-11-27, Schritt D):
+  bei einer Position mit Preiszeilen voller Identität als **Zelle der Maske**
+  (Material × Druck × Menge), sonst über Auswahllisten wie bisher.
+  `sales/quote/freigabeAuswahl.freigabePosition` schreibt die gewählte
+  Spezifikation in die **Hauptfelder** (daran hängen AB, Bestellung,
+  Rechnung, Laufzettel, Artikel und Klischee-Faktor, unverändert) und sichert
+  die angebotene Hauptauswahl **einmalig** in `offered_spec`. Das Angebot
+  zeigt danach weiter das Angebotene; AB und Bestellung tragen kein
+  `offered_spec`. Regeln in §5.4 („Freigabe“).
 - **Bedingte Felder** (`condition: {field_key, values[]}`): Feld nur sichtbar, wenn
   Elternfeld passenden Wert hat. Logik ist in Frontend (`shared/templateValueFormat.evaluateCondition`,
   von `DynamicFormRenderer` und `decorationFields` importiert)
@@ -226,19 +236,45 @@ Um die Spiegelungen nicht weiter zu vervielfachen, liegen sie je einmal in
 | `templateSchema.js` | Schema-Loader + Cache (`loadTemplateSchema`) | `TemplateValuesDisplay`, beide `DecorateArticleModal` |
 | `templateValueFormat.js` | `formatTemplateValueText`, `evaluateCondition`, `getPrimary/getAlternatives` | `DynamicFormRenderer`, `decorationFields` |
 | `decorationFields.js` | `buildDecoratableFields`, `decorationKey`, `pickApplicableDecorations` | beide `DecorateArticleModal`, `TemplateValuesDisplay` |
-| `articleSearch.js` | `matchArticles` — Produktsuche über Name **und** Artikelnummer | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `ArticlesPage` |
+| `articleSearch.js` | `sucheProdukte` — Produktsuche über Name **und** Artikelnummer aus schlanker Auswahl und Artikelsuche am Server (§5.10); `matchArticles` (Suche über alle geladenen Artikel) ist seit 2026-11-25 entfernt | `InquiryPositionForm`, `logistics/stock/StockArticleModal`, `quote/AddPositionModal` |
+| `useProduktAuswahl.js`, `useArtikelSuche.js` | Produktauswahl ohne Artikel (`GET /articles/lookup`, `mitArtikeln`, `ladeFuer`) und entprellte Artikelsuche am Server (§5.10) | alle Positionsformulare und Detailseiten; `useArtikelSuche` auch die Produktliste |
+| `useSeitenListe.js` | Übersicht seitenweise vom Server: Seite und Suche in der URL, Suche entprellt, veraltete Antworten verworfen, Rückfall auf die letzte Seite, Auswahl nur für die sichtbare Seite (§5.10) | Kundenliste (`customers/useKundenliste`), Produktliste (`articles/useProduktliste`) |
 | `contactLabels.js` | `CONTACT_FUNCTIONS`, `contactName`, `contactFunctionLabel`, `SALUTATIONS`/`salutationLabel` (Anrede, §5.9c) | `SupplierInfoCard`, `SupplierDetailPage`, `CustomerContactsSection`, `CustomerBasicFields` |
-| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`, `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
+| `articleFields.js` | `zusatzmasse`, `hatMaterial`/`hatDruck`/`hatLaenge` (Meterware ohne Länge, `has_length`; eine eingetragene Länge hält das Feld), `templateVorbelegung`, `neuePosition`, `staffelnBereinigt` — welche Felder ein Produkt hat und wie daraus eine Angebotsposition wird, samt Staffelmengen | `AddPositionModal`, `QuoteItemCard`, `PositionSpecifications` |
+| `masse.js` | `masseText`, `masszahl`, `massFehlt` — „400 x 300 mm“, ohne Länge „Breite 400 mm“, kein Strich als Ersatz; gespiegelt in `utils/format.masse_text` (§7), ohne Importe | alle Maßanzeigen der Positionen, Pickliste, Wareneingang, Produktionsplan, Produktliste, Reiter „Artikel“ |
 | `useTableSort.js` | `useTableSort`, `<SortableTh>`, `creatorSortName` — klickbare Spaltenköpfe der Belegübersichten | Verkauf, Einkauf, Buchhaltung, Lager (Wareneingang) |
-| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` (Vorgang als Pille, Belegstatus darunter), `statusSortwert`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
+| `belegStatus.js`, `StatusBadge.jsx`, `BelegStatusFeld.jsx`, `useVorgaenge.js` | Wort und Farbe je Belegstatus und Vorgangsstufe, `<StatusBadge>` (nur Belegstatus), `<BelegStatus>` und `belegAnzeige` (eine Pille: eigener Status oder Vorgangsstand), `statusSortwert`, `anzeigeOptionen`, Vorgangsstand je Projekt (§5.14) | alle Belegseiten, Projektfenster, Produkthistorie, Kundenverlauf, Suche |
 | `StaffelmengenFeld.jsx` | Staffelmengen einer Position: Eingabe in Tausend, gespeichert in Stück, erste Zeile = Menge (§5.1b) | `InquiryPositionForm` (Verkaufsanfrage), `purchase-inquiries/InquiryPositionCard` (Einkaufsanfrage) |
+| `preiszeilenErzeugen.js` | `preiszeilenDerPosition` — **die einzige Erzeugung** der Preiszeilen (Material × Druck × Menge) samt Abgleich mit dem Bestand, `variantenLabel`, `staffelMengen`, Texte (`materialText`, `druckText`, `mengenText`); ohne React (§5.4) | `purchase/inquiry/VariantsTable.generateVariants` (Angebotsformular, VA-Vorschau), `variantenZuStaffeln`, Einkaufsanfrage-Karte und -Detailseite |
+| `preiszeilenGruppen.js`, `PreiszeilenTabelle.jsx` | Maske der Preiszeilen: Block je Druck, Zeile je Material (+ Lieferant/Lieferzeit), Mengen als Spalten (`preiszeilenGruppen`), `fehlendeAngaben`/`keineAngeboten` (auch die Pflichtprüfung „Angebot erstellen“), `fehlendHinweis` (Hinweis je Tabellenzeile), Schalter „Anbieten“, Block „Nicht zugeordnete Preiszeilen“; Preisfeld als Prop, dazu Erweiterungen fürs Angebot (`zelleZusatz`, `zeileNachher`, `wochenZusatz`, `lieferantFelder`, `preisTestId`, `hinweisOptionen`, §5.4) | `purchase/inquiry/PurchaseInquiryItemCard` (Anzeige und Bearbeiten), `salesinquiry/SalesInquiryItemCard` (Vorschau, `vorschau`), `sales/quote/QuoteItemCard.QuoteVariantsSection` (Angebot, VK je Zelle) |
+| `useCreatorFilters.js` | Ersteller-Filter der Belegübersichten, gemeinsam und je Benutzer gemerkt (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen |
+| `utils/vertreterKuerzel.js` (in `utils/`, weil es reine Nutzerlogik ohne Komponente ist, neben `sessionUser.js`) | `vertreterKuerzel(nutzer)`, `kuerzelZuNutzer(users, id)` (nimmt das fertige `kuerzel` der schlanken Liste, leer → „–“), `nutzerTitel`/`verkaeuferTitel` (der Name als `title`) — das Kürzel der Spalte „Vertreter“ (siehe unten) | Verkaufsanfragen, Angebote, AB, Einkaufsanfragen, Bestellungen, Profilseite |
+| `useMitarbeiterAuswahl.js` | die schlanke Mitarbeiterliste `GET /users/lookup` (§5.11), einmal geladen, Ladefehler über `utils/ladefehler` | die fünf Belegübersichten (Kürzel, Ersteller-Filter), `VerkaeuferFeld` (`useMitarbeiter`) |
 
 **Sortierung der Übersichten** (seit 2026-08-19): Die Seite meldet je Spalte
 nur, **welchen Wert** sie sortiert (`accessors`), die Darstellung bleibt bei ihr —
 „Ordner" zeigt ein Auswahlfeld, „Vertreter" ein Kürzel. Sortiert wird der
 angezeigte Wert (beim Ordner also sein Name, nicht die ID); einzige Ausnahme ist
 der Vertreter, wo `creatorSortName` nach dem Namen statt nach dem Kürzel
-sortiert. **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
+sortiert. Das Kürzel selbst bildet nur `utils/vertreterKuerzel` (seit
+2026-11-25): zwei Buchstaben des Vornamens + einer des Nachnamens, groß
+(„Torben Andreas“ → „TOA“), nur Vorname → drei Buchstaben, ohne Vornamen →
+drei Zeichen vor dem „@“, unbekannter Nutzer → „–“. Vorher stand die Regel
+sechsmal im Code, und die Verkaufsanfragen lasen `u.name` (gibt es nicht) und
+zeigten „AE“ aus der Adresse; `tests/test_vertreter_kuerzel_einmal.py` sucht
+nach eigenen Fassungen. **In Angebots- und AB-Liste ist der Vertreter der
+Verkäufer** (seit 2026-11-26, §5.11): Kürzel, `title`, Sortierung und der
+Filter „Meine“ (im Browser, `matchesCreatorFilter`) laufen über
+`verkaeuferId(beleg)` = `seller_id`, sonst `created_by`. Die anderen
+Übersichten bleiben beim Anleger – in der Verkaufsanfrage ist er der
+Verkäufer. Im Backend steht dieselbe Regel als
+`utils/format.vertreter_kuerzel` (Laufzettel „Betreuer“, §5.13), gespiegelt
+(§7, `tests/test_vertreter_kuerzel_gespiegelt.py`). **Die Listen bekommen
+das Kürzel seit 2026-11-26 fertig vom Server** (`GET /users/lookup`, §5.11)
+und laden die Nutzer über `shared/useMitarbeiterAuswahl`, nicht mehr über
+`GET /users` (nur Admins – für alle anderen stand „–“); `title` ist der
+Name, nicht mehr die E-Mail-Adresse. `tests/test_keine_volle_mitarbeiterliste.py`
+sucht nach `apiClient.get('/users')` (Ausnahme: Mitarbeiterverwaltung). **Leere Werte stehen immer unten**, in beide Richtungen — ein Beleg
 ohne Ordner ist keine „kleinste" Sortierung, sondern eine fehlende Angabe.
 Vorbelegung ist jeweils die fachlich sinnvolle Reihenfolge — Belege „Erstellt,
 neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
@@ -256,6 +292,21 @@ neueste zuerst", Rechnungen nach Rechnungsdatum, das Mahnwesen „am längsten
   „Toleranz" und „Muster" gehören zur einzelnen Position und bleiben
   absichtlich unsortierbar.
 
+**Der Ersteller-Filter bleibt stehen** (seit 2026-11-11). Verkaufsanfragen,
+Angebote, AB, Einkaufsanfragen und Bestellungen teilen sich **eine** Auswahl
+(`shared/useCreatorFilters`, Rückgabe wie `useState`). Vorher setzte jede Liste
+sie bei jedem Öffnen auf „nur meine“ zurück.
+- Gemerkt im `localStorage` unter `wawi.erstellerFilter.<userId>` als
+  JSON-Array von User-IDs; `[]` ist „Alle Ersteller“ und wird so gemerkt.
+- Kein oder unlesbarer Eintrag: die Vorgabe wie bisher, nur der eigene
+  (`getDefaultCreatorFilters`). Ohne Speicher läuft die Seite weiter, nur ohne
+  Gedächtnis – es ist eine Bequemlichkeit, keine Einstellung.
+- Ist die Nutzerliste geladen und nicht leer, fallen IDs heraus, die es nicht
+  mehr gibt (gelöschter Zugang); bleibt nichts, gilt „Alle Ersteller“. Sonst
+  filterte eine tote ID die Liste dauerhaft leer. Der Hook hängt dafür an den
+  IDs als Text, nicht am Array.
+- Tests: `shared/useCreatorFilters.test.js`.
+
 **Nicht sortierbar sind die kartenbasierten Listen** — Eingangsrechnungen
 (`IncomingInvoicesTab`), Warenausgang (`WarenAusgangTab`) und Kommissionierung
 (`VerpackungTab`). Sie haben gar keine Kopfzeile zum Anklicken; die
@@ -270,8 +321,11 @@ Ansprechpartnern der Bestellung der Fall. Für Kontakte gibt es dafür
 `shared/contactLabels`, für Kunden `customerLabel` in
 `purchase-inquiries/usePurchaseInquiries.js`.
 
-**Produktsuche:** `matchArticles(articles, term)` liefert `{ article, variants }`,
-wobei `variants` **nur die Treffer** über die `article_number_7` enthält. Die
+**Produktsuche:** `sucheProdukte(produkte, begriff, treffer)` liefert
+`{ article, variants }`, wobei `variants` **nur die Treffer** über die
+`article_number_7` enthält (Namen aus der schlanken Auswahl, Nummern vom
+Server, §5.10). Bis 2026-11-24 rechnete das `matchArticles` im Browser über
+alle geladenen Artikel; seit 2026-11-25 ist es entfernt. Die
 Oberfläche zeigt sie als eigene, eingerückte Zeilen unter dem Produkt; ein Klick
 darauf setzt Produkt **und** Artikel in einem Patch. Wer eine Nummer eintippt,
 meint genau diesen Artikel und soll sie nicht im zweiten Feld erneut suchen.
@@ -279,10 +333,21 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
 „Name, Nummer" ausschließlich über den Produktnamen.
 
 **Produktliste und Reiter „Artikel“** (seit 2026-10-12):
-- Die Produktliste (`ArticlesPage`) sucht ebenfalls über `matchArticles`.
-  Ein Nummerntreffer steht als „Artikel …“ unter dem Produkt und öffnet es mit
-  `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein einzelner
-  Treffer aufgeklappt.
+- Die Produktliste (`ArticlesPage`, Logik in `articles/useProduktliste`) ist
+  seit 2026-11-25 eine **Tabelle zu 50 je Seite** wie die Kundenliste (§5.10):
+  Spalten Produkt (Name, darunter die Beschreibung gekürzt), Artikel
+  (`variant_count`, Tausenderpunkt) und Status („Aktiv“/„Stillgelegt“,
+  `produkt-inaktiv-{id}`). Seite, Suche und „Stillgelegte anzeigen“ stehen in
+  der URL (`?seite=&q=&stillgelegte=1`). Der Name wird am Server gesucht
+  (`GET /articles/lookup?q=`), die Artikelnummer über `shared/useArtikelSuche`
+  (ab 2 Zeichen). Artikel-Treffer stehen als eigener Block **über** der
+  Tabelle, je Produkt eine Gruppe `produkt-artikeltreffer-{Produkt-ID}`, je
+  Artikel eine Zeile `artikeltreffer-{Artikel-ID}` mit Nummer, Produktname und
+  Kurzangaben (`articles/produktAnzeige.kurzangaben`). Ein Klick öffnet das
+  Produkt mit `?artikel=<nummer>`: Reiter „Artikel“, Nummer im Suchfeld, ein
+  einzelner Treffer aufgeklappt. Artikel stillgelegter Produkte erscheinen nur
+  mit eingeschaltetem Schalter. Gelöscht wird nur im Löschmodus (eine Seite,
+  `POST /articles/bulk-delete`); den Löschknopf je Zeile gibt es nicht mehr.
 - Der Reiter „Artikel“ ist eine Tabelle, eine Zeile je Artikel, aufklappbar.
   Die Spalte „Merkmale“ zeigt die Template-Werte im Klartext, meist der
   einzige Unterschied zwischen zwei Artikeln mit gleichen Maßen (der
@@ -298,14 +363,77 @@ Bis 2026-08-16 filterte `InquiryPositionForm` trotz des Platzhalters
   `sales._auto_link_articles`, sobald das Produkt in Anfrage oder Angebot
   vorkommt. Bis 2026-10-12 legte die Oberfläche einen leeren „Standard“ an
   (ohne Nummer, ohne Spezifikation) — nicht wieder einführen.
-- **Gelöscht wird über die Stelle in `article.variants`**, nicht über die in
-  der Trefferliste: `filterArtikel` liefert `{ variant, index }`.
+- **Gelöscht wird ein Artikel über seine ID** (seit 2026-11-25):
+  `DELETE /articles/{id}/variants/{variant_id}` (nur Admin, wie das Produkt;
+  der Wächter verlangt `can_delete_master_data`), auch aus der gefilterten
+  Liste. Vorher über die Stelle in `article.variants` und ein ganzes Array per
+  `PUT` – dabei ging ein inzwischen angehängter Artikel verloren, und es reichte
+  das Bearbeiten-Recht. Über `PUT` mit `variants` reicht es weiterhin; die
+  Oberfläche geht diesen Weg nicht mehr. `filterArtikel` liefert weiter
+  `{ variant, index }`, `index` ist nur noch Zeilenschlüssel für Artikel ohne ID.
+- **Stammdaten speichern lässt die Artikel stehen** (seit 2026-11-25):
+  `useArticleDetail.saveArticle` schickt alles außer `NICHT_STAMMDATEN`
+  (`variants`, `id`, `created_at`, `updated_at`); ein `PUT` ohne `variants`
+  schreibt die Artikel nicht (§5.10). Die Seite schreibt nie mehr die
+  Artikelliste.
 - **Reiter „Historie“:** Den Artikel wählt man über `article-detail/ArtikelAuswahl`,
   ein durchsuchbares Feld mit derselben Suche. Jede Option zeigt Nummer, Maße,
   Material, Druck und Merkmale. Pfeiltasten wählen vor, Enter übernimmt,
   Escape schließt. Welche Artikel es gibt, sagt weiter der Server
   (`daten.artikel`); die Angaben dazu kommen aus den Artikeln, die die
   Detailseite schon geladen hat.
+
+**Artikel und Produkt löschen nur ohne Verweise** (seit 2026-11-12). Vorher
+ließen sich beide löschen, obwohl Belege, Lagerbestand, Lagerware oder Muster
+auf sie zeigten. **Jeder Verweis sperrt**, auch aus einem alten, abgelehnten
+oder stornierten Beleg (Lieferschein, Gutschrift und Storno holen Artikel- und
+Warennummer beim Drucken aus dem Produkt).
+- **Die Fundstellen stehen einmal**, als Daten in
+  `routes/helpers/artikel_verweise.FUNDSTELLEN`: die Positionen von
+  Verkaufs-/Einkaufsanfrage, Angebot, AB, Bestellung, Rechnung, Gutschrift,
+  Lieferschein und dem alten `production_plan`, dazu `packing_items`
+  (Pickliste und Lagerbestand), `stock_articles`, `sample_articles`,
+  `decorated_articles`. Rechnung und Gutschrift führen keine `variant_id` im
+  Modell; dort zählt auch die Artikelnummer (`variant_number`,
+  `article_number`). `verweise_auf_varianten` und `verweise_auf_produkte`
+  fragen je Sammlung **einmal**. Die gemerkten Kunden-Artikelnummern (§5.15)
+  sperren nicht, sie gehen mit (`gemerkte_nummern_entfernen`).
+- **Artikel:** `DELETE /articles/{id}/variants/{variant_id}` und
+  `PUT /articles/{id}` mit `variants` ohne eine gespeicherte Variante (über
+  ihre `id`) geben **409**, wenn etwas auf sie zeigt – „Artikel 1234567 lässt
+  sich nicht löschen – er kommt vor in: 3 Angeboten, 1 Bestellung,
+  Pickliste/Lagerbestand (2 Positionen).“ Geschrieben wird dann nichts. Die
+  Oberfläche (`useArticleDetail.deleteVariant`) zeigt die Meldung im Toast.
+  Das `DELETE` entfernt per `$pull` über die ID, nur solange der Artikel die
+  gelesene Nummer trägt (sonst 409); ein gleichzeitig angehängter Artikel
+  bleibt. **Lücke:** verknüpft ein gleichzeitig gespeicherter Beleg genau
+  diesen Artikel zwischen Prüfung und `$pull`, zeigt er danach ins Leere –
+  wie beim Produkt, ohne Transaktion nicht zu schließen.
+- **Doppelte Varianten** (gleicher Fingerprint) legt `PUT` weiter zusammen,
+  aber es bleibt **die mit Verweisen** (vorher immer die erste); zeigen
+  Verweise auf zwei, 409 („lassen sich nicht zusammenlegen“).
+  `duplicate_variants_removed` bleibt.
+- **Produkt:** `DELETE /articles/{id}` (Admin) nur ohne Verweise, sonst 409
+  mit „stattdessen stilllegen“. `POST /articles/bulk-delete` löscht die
+  freien und nennt die übrigen in `nicht_geloescht: [{id, name, grund}]`
+  (additiv, `deleted_count` wie bisher); die Produktliste zeigt beides im
+  Toast (`utils/produktAuswahl.mehrfachLoeschenText`).
+- **Stilllegen** statt löschen: `Article.is_active`, Schalter „Aktiv“ im
+  Reiter „Details“ (Bearbeiten-Modus, `article-active-toggle`). Die
+  Produktliste blendet inaktive aus und zeigt sie mit dem Kennzeichen
+  „Inaktiv“ nur über „Inaktive anzeigen“ (`articles-show-inactive`), auch für
+  die Suche. Die Auswahlfelder für neue Positionen und Stammsätze filtern über
+  `utils/produktAuswahl.waehlbareProdukte(articles, gewaehlteId)`, ein schon
+  gewähltes bleibt sichtbar: `InquiryPositionForm` (Verkaufsanfrage,
+  Angebot-Neuanlage), `AddPositionModal`, Einkaufsanfrage
+  (`InquiryPositionCard`), Schnellanlage (`QuickPurchaseOrderModal`),
+  Lagerware (`StockArticleModal`). **Kein Server-Riegel:** bestehende
+  Vorgänge (Umwandlungen, Nachbestellen) laufen weiter, der Server lehnt ein
+  inaktives Produkt nicht ab. Einzelne Artikel lassen sich nicht stilllegen.
+- Tests: `tests/test_artikel_loeschen.py` (mit Sucher, siehe §6),
+  `utils/produktAuswahl.test.js`, `ArticlesPage.test.js`,
+  `article-detail/ArticleDetailsTab.test.jsx`,
+  `purchase/purchase-inquiries/InquiryPositionCard.test.jsx`.
 
 **Legacy-Warnung:** In `models/enums.py` existieren noch alte Enums
 (`BoxType`, `InlayType`, `DieCutType`, `MaterialFinish` …). Die zugehörigen
@@ -333,11 +461,44 @@ Vier Wege führen zu einem `sales_quote` — drei Konvertierungen und seit
 Das PDF des Angebots (Aufbau, Materialalternativen, Versandkosten je
 Stückzahl, Preisgültigkeit 10 Tage) steht in §5.5i.
 
-Die Varianten der Einkaufsanfrage (je Material und Staffel, mit Lieferant und EK),
-die der Hauptweg ins Angebot mitbringt, folgen beim Speichern ihren Staffeln
-(`purchase/inquiry/variantenZuStaffeln`, seit 2026-10-13): eine gestrichene
-Menge nimmt ihre Varianten mit, eine neue bekommt je Material und Lieferant
-eine Variante ohne Preis, die übrigen behalten EK und Kalkulation.
+**Aus der Verkaufsanfrage kommt kein Einkaufspreis als VK** (seit
+2026-11-25, §5.5g). Der Vorab-Dialog „Angebot erstellen“
+(`QuotePreCheckModal`) lässt das Pflichtfeld „Verkaufspreis/1000“ leer; daneben steht
+nur als Hinweis „Letzter Einkaufspreis: 123,45 €/1000 (BEST-…, TT.MM.JJJJ)“
+aus der **jüngsten** RPT-Angabe mit Preis (`salesinquiry/letzterEinkauf`,
+`data-testid="precheck-letzter-ek-{index}"`). Der eingegebene VK geht
+ausdrücklich im Rumpf mit (`{"items": [{"position_number", "price_per_1000"}]}`,
+eine unbekannte oder doppelte Nummer ist 422) und gilt immer. Ohne Rumpf nimmt
+`convert-to-quote` den gespeicherten Positionspreis nur, wenn er keinem
+RPT-Preis gleicht (`utils/rpt.ohne_ek_preis`), sonst 0. Vorher belegte der
+Dialog das Feld mit dem RPT-Preis vor, und wer ihn nicht überschrieb, bot
+zum Einkaufspreis an.
+
+Die Preiszeilen der Einkaufsanfrage (je **Material × Druck × Menge**, mit
+Lieferant, EK und „Anbieten“), die der Hauptweg ins Angebot mitbringt, folgen
+beim Speichern der Spezifikation (`purchase/inquiry/variantenZuStaffeln` →
+`shared/preiszeilenErzeugen`, seit 2026-10-13 den Staffeln, seit 2026-11-27
+voll): gestrichene Mengen und entfernte Alternativen nehmen ihre Zeilen mit,
+neue Mengen und Alternativen bekommen Zeilen ohne Preis (neue Mengen einer
+Kombination mit Lieferant, Lieferzeit und „Anbieten“), die übrigen behalten
+EK und Kalkulation. Regeln in §5.4 („Preis je Kombination“).
+
+**Im Angebot gleichen Formular und Detailseite die Zeilen ab** (seit
+2026-11-27, Schritt C). Das Neuanlage-Formular (`useQuoteForm`) baut neu, sobald
+sich eine Kombination ändert – die Signatur kommt aus
+`kombinationen(position)` und kennt Druck, Druck-Alternativen und Optik; die
+Preise anderer Kombinationen hält der Orphan-Cache (Schlüssel
+`zeilenSchluessel` + Lieferant). Die Detailseite gleicht beim Speichern jede
+Position mit Zeilen ab (`quote/zeilenAbgleich.positionenAbgleichen` →
+`preiszeilenDerPosition`). **Bekommt eine Position ihre ersten Mengen**, geht
+die Zeile ohne Menge mit **allen** Werten (EK, VK, Kalkulation, Lieferant,
+Lieferzeit, Transportzeiten, „Anbieten“, `id`) auf die Zeile der Basismenge;
+weitere Mengen erben nur Lieferant, Lieferzeit und „Anbieten“ – dieselbe Regel
+gilt in der Einkaufsanfrage. Ausgenommen sind Lagerware und **freigegebene
+Positionen ohne `offered_spec`**: dort stehen in den Hauptfeldern schon die
+gewählten Werte, ein Abgleich nähme die Zeilen des ursprünglichen
+Hauptmaterials aus dem Angebot. Seit Schritt D schreibt die Freigabe
+`offered_spec` (§5.4), danach wird wieder abgeglichen – gegen das Angebotene.
 
 **Eine Position an ein bestehendes Angebot** hängt `POST /sales-quotes/{id}/items`
 an (UI: Detailseite → „Position hinzufügen", seit 2026-10-07). Derselbe Weg wie
@@ -357,19 +518,134 @@ Material); EK und Lieferant kommen im Bearbeiten-Modus dazu. Eine Menge
 bleibt eine einfache Position. Staffeln einer **bestehenden** Position
 lassen sich weiter nicht ändern.
 
+**Der Artikel folgt der Spezifikation** (seit 2026-11-12, mit dem Betreiber
+abgestimmt). `PUT /sales-quotes/{id}` ruft `_artikel_folgt_spezifikation`.
+Vorher speicherte das `PUT` Positionen, ohne zu verknüpfen: wer auf der
+Detailseite Maße, Material, Druck oder Template-Werte änderte – oder in der
+Freigabe eine Alternative wählte –, behielt den **alten** Artikel. Angebot,
+AB, Lieferschein und Rechnung druckten dessen Nummer, Bestellung,
+Wareneingang und Lager erbten dessen `variant_id`, die Produkthistorie
+rechnete ihm den Vorgang zu, und die Kunden-Artikelnummer wurde für ihn
+gemerkt.
+
+1. **Nur geänderte Positionen.** Geändert heißt: der Fingerprint
+   (`generate_variant_property_hash` über `ARTIKEL_SPEZ_FELDER`, dieselbe
+   Liste wie `_auto_link_articles`) der gespeicherten Position (über die
+   Positions-`id`) weicht vom mitgeschickten ab, oder das Produkt ist ein
+   anderes. „89“ gegen 89.0, `""` gegen `None` oder eine Template-Alternative
+   `{primary, alternatives}`, die zu ihrem `primary` aufgelöst wird, ist
+   keine Änderung. Geänderte Positionen laufen durch `_auto_link_articles`
+   (passender Artikel, sonst ein neuer). Eine neu mitgeschickte Position mit
+   Produkt und ohne `variant_id` wird verknüpft wie bei `…/items`.
+   **Unveränderte bleiben**, auch Altbestand, dessen Spezifikation schon
+   nicht zum Artikel passt; schickt der Browser für sie eine andere
+   `variant_id`, gilt die gespeicherte – eine bewusste Artikelwahl gibt es am
+   Angebot nicht. **Lagerware nie**, Positionen ohne Produkt nie. Gilt in
+   jedem Status, in dem das `PUT` Positionen speichert, auch `sent` und
+   `approved`. `variants[]` und `selected_*` zählen nicht: die Position trägt
+   ihr Material selbst, `convert-to-purchase-order` wählt danach die passende
+   Variante für Preis und Lieferant.
+2. **Erst nach allen Prüfungen** (`filter_update`, `validiere_gegen`,
+   Status, Ordner, Anhänge), direkt vor dem Schreiben: ein abgelehntes `PUT`
+   legt keinen Artikel an.
+3. **Die Kunden-Artikelnummer folgt dem Artikel** (§5.15).
+
+**Die Freigabe ist der häufigste Fall.** Das `ApprovalModal` schreibt die
+gewählte Material-/Druck-Alternative und die aufgelösten Template-Alternativen
+in die Positionsfelder und speichert per `PUT`; danach trägt die Position den
+Artikel der gewählten Ausführung, und Bestellung und AB übernehmen ihn.
+Wahl „Original“ bzw. `primary` ändert nichts. `approve` selbst fasst die
+Positionen nicht an.
+
+Die Detailseite meldet nach dem Speichern im Erfolgs-Toast „Position N:
+Spezifikation geändert – Artikel jetzt 1234567.“ (`shared/artikelWechsel.js`,
+Vergleich über die Positions-`id`) und lädt den Stand des Servers neu.
+Nicht betroffen: `PUT /order-confirmations/{id}` – die AB ist das
+Kundendokument und folgt dem Angebot.
+Tests: `tests/test_angebot_artikel_folgt_spezifikation.py`,
+`shared/artikelWechsel.test.js`, `SalesQuoteDetailPage.test.js`.
+
+**Dieselben Bausteine an den übrigen Wegen** (seit 2026-11-12). Sie stehen in
+`routes/helpers/artikel_verknuepfung.py` (`ARTIKEL_SPEZ_FELDER`,
+`auto_link_articles`, `spez_geaendert`, `artikel_folgt_spezifikation`);
+`sales.py` behält die alten Namen `_auto_link_articles` und
+`_artikel_folgt_spezifikation`. Vorher blieb an diesen Wegen der Artikel
+stehen, wo die Spezifikation sich geändert hatte – und der Wareneingang
+kopiert die `variant_id` der Bestellposition ins Lager (§5.5a):
+
+| Weg | was passiert |
+|---|---|
+| Einkaufsanfrage → Angebot (`convert-to-quote`) | alle Positionen durch `auto_link_articles`, vor `ergaenze_kunden_artikelnummern`. Vorher blieb eine Position aus einer direkten Einkaufsanfrage ohne gewählten Artikel für immer ohne (und ohne gemerkte Kunden-Artikelnummer, §5.15); eine in der Anfrage geänderte Spezifikation behielt die alte `variant_id`. Positionen ohne Produkt (`unknown`) bleiben ohne |
+| Einkaufsanfrage → Bestellung aufs Lager (`convert-to-order`) | dito, nach allen Prüfungen und vor der Nummer. **Lagerware bleibt bei ihrem Artikel**: `is_stock_item` oder `(article_id, variant_id)` ist ein Lagerware-Stammsatz (`purchase._lagerware_positionen`) – die Einkaufsanfrage kennt `is_stock_item` nicht, und „Nachbestellen“ belegt etwa die Farbanzahl mit „0“ vor; ein neuer Artikel stünde im Lager neben der Lagerware |
+| Angebot → Bestellung (`convert-to-purchase-order`) | ändern die Übernahmen aus `selected_*`/`selected_*_alt` die Spezifikation (die Oberfläche schreibt sie nicht mehr, per API geht es), bekommt die Bestellposition den passenden Artikel; sonst bleibt die `variant_id` des Angebots. Lagerware nie |
+| `PUT /purchase-orders/{id}` | §5.5d, „Der Artikel folgt der Spezifikation“ |
+
+Tests: `tests/test_bestellung_artikel_verknuepfung.py`.
+
 Die Direktanlage geht, weil **kein** Folgeschritt auf `sales_inquiries` zugreift —
 Freigabe, PDF, E-Mail, AB und Bestellung kommen ohne Anfrage aus. Zu beachten:
 
 - **`sales.py::build_quote_item` ist die einzige Feldliste** für die
-  Angebotsposition; `convert_inquiry_to_quote` und `POST /sales-quotes` nutzen
-  sie gemeinsam. Sie normalisiert `unit_price`/`total_price`, zieht
+  Angebotsposition; `convert_inquiry_to_quote`, `POST /sales-quotes` und seit
+  2026-11-25 auch „Einkaufsanfrage → Angebot“ nutzen sie gemeinsam. Sie normalisiert `unit_price`/`total_price`, zieht
   `supplier_delivery_time_*` aus dem Lieferantenstamm und **spiegelt die
   Basis-Variante auf Positionsebene** — `convert-to-purchase-order` fällt auf die
   Positionsfelder zurück und gruppiert über `item.supplier_id`.
 - **`price_per_1000` ist der VK**, der Einkauf steht in
-  `purchase_price_per_1000`. `purchase.py` schreibt im EA-Pfad bewusst den EK in
-  `price_per_1000` — das ist **kein** Vorbild, sonst wäre der Einkaufspreis der
-  Kundenpreis (`utils/pricing.calculate_item_total`).
+  `purchase_price_per_1000` – auf **jedem** Weg, auch „Einkaufsanfrage →
+  Angebot“ (seit 2026-11-25). Bis dahin baute `convert_purchase_inquiry_to_sales_quote`
+  eine eigene Fassung und schrieb den **EK** nach `price_per_1000` (Menge × EK
+  nach `total_price`), den VK daneben nach `sales_price_per_1000`, das
+  `QuoteItem` nicht kennt und die Freigabe abstreift. Eine Position ohne
+  Varianten (eine Menge, ein Material – der Normalfall) stand damit auf
+  Detailseite, in den Summen, auf AB und Rechnung zum Einkaufspreis; mit
+  Varianten nannte das AB-PDF einen Betrag zum EK. Heute:
+  - Preis = VK der Einkaufsposition (`sales_price_per_1000`, etwa aus der
+    Kalkulation; nie ein RPT-Preis, §5.5g), sonst der VK der Basis-Variante,
+    sonst **0** – nie der EK. Neue Positionen tragen kein
+    `sales_price_per_1000` mehr.
+  - Die Antwort nennt `positions_without_price`, die Einkaufsanfrage meldet
+    sie per Toast und **springt ins neue Angebot** (seit 2026-11-26,
+    `purchase/inquiry/ohneVerkaufspreis.zielNachUmwandlung`; der Toast bleibt
+    beim Seitenwechsel stehen). Ohne Leserecht auf den Verkauf
+    (`can_view_sales`) leitete `ProtectedRoute` aufs Dashboard um – dann
+    bleibt man bei der Einkaufsanfrage. „Verkaufsanfrage → Angebot“ sprang
+    schon immer ins Angebot. Den VK einer einfachen Position trägt man im
+    Angebot ein („Verkaufspreis/1000“); die Einkaufsanfrage hat bewusst kein
+    VK-Feld.
+  - Altbestand: `python -m scripts.pruefe_ea_angebote` (liest nur).
+    Tests: `test_ea_angebot_vk.py`, `test_pruefe_ea_angebote.py`, Vitest
+    `quote/eaAngebotVk.test.jsx`.
+- **Kein Angebot ohne Verkaufspreis** – für **jedes** Angebot, gleich auf
+  welchem Weg es entstand (seit 2026-11-26; vom 2026-11-25 an zuerst nur aus
+  der Einkaufsanfrage). Gratis-Positionen gibt es nicht; eine Position zu 0
+  ist ein vergessener Preis und endete in einer Rechnung über 0.
+  - **Gesperrt** (409 mit den Positionsnummern, `sales.assert_verkaufspreise`):
+    Freigabe, Versand (erste Prüfung, vor Empfänger, Bremse und Rendern) und
+    Angebot → AB. Bestellung, „Als Kopie neu bestellen“ und Sammelangebot
+    laufen über die Freigabe.
+  - **Regel** `utils/pricing.ohne_verkaufspreis` (gespiegelt in
+    `sales/quote/verkaufspreis.js`): vor der Freigabe eine Position ganz ohne
+    VK (keine Variante mit VK, kein `price_per_1000`/`sales_price_per_1000`);
+    fehlt nur einzelnen Staffeln der Preis, warnt die Detailseite
+    (`staffelnOhnePreis`). **Nach der Freigabe zählt die gewählte Staffel**:
+    hat die Variante zu `selected_quantity` keinen VK, ist das gesperrt, auch
+    wenn eine andere Staffel einen hat – vorher fiel die Rechnung dann auf den
+    Preis der Basis-Staffel oder auf 0.
+  - **Ausgenommen:** nur abgewählte Positionen (`approved: false`).
+    **Lagerware zählt wie jede Position** (seit 2026-11-26): ihr Festpreis
+    steht in `price_per_1000` (Varianten hat sie keine, §5.5c). Der
+    Stammsatz kann ohne Preis sein (`stock_articles.price_per_1000` ist
+    optional, die Migration legt Stammsätze ohne Preis an); Picker und
+    Deep-Link belegen dann 0 vor, das Formular speichert die Position ohne
+    Rückfrage, und erst die Freigabe sperrt. Der Preis bleibt im Angebot auch
+    bei Lagerware bearbeitbar. Das Schatten-Angebot der Schnellanlage
+    (`quick-create`) entsteht schon freigegeben und läuft an der Sperre vorbei.
+  - Oberfläche: an der Position „Kein Verkaufspreis – Freigabe, Versand und
+    AB gesperrt“ (`quote-kein-vk-{index}`, auf der AB nur „Kein
+    Verkaufspreis“); der Freigabe-Dialog sperrt den Knopf für eine gewählte
+    Staffel ohne VK (`approval-ohne-vk`).
+  - Tests: `test_angebot_ohne_vk_gesperrt.py` (samt Spiegel über Node).
 - **`prepare_inquiry_for_mongo` nie für Angebote**: es dedupliziert Positionen
   (`deduplicate_inquiry_items`). Im Angebot sind zwei Positionen mit gleicher
   Spezifikation, aber anderer Menge oder anderem Lieferanten legitim. Für die
@@ -396,6 +672,22 @@ Formular-State — deshalb ist der State ein Objekt
 `quote/quoteTotals.js`. Das Formular legt **nur an**; bestehende Angebote werden
 weiter auf der Detailseite bearbeitet.
 
+**Interessent aus der Kundensuche** (seit 2026-11-26): „+ … als Interessent
+anlegen“ in Anfrageformular und „Neues Angebot“ öffnet den Dialog
+`shared/InteressentSchnellanlage` – Firma Pflicht, Straße, PLZ, Ort, Land
+optional. `POST /customers/quick-create` nimmt `InteressentSchnellanlage`
+(`company`, optional `billing_address` über `DeliveryAddressCreate`: Straße,
+PLZ, Ort nicht leer, sonst 422) und speichert die Anschrift als `Address`;
+so steht sie gleich auf dem Angebot. Ohne Anschrift wie bisher nur der Name.
+Optional dazu ein **Ansprechpartner** (Vorname, Nachname, E-Mail, Telefon,
+Funktion aus `shared/contactLabels.CONTACT_FUNCTIONS`, Vorgabe „Einkäufer“):
+er entsteht nur mit mindestens einem Namen, geprüft über
+`ContactPersonCreate` (E-Mail über `EmailStr` wie im Kundenformular, 422 bei
+Unsinn), als `is_primary`. Sein Name steht zusätzlich als Vor-/Nachname am
+Kunden – daraus druckt das Angebot „z.Hd. Vorname Nachname“
+(`pdf_service._format_customer`), wie bei einem im Kundenformular erfassten
+Namen. Die INT-Nummer wird nach den Prüfungen gezogen (§5.3).
+
 **Duplizieren** ist kein eigener Endpunkt, sondern dasselbe Formular mit
 Vorbefüllung: „Duplizieren" navigiert auf `/sales/quotes?duplicate=<id>`,
 `useQuoteForm.loadTemplateQuote` lädt das Angebot und mappt es über
@@ -411,6 +703,14 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   Freigabe von vorn — würde man `selected_material` & Co. mitnehmen, überschriebe
   eine alte Auswahl in `convert-to-purchase-order` still die im Formular
   geänderte Spezifikation.
+- **Die Kopie startet vom Angebotenen** (seit 2026-11-27): trägt die Position
+  `offered_spec`, kommen dessen Werte zurück in die Hauptfelder, `offered_spec`
+  und `selected_*` gehen nicht mit – beim Duplizieren
+  (`useQuoteForm.positionFromQuoteItem`), bei der Kopie für eine neue
+  Bestellung (`_kopierte_position` über `utils/preiszeilen.wie_angeboten`)
+  und im Sammelangebot (§5.1c, nur bei einem freigegebenen und zurück auf
+  Entwurf gesetzten Angebot von Belang). Preiszeilen kommen wie bisher mit
+  neuen IDs mit.
 - **Positions- und Varianten-IDs werden neu vergeben**, sonst trügen zwei Belege
   dieselben.
 - **Kundenwechsel ist erlaubt.** Dann kopiert `adoptAttachmentsForCustomer` die
@@ -444,6 +744,49 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
 Sammelbestellung darf bewusst die Ware mehrerer Kunden bündeln), hier der
 **Kunde**. Ein Angebot geht an genau eine Adresse; wären mehrere Kunden erlaubt,
 hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
+
+**Sammelbestellung: Kunde je Position** (seit 2026-11-26, Entscheidung des
+Betreibers). Der Kopf einer Sammelbestellung trägt Kunde, Angebot und
+Projektnummer der **ersten** Quelle (`combine_purchase_orders`). Bis dahin
+lasen Wareneingang, „an die Logistik geben“, Muster, Abweichungs-Mail und
+Nachproduktion daraus: die Ware aller Kunden lief unter dem ersten – auf
+Pickliste, Lieferschein und Rechnung, mit dessen Etiketten, Palettentyp und
+KW-Wunsch –, und eine Lager-Nachbestellung kam nie im Lagerbestand an.
+
+- **Die eine Stelle:** `helpers/sammelbestellung.quelle_der_bestellposition(db,
+  order, item, cache)` liefert Kunde, Angebot, Projektnummer und die
+  Quellbestellung einer Position (über `source_order_number`); ohne
+  Sammelbestellung den Kopf. Fehlt die Quellbestellung (Bestand), gilt
+  `source_customer_id`/`_name` der Position, sonst der Kopf – nie ein Abbruch.
+- **Genutzt von:** `warehouse.get_incoming_items` (Kunde, Kontakt und
+  E-Mail der Abweichungs-Mail, KW-Wunsch je Zeile; der Gruppenkopf nennt alle
+  Kunden der Bestellung), `warehouse.send_to_logistics` und
+  `logistics.create_packing_items_from_order` (Kunde, Angebot, Laufzettel,
+  neutrale Etiketten, Palettentyp, KW-Wunsch der Verpackungsposition – eine
+  Position der Lager-Quelle steht damit im Lagerbestand, §5.5a), Muster aus
+  dem Wareneingang (`samples.create_sample_from_incoming`; aus der
+  Kommissionierung zählt der Kunde der Verpackungsposition),
+  Abweichungs-Mail (§5.5) und Nachproduktion (`warehouse.create_reorder`:
+  Kunde, Angebot und Projektnummer der Quelle, die Position ohne `source_*` –
+  „Bestellt“ hängt sie an die AB ihres Angebots).
+- **Unverändert:** Produktionsplan (eine Zeile je Sammelbestellung),
+  Projektnummer und Kopf der Sammelbestellung.
+- **Folge für die Bedienung:** „Palette gruppieren“ in Pickliste und
+  Kommissionierung lässt nur Positionen **eines** Kunden zu (die Regel gab es
+  schon, sie griff bei Sammelbestellungen bisher nie). Eine Fracht braucht keine
+  Gruppe – einzelne Positionen lassen sich anmelden.
+- **Gemischte Fracht: Hinweis, keine Sperre.** `POST /registered-freight`
+  nimmt Positionen mehrerer Kunden an; die Fracht trägt dann
+  `mixed_customers` (Klartextnamen, Lager-Kunde zählt mit; gespeichert und in
+  der Antwort). Lieferschein und Rechnungen gehen an den Kunden der
+  Fracht. „Fracht anmelden“ fragt vorher nach
+  (`logistics/freight/gemischteKunden.gemischteFrachtFrage` über `useConfirm`);
+  Frachtliste und Warenausgang zeigen „Mehrere Kunden“ (`GemischteKundenBadge`).
+- **Bestand:** keine Reparatur. `python -m scripts.pruefe_sammelbestellung_kunden`
+  (liest nur) nennt Verpackungspositionen mit falschem Kunden samt Fracht,
+  Lieferschein und Rechnung.
+- Tests: `tests/test_sammelbestellung_kunde_je_position.py`, Vitest
+  `logistics/freight/gemischteKunden.test.js`.
 
 | | Sammelbestellung | Sammelangebot |
 |---|---|---|
@@ -516,6 +859,69 @@ hingen die Positionsanhänge (Druckdaten, §5.9) zudem an fremden Kundenablagen.
   der Bestellung). Die Quellen erscheinen eingeklappt unter dem Sammelbeleg —
   ist der gerade weggefiltert, bleiben sie als eigene Zeile stehen, sonst
   verschwänden sie ganz.
+
+### 5.1d Notizen: was nach außen geht, was intern bleibt
+
+Seit 2026-11-25. Jeder Beleg der Kette hat zwei Kopf-Notizen:
+
+| Feld | wohin |
+|---|---|
+| `notes` | **nach außen**: Mail der Einkaufsanfrage an jeden angeschriebenen Lieferanten, „Bemerkungen“ auf Angebots- und AB-PDF für den Kunden, Bestell-PDF und -Mail für den Lieferanten |
+| `internal_notes` | **nur intern**: steht in keiner Mail, auf keinem Beleg, in keiner Auskunft (§5.12) und geht beim Pseudonymisieren (§5.12a) |
+
+Verkaufs- und Einkaufsanfrage hatten bis dahin nur `notes`; was dort stand,
+landete über die Umwandlungen beim Lieferanten und beim Kunden. Heute tragen
+beide `internal_notes` (Modell, Anlegen, Ändern). `PUT /sales-inquiries`
+überschreibt es nur, wenn der Rumpf es mitschickt (`model_fields_set`);
+`PUT /purchase-inquiries` filtert wie immer über `filter_update`, ein
+Teilrumpf lässt es stehen.
+
+**Intern läuft intern weiter – nie nach außen, nie verloren.** Die Regel steht
+einmal, in `routes/helpers/notizen.interne_notiz(quelle, herkunft, ziel)`:
+
+| Schritt | Zielfeld | Text |
+|---|---|---|
+| Verkaufsanfrage → Einkaufsanfrage | `internal_notes` | „Aus Verkaufsanfrage VA-…: <Text>“ |
+| Verkaufsanfrage → Angebot | `internal_notes` | „Aus Verkaufsanfrage VA-…: <Text>“ |
+| Einkaufsanfrage → Angebot | `internal_notes` | „Aus Einkaufsanfrage EA-…: <Text>“ |
+| Einkaufsanfrage → Bestellung (Lager) | `internal_notes` | „Aus Einkaufsanfrage EA-…“ wie bisher, mit Text „…: <Text>“ |
+| Angebot → Bestellung, Angebot → AB | `internal_notes` | „Aus Angebot: <Text>“ (Wortlaut wie bisher) |
+| Bestellung → AB („Bestellt“) | `internal_notes` | unverändert übernommen |
+
+- **Nicht doppelt einpacken:** ein Text, der schon mit „Aus Verkaufsanfrage/
+  Einkaufsanfrage/Angebot/Bestellung“ beginnt, bleibt, wie er ist. An der AB
+  steht also „Aus Verkaufsanfrage VA-1: …“, nicht „Aus Angebot: Aus
+  Einkaufsanfrage EA-1: Aus Verkaufsanfrage VA-1: …“. Wo ohnehin immer ein
+  Vermerk steht (Bestellung aus der Einkaufsanfrage), bleibt er als eigene
+  Zeile davor.
+- Leerer Text ergibt kein Feld mit bloßem Vorsatz; ein Ziel mit eigenem Text
+  bekommt eine neue Zeile, nichts wird überschrieben.
+- **Sammelangebot und Sammelbestellung** führen `internal_notes` wie `notes`
+  zusammen, „[ANG-Nr] Text“ bzw. „[BEST-Nr] Text“, nur Quellen mit Text
+  (`notizen.sammelnotiz`). Vorher verworfen – mit ihnen die Notiz der Anfrage.
+  Beim Auflösen behalten die Quellen ihre eigenen Notizen; Duplizieren und
+  „Als Kopie neu bestellen“ übernehmen sie wie bisher.
+- **Die KW-Verschiebung im Wareneingang** schreibt ihren Vermerk („[TT.MM.JJJJ]
+  Verschoben von KW … nach KW … - Grund“) seit 2026-11-25 in
+  `internal_notes` der Bestellung, vorher in `notes` – also samt Grund auf
+  Bestell-PDF und -Mail. Zu sehen ist er auf der Bestell-Detailseite in der
+  Karte „Interne Notizen“; der Produktionsplan liefert `internal_notes` je
+  Zeile mit, und seine Suche findet den Vermerk. Altbestand:
+  `python -m scripts.migrate_kw_verschiebung_notizen` (Probelauf, `--apply`
+  schreibt, idempotent; nur Zeilen im exakten Format).
+- `PUT /purchase-orders/{id}` übernimmt `internal_notes` seit 2026-11-25 –
+  vorher nahm das Modell es an und der Endpunkt verwarf es, das Feld auf der
+  Detailseite speicherte nie (die Seite schickte es auch nicht).
+- **Neue Ausgabe nach außen** (Vorlage, Mail, Webhook): nur `notes` lesen,
+  nie den ganzen Beleg durchreichen. Heute liest kein Service `internal_notes`.
+- Oberfläche: „Interne Notizen“ (amberfarben, „Nur intern – steht in keiner
+  Mail und auf keinem Beleg.“) im Formular und auf der Detailseite beider
+  Anfragen; das bisherige Feld heißt „Notizen (gehen an Lieferant und
+  Angebot)“. Keine Migration der alten `notes` der Anfragen.
+- Tests: `tests/test_interne_notizen_anfragen.py` (Kette mit einer Marke, die
+  in keiner Mail-Vorschau, keinem PDF und keiner Auskunft stehen darf, mit
+  Gegenprobe der normalen Notiz; Sammelbelege; Pseudonymisieren; KW-Vermerk;
+  der Helfer), `tests/test_migrate_kw_verschiebung_notizen.py`.
 
 ### 5.2 Duplikat-Erkennung (Fingerprint)
 
@@ -697,8 +1103,311 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
 - `utils/weight.py` — Formel-Parser mit **AST-basiertem Safe-Evaluator** (kein `eval`!),
   Variablen-Mapping DE→Feldname, Materialdichte aus Geschäftsregeln, µm→mm-Umrechnung.
   Die Logik ist in `InquiryFormHelpers.js::calculateWeight` gespiegelt.
-- `utils/pricing.py` — `calculate_item_total`: vor Freigabe Basis-Variante,
-  nach Freigabe die per `selected_quantity` gewählte Variante.
+- `utils/pricing.py` — `calculate_item_total`: vor Freigabe die Basiszeile,
+  nach Freigabe die gewählte Preiszeile (nächster Punkt).
+- **Welche Preiszeile gilt, steht in `utils/preiszeilen.gewaehlte_zeile`**
+  (seit 2026-11-27, Spiegel `frontend/src/utils/preiszeilen.js`).
+  Preiszeilen sind die `variants` einer Position (je Material und Menge).
+  - Ohne Freigabe die Basiszeile (`is_base`, sonst die erste).
+  - Mit Freigabe unter den Zeilen der Menge `selected_quantity` (als Zahl
+    verglichen, `"20000"` = 20000) zuerst die mit dem `material_schluessel`
+    der Position (Name, Stärke als Zahl, Verbund; ohne Optik), sonst die mit
+    gleichem Materialnamen, sonst die erste der Menge. Darin zählt passender
+    Druck vor anderem; eine Altzeile ohne Druckfelder passt immer, eine Zeile
+    mit `key_version` 2 nur mit gleicher Optik und gleichem Druck
+    (`zeile_passt`, unten). Keine Zeile der Menge: `None`.
+    `gewaehlte_zeile_mit_stufe` nennt dazu die Stufe (`basis`, `genau`,
+    `material`, `menge`).
+  - Das geht, weil `ApprovalModal` die gewählte Alternative in die
+    Hauptfelder der Position schreibt.
+  - Daran hängen `calculate_item_total` (Rückfall wie bisher: ohne Zeile der
+    Menge die erste), `selected_variant` (nur noch Name, damit AB-PDF,
+    Rechnung, Laufzettel, `ohne_verkaufspreis`), die Zeile in
+    `convert-to-purchase-order` (Lieferant, EK, Lieferzeit), `total_price`
+    der AB-Position (`ab_anlage.ab_positionen` über `invoice_position_price`),
+    `lieferzeit_der_variante` (nur der Schlüssel), im Browser
+    `calcItemTotalFromVariants`, `gewaehlteVariante`, `getApprovedPrice` im
+    Laufzettel-Dialog (ohne EK-Rückfall) und die grüne Markierung in
+    `QuoteVariantsSection` (nur noch an dieser einen Zeile).
+  - Frei-Haus-Warenwert und Transportkombinationen (`virtuelle_positionen`)
+    nehmen seit Schritt C je Menge die Zeile der **Hauptauswahl**
+    (`hauptzeile_je_menge`), nicht `gewaehlte_zeile` (siehe unten).
+  - Anlass: nach Freigabe einer Material-Alternative rechneten Angebots- und
+    AB-Summe mit der ersten Zeile der Menge (1.800 statt 1.400 €), bei
+    gleichem Material mit anderer Stärke gingen auch Rechnung und Bestellung
+    an Lieferant und EK der Hauptzeile. Altbestand (gespeicherte AB-Summen,
+    Rechnungen, Bestellungen) listet `scripts/pruefe_freigabe_zeilen.py`.
+  - Tests: `tests/test_preiszeilen_gespiegelt.py` (beide Seiten über Node),
+    `tests/test_freigabe_preiszeile.py` (Kette über die API).
+  - **Preis je Kombination** (2026-11-27, Schritte A–D). Es gibt je
+    **Material × Druck × Menge** eine Zeile – aus Hauptauswahl und
+    `material_alternatives` × Hauptdruck und `print_alternatives`;
+    Template-Alternativen erzeugen keine. Eine Regel für alle
+    (`utils/preiszeilen` ↔ `utils/preiszeilen.js`): Erzeugung und Maske in
+    Einkaufsanfrage und Angebot (Schritt B/C), Summen, Frei Haus/Transport,
+    Angebots-PDF (C), Freigabe bis Rechnung (D). Je Zeile der Maske ein
+    Schalter „Anbieten“ (`is_offered`); nicht angebotene und **nicht
+    zugeordnete** Zeilen (passen zu keiner Kombination mehr) bleiben
+    gespeichert, zählen aber nirgends. Sperren: „Angebot erstellen“ braucht
+    an jeder angebotenen Zeile EK, Lieferant und Lieferzeit; Freigabe,
+    Versand und AB brauchen VK und Menge; die Freigabe dazu eine angebotene
+    Zeile genau der gewählten Kombination. Die Punkte darunter:
+    - Eine **Kombination** ist Material (Name, Stärke, Verbund, **Optik**) ×
+      Druck (Seiten, Farbanzahl, Motiv), ohne Menge.
+      `preiszeilen.kombinationen(position)` liefert sie in Anzeigereihenfolge
+      (Hauptmaterial, dann Alternativen; je Material Hauptdruck zuerst), ohne
+      Dubletten. Template-Alternativen erzeugen keine Kombination.
+    - An der Zeile (`ItemVariant`): `material_look`, `print_motif`;
+      `quantity` darf fehlen (`None` und 0 = „ohne Menge“); `is_offered`
+      (nur `False` = nicht angeboten, zählt bei der Auswahl nicht);
+      `key_version` – **2** heißt Optik und Druck sind verbindlich (leer =
+      keine Optik / unbedruckt), **1** (Vorgabe, aller Altbestand) heißt
+      Joker für Optik und Druck.
+    - An der Angebotsposition `offered_spec`: die ursprüngliche Hauptauswahl,
+      die die Freigabe vor dem Überschreiben sichert (Schritt D, unten).
+      `angebotene_spezifikation` liest `offered_spec`, sonst die Hauptfelder.
+    - Schlüssel (`optik_schluessel`, `druck_schluessel`, `kombi_schluessel`,
+      `zeilen_schluessel`): Textteile getrimmt und klein, Druckseiten leer =
+      „none“, Farbanzahl leer = „0“. `zeile_passt` vergleicht Material, bei
+      `key_version` 2 auch Optik und Druck, und die Menge.
+    - `gewaehlte_zeile` nutzt das schon, mit dem Ergebnis von vorher für
+      Altbestand (Spiegeltest gegen die alte Fassung).
+      `hauptzeile_je_menge` (Frei Haus/Transport) und `pricing.ohne_menge`
+      (Spiegel `verkaufspreis.ohneMenge`) sind seit Schritt C angeschlossen.
+    - Tests: `tests/test_preiszeilen_gespiegelt.py`,
+      `tests/test_preiszeile_modell.py` (GET → PUT → GET).
+  - **Preiszeilen in der Einkaufsanfrage** (Schritt B, 2026-11-27):
+    - **Eine Erzeugung**: `shared/preiszeilenErzeugen.preiszeilenDerPosition`
+      baut den Satz aus `kombinationen(position)` × Mengen (`quantity`, dann
+      Staffeln). `generateVariants` (Angebotsformular, VA-Vorschau) und
+      `variantenZuStaffeln` (Speichern) rufen nur sie; eigene Schlüssel aus
+      Template-Texten meldet `tests/test_preiszeilen_erzeugen_sucher.py`.
+    - **Wiedererkennen**: eine Bestandszeile gehört zu ihrer Kombination
+      (`key_version` 2 über `kombi_schluessel`); eine **Altzeile** (Joker)
+      zur Hauptauswahl für Optik und Druck ihres Materials. Behaltene Zeilen
+      bleiben samt EK, Lieferant, Lieferzeit, VK, Kalkulation, `is_offered`
+      und `id` und werden auf `key_version` 2 gehoben (Optik und Druck stehen
+      dann an der Zeile). Mehrere Lieferanten je Kombination und Menge
+      bleiben alle.
+    - **Eine Zeile ohne passende Kombination** (entfernte Alternative,
+      geänderte Stärke, Kalkulationsnamen aus Altdaten) bleibt als **nicht
+      zugeordnete Zeile** stehen – unverändert (Identität, Preise,
+      `key_version`, `id`) am Ende des Satzes, mit `is_offered: false` und
+      `is_base: false`. Vorher fiel sie beim nächsten Speichern still weg,
+      samt EK, VK und Lieferant. Die Maske zeigt sie in einem eigenen Block
+      „Nicht zugeordnete Preiszeilen“ (nur lesbar, im Bearbeiten „Entfernen“
+      und „Alle entfernen“); sie zählen nicht in „x von y angeboten“, nicht in
+      `fehlendeAngaben`, nicht im Kalkulationsdialog und lassen sich nicht
+      anbieten. Eine im selben Bearbeiten entfernte Alternative landet
+      ebenfalls dort. Das Angebotsformular (`generateVariants`) lässt sie weg:
+      sein Bestand ist ein Cache aller je gesehenen Zeilen.
+    - **Volle Synchronisation**: neue Material- oder Druck-Alternativen
+      bekommen Zeilen ohne Preis, **auch wenn schon Zeilen gespeichert sind**;
+      entfernte verlieren ihre. Eine neue Menge übernimmt Lieferant,
+      Lieferzeit und „Anbieten“ ihrer Kombination (die Maske führt sie je
+      Zeile einmal), nie EK, VK oder Kalkulation.
+    - **Ohne Menge**: je Kombination **eine** Zeile mit `quantity: null`; sie
+      wird beim Speichern nicht mehr gelöscht. Kommen Mengen dazu, wird sie
+      (seit Schritt C) mit **allen** Werten die Zeile der Basismenge
+      (`quantity`, sonst die erste Staffel), die übrigen neuen Zeilen erben
+      Lieferant, Lieferzeit und „Anbieten“; eine eigene Zeile ohne Menge gibt
+      es danach nicht mehr. Die Menge der Kalkulation ist ein Kalkulationswert
+      (`eingaben.menge`); die Zeile bleibt ohne Menge.
+    - **Wann es Zeilen gibt**: ab zwei Kombinationen oder zwei Mengen, auch
+      ohne Material. Eine einzelne Kombination ohne Staffeln bleibt flach;
+      fällt eine Position mit gespeicherten Zeilen darauf zurück, bleibt die
+      Zeile der verbliebenen Menge stehen (wie bisher beim Streichen der
+      Staffeln), das Angebotsformular zeigt dann flache Felder.
+    - `is_base` an Hauptmaterial × Hauptdruck × Basismenge, `label` über
+      `variantenLabel` (Material, mit Optik wenn sie unterscheidet; Druck bei
+      mehreren Drucken; Menge bei mehreren Mengen).
+    - **Maske** (`shared/PreiszeilenTabelle`, Anzeige und Bearbeiten der
+      Einkaufsanfrage): ein einklappbarer Block je Druck („Druck: …“, bei nur
+      einem Druck „Preise“) mit Zähler „x von y angeboten · n Preise“, darin
+      eine Zeile je Material (und je Lieferant/Lieferzeit, wenn Bestandsdaten
+      abweichen), die Mengen als Spalten mit dem EK, dann Lieferant, Wochen
+      und „Anbieten“. Lieferant, Lieferzeit und „Anbieten“ gelten für alle
+      Mengen der Zeile. Nicht angeboten: grau, „–“, keine Pflicht, Werte
+      bleiben. Fehlende Angaben markiert und unter dem Block genannt, je
+      Tabellenzeile verdichtet (`preiszeilenGruppen.fehlendHinweis`: „10
+      Angaben fehlen – ldpe 40 µ: EK (10.000, 25.000, 50.000), Lieferant,
+      Lieferzeit · …“; gezählt wird jeder fehlende EK einzeln, Lieferant und
+      Lieferzeit je Tabellenzeile einmal; ab vier Zeilen „… und n weitere
+      Zeilen“). Knöpfe „Lieferant und Lieferzeit auf alle übernehmen“ und
+      „Alle Blöcke einklappen“. Alle Blöcke einer Position teilen sich feste
+      Spaltenbreiten (`table-layout: fixed`, eine `<colgroup>`: Material 26 %,
+      Mengen teilen sich den Rest, Lieferant 20 %, Wochen 13 %, Anbieten 8 %),
+      die Überschrift heißt „Preise“. Die Karte zeigt immer den
+      **abgeglichenen** Satz; gespeichert wird mit der Anfrage.
+    - **Pflicht vor dem Angebot**: jede **angebotene** Zeile braucht EK,
+      Lieferant und Lieferzeit, nicht angebotene werden übersprungen (und
+      gehen mit `is_offered: false` ins Angebot); eine Position mit Zeilen
+      braucht eine angebotene. Die Oberfläche prüft den abgeglichenen Satz
+      (`preiszeilenGruppen.fehlendeAngaben`), der Server
+      (`utils/preiszeilen_pflicht`) die gespeicherten Zeilen und verlangt bei
+      Alternativen zu **jeder Kombination** eine gespeicherte Zeile – er
+      erzeugt keine eigene (keine zweite Fassung der Erzeugung). Die Mengen
+      prüft er nicht. Nicht zugeordnete Zeilen übergeht er bei mehreren
+      Kombinationen ganz (keine Abdeckung, nicht angeboten, keine Angaben);
+      bei einer Kombination gilt die alte Prüfung über die Zeilen, eine von
+      der Oberfläche gespeicherte nicht zugeordnete ist dort nicht angeboten.
+    - **Kalkulation je Zeile mit ihrem Druck**: `calcUtils.zeilenDruck` setzt
+      für eine Zeile mit anderem Druck als die Position `druck` (Druck-
+      Zuordnung über die Farbanzahl), `druckkosten` (Vorgabe je
+      Kalkulationsdruck) und `rpt_druck`; Altzeilen und Zeilen des
+      Hauptdrucks rechnen mit den Werten der Position im Dialog. Nicht
+      angebotene Zeilen erscheinen im Dialog nicht und werden unverändert
+      mitgespeichert. `IDENTITAET` (`utils/kalkulationszeilen`) schützt auch
+      Optik, Druck und `key_version`.
+    - `lieferzeit_der_variante` (Einkaufsanfrage → Bestellung) nimmt die
+      angebotene Zeile, die nach `zeile_passt` zur Position passt (mit Druck).
+    - Tests (Schritt B): Vitest `shared/preiszeilenErzeugen.test.js`,
+      `preiszeilenGruppen.test.js`, `PreiszeilenTabelle.test.jsx`,
+      `purchase/inquiry/AllCalcModal.test.jsx`,
+      `alternativenBeimBearbeiten.test.jsx`; `tests/test_preiszeilen_pflicht.py`,
+      `tests/test_ea_preis_je_kombination.py` (API, Zeilen über Node aus der
+      echten Erzeugung), `tests/test_preiszeilen_erzeugen_sucher.py`.
+  - **Preiszeilen im Angebot und im PDF** (Schritt C, 2026-11-27):
+    - **Maske**: `QuoteVariantsSection` (Detailseite, AB-Seite und – im
+      Adapter-Modus – das Neuanlage-Formular) zeigt die Zeilen in
+      `shared/PreiszeilenTabelle`: Block je Druck, Zeile je Material, Mengen
+      als Spalten. Je Zelle der **VK** (`selected_vk_per_1000`) als
+      Hauptwert, darunter klein der **EK** („EK 61,50“), der Knopf
+      „Kalkulation“ (klappt die Kategorien darunter über die ganze Breite
+      auf, Klick übernimmt den VK) und nach der Freigabe die Markierung
+      „freigegeben“ an der **Zelle** der gewählten Zeile. Im
+      Bearbeiten-Modus sind VK, EK, Lieferant, Lieferzeit und „Anbieten“
+      Felder; ohne Bearbeiten übernimmt nur der Klick in der Kalkulation
+      einen VK, sofort per `PUT`. Unter der Lieferzeit die Transportzeit des
+      Lieferanten und die Gesamt-Lieferzeit. Der Hinweis unter dem Block
+      nennt nur fehlende VK (`fehlendHinweis` mit `preisName: 'VK'`,
+      `mitLieferant: false`). Nach einer Freigabe ohne `offered_spec` nimmt
+      die Anzeige Material und Druck angebotener, sonst nicht zugeordneter
+      Zeilen als Alternativen dazu (`zeilenAbgleich.maskenPosition`, nur
+      Anzeige).
+    - **Summe** (`calculate_item_total` ↔ `calcItemTotalFromVariants`): vor
+      der Freigabe `preiszeilen.angebotsbasis` – unter den angebotenen die mit
+      `is_base`, sonst Hauptauswahl × Basismenge, sonst die erste angebotene;
+      danach `gewaehlte_zeile`. **Nicht angebotene Zeilen zählen nie**, ohne
+      angebotene ist der Positionswert 0. Für Altbestand dieselbe Summe wie
+      vorher (`tests/test_angebot_summe_angeboten.py`, Zufallsvergleich mit
+      der alten Fassung).
+    - `build_quote_item`: Basiszeile über `angebotsbasis`; eine Zeile ohne
+      Menge setzt keine Menge, spiegelt EK, Lieferant, Lieferzeit und VK
+      trotzdem; nicht angebotene Zeilen kommen mit (`is_offered: false`).
+    - `ohne_verkaufspreis` ↔ `ohneVerkaufspreis`: eine nicht angebotene Zeile
+      verlangt keinen VK und gibt auch keinen.
+    - **Sperre ohne Menge**: Freigabe, Versand und `convert-to-confirmation`
+      antworten 409 („… geht nicht: Position n hat keine Menge. Bitte im
+      Angebot die Menge eintragen.“), `sales.assert_mengen` direkt hinter
+      `assert_verkaufspreise`. Die Oberfläche sagt es vorher
+      (`QuoteItemCard` „Keine Menge – Freigabe, Versand und AB gesperrt“,
+      `ApprovalModal` sperrt „Freigeben“).
+    - **Angebots-PDF** (`utils/angebotstabelle` ↔
+      `pdfStaffeln.angebotsTabelle`): mit Zeilen voller Identität nur aus
+      **angebotenen** Zeilen und der angebotenen Spezifikation – Druck- und
+      Materialeigenschaften nennen nur Drucke und Materialien mit angebotener
+      Zeile, eine Optik-Alternative ist eine eigene Materialzeile. Bei
+      **mehr als einem angebotenen Druck** ein Block je Druck: Zeile „Druck:
+      …“ über die ganze Breite (grau, Stil inline), je Material „Preis /
+      1.000 <Material>:“ (ohne VK „–“), dann „Klischeekosten: <Grundbetrag>
+      pro Farbe × n Klischee(s) = <Summe> (einmalig)“ mit dem Faktor der
+      Farbanzahl **dieses** Drucks (unbedruckt oder ohne Grundbetrag keine
+      Zeile; bei mehr als vier Mengen nur im ersten Spaltenblock);
+      Stückzahl einmal darüber, Versandkosten einmal darunter, die
+      Klischeezeile an den Druckeigenschaften entfällt. **Ein Druck** und
+      **Altbestand** (keine Zeile mit `key_version` 2): Aufbau wie bisher,
+      Altbestand Zeichen für Zeichen
+      (`tests/test_angebot_pdf_druckbloecke.py` vergleicht den Hash).
+      `staffelnOhnePreis` folgt derselben Tabelle und nennt bei mehreren
+      Drucken den Druck. AB-, Bestell- und Rechnungs-PDF und die Mails sind
+      unverändert.
+    - Tests: `tests/test_angebot_pdf_druckbloecke.py`,
+      `tests/test_angebot_summe_angeboten.py`,
+      `tests/test_angebot_ohne_menge_gesperrt.py`; Vitest
+      `QuoteItemCard.test.jsx`, `zeilenAbgleich.test.js`,
+      `form/useQuoteForm.zeilen.test.jsx`, `pdfStaffeln.test.js`.
+  - **Freigabe bis Rechnung** (Schritt D, 2026-11-27):
+    - **Dialog** (`ApprovalModal`): Ausgangspunkt ist das Angebotene
+      (`angebotene_spezifikation`), auch bei einer erneuten Freigabe; die
+      bisherige Wahl ist vorbelegt. Eine Position mit Zeilen, **alle** mit
+      `key_version` 2, wählt in der Maske (`PreiszeilenTabelle` mit
+      `auswahl`): jede angebotene Zelle mit Menge und VK ist eine
+      Schaltfläche (VK, darunter Menge × VK ÷ 1.000), die übrigen grau,
+      die gewählte grün; vorbelegt die Basiszeile (`angebotsbasis`). Ohne
+      Lieferant, Lieferzeit, EK und den Block nicht zugeordneter Zeilen –
+      die zeigte der Dialog nie. Alle anderen Positionen (keine Zeilen,
+      Altzeilen, Freigabe vor D mit Alternative ohne `offered_spec`) wählen
+      wie bisher über Staffelmenge und Auswahllisten, „Original“ ist das
+      Angebotene.
+    - **Gespeichert** (`freigabeAuswahl.freigabePosition`, eine reine
+      Funktion): gewählte Spezifikation (alle sieben Felder der Kombination)
+      in die Hauptfelder, `selected_quantity`, `selected_material_alt`/
+      `selected_print_alt` (Stelle der Alternative über die Schlüssel, -1 =
+      Original) und einmalig `offered_spec`. Nicht geschrieben bei
+      Altzeilen – ein späterer Abgleich legte für die gewählte Alternative
+      Zeilen ohne Preis an, und die Summe fiele auf 0 – und bei einer
+      Freigabe vor D mit Alternative (das Angebotene ist unbekannt). Eine
+      abgewählte Position bekommt weder `offered_spec` noch überschriebene
+      Hauptfelder.
+    - **Server**: `PUT /sales-quotes` hält `offered_spec` fest
+      (`helpers/updates.angebotene_spezifikation_bewahren`): steht eines an
+      der gespeicherten Position (gleiche `id`), bleibt es, auch bei `null`
+      oder fehlendem Schlüssel; sonst nur ein Objekt mit den sieben Feldern
+      und deren Typen (`models.sales.AngeboteneSpezifikation`), sonst 422.
+      `approve` prüft hinter VK und Menge
+      (`sales.assert_kombination_angeboten`): bei Zeilen voller Identität muss
+      `gewaehlte_zeile_mit_stufe` „genau“ liefern, sonst 409 „Position n: Für
+      die gewählte Kombination (…) gibt es keine angebotene Preiszeile mit
+      Verkaufspreis.“ Altzeilen (`key_version` 1) prüft sie nicht – dort
+      genügt wie bisher eine Zeile der Menge mit VK.
+    - **Folgebelege** tragen die gewählte Spezifikation und kein
+      `offered_spec` (`preiszeilen.fuer_folgebeleg` in `ab_positionen` und
+      `resolve_confirmation_items`, entfernt in `convert-to-purchase-order`);
+      Preis, Lieferant und EK kommen aus `gewaehlte_zeile`, der
+      Klischee-Faktor aus der gewählten Farbanzahl.
+    - **Anzeige**: die Angebotsseite zeigt in der Produktspezifikation das
+      Angebotene (Alternativen als „(Alt: …)“, keine Dublette mehr) und
+      darunter „Freigegeben: <Material> · <Druck> · <Menge> Stk“
+      (`quote-freigegeben-<i>`); Angebots-PDF auch auf dem bisherigen Weg
+      ohne Zeilen über `offered_spec`. AB-Seite, AB-PDF, Bestellung,
+      Rechnung und Laufzettel zeigen die gewählte. Die Angebots-Mail führt
+      keine Positionen.
+    - Tests: `tests/test_freigabe_kombination.py` (Kette über die API, Zeilen
+      und Freigabe über Node aus den echten Dateien, PDF-Text),
+      `tests/test_freigabe_preiszeile.py` (Altbestand),
+      `tests/test_angebot_pdf_druckbloecke.py` (nach der Freigabe); Vitest
+      `freigabeAuswahl.test.js`, `ApprovalModal.test.jsx`,
+      `QuoteItemCard.freigabe.test.jsx`, `form/useQuoteForm.kopie.test.js`.
+    - **Prüf- und Reparaturskripte**: `pruefe_freigabe_zeilen` übergeht
+      Positionen der neuen Regel (`key_version` 2, `is_offered: false`,
+      `offered_spec`); `repair_preiszeilen_kalkulation` führt nicht
+      angebotene und volle Zeilen nie zurück und nimmt mit `offered_spec`
+      das angebotene Hauptmaterial als Kandidaten.
+- **Die Kalkulation ändert die Preiszeile nicht** (seit 2026-11-27).
+  Material, Stärke, Optik, Verbund, Druck, `key_version` und Menge sind die
+  Identität der Zeile.
+  - Was der Dialog „Alle kalkulieren“ (`AllCalcModal`) je Zeile schickt
+    (Kalkulationsmaterial wie „PE Reg.“, Stärke, Verbund, Menge, Quotation),
+    steht in `price_calculation.eingaben` der Zeile; daneben die gemeinsamen
+    Werte der Position und `result`. Die Quotation geht zusätzlich als Zahl
+    in `purchase_price_per_1000`. Vorbelegung über die Material-Zuordnung
+    der Geschäftsregeln (`calcUtils.zeilenEingaben`), beim erneuten Öffnen
+    die gespeicherten Eingaben.
+  - `save_item_variants` prüft gegen `ItemVariant` und speichert typisiert
+    („12,5“ wird 12.5, Unlesbares 422), entfernt `_variants`/`_itemIndex`
+    aus jeder Kalkulation und behält Material, Stärke, Verbund und Menge
+    einer gespeicherten Zeile (über die `id`, sonst bei gleicher Zeilenzahl
+    über die Stelle; `utils/kalkulationszeilen`). Einziger Aufrufer ist der
+    Dialog.
+  - Anlass: der Dialog schrieb Kalkulationsnamen und Text in die Zeile und
+    legte mit jedem Lauf alle Zeilen in jede Kalkulation (Lauf 6 = 12 MB).
+    Das Angebots-PDF zeigte das Hauptmaterial ohne Preis, die Freigabe traf
+    die falsche Zeile samt Lieferant. Altbestand richtet
+    `scripts/repair_preiszeilen_kalkulation.py`.
+  - Tests: `frontend/…/inquiry/AllCalcModal.test.jsx`,
+    `tests/test_preiszeilen_speichern.py`,
+    `tests/test_repair_preiszeilen_kalkulation.py`.
 - **`utils/pricing.effective_quantity` ist die einzige Wahrheit zur Menge**:
   `selected_quantity`, sonst `quantity`. Die Freigabe legt die gewählte
   Staffelmenge in `selected_quantity`; `quantity` bleibt die **angebotene**
@@ -708,7 +1417,8 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
   Menge (die angebotene klein darunter, wenn sie abweicht). **Markiert** wird
   die Freigabe genau an *einer* Stelle: grün bei den Staffelmengen-Chips bzw.
   in der Spalte „Menge" der Artikeltabelle (`QuoteVariantsSection`, Prop
-  `selectedQuantity`) — zweimal dasselbe Badge las sich wie zwei Aussagen.
+  `selectedQuantity`, seit 2026-11-27 nur an der gewählten Zeile) — zweimal
+  dasselbe Badge las sich wie zwei Aussagen.
   Ohne diese Markierung stand die Auswahl nirgends am Beleg, während Bestellung
   und AB längst mit der anderen Zahl rechneten.
 - **Klischeekosten** (`cliche_costs` je Position) sind der Grundbetrag **je Klischee**.
@@ -725,6 +1435,33 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
   Belegzeile lautet „Klischeekosten pro Farbe zu &lt;Produkt&gt;" und steht wortgleich
   in `pdf_service._get_cliche_label`, `pdf_service` (Rechnungs-HTML) und
   `utils/pricing.document_lines` — PDF und ZUGFeRD-XML dürfen nicht auseinanderlaufen.
+- **Klischee in der Bestellung ist der Einkauf** (seit 2026-11-11). Am Angebot
+  ist `cliche_costs` der **Kundenbetrag**; Einkaufsanfrage → Angebot rundet den
+  Betrag des Lieferanten nach `business_rules.cliche_cost_rounding` auf (80 →
+  100) und legt ihn ungerundet als `cliche_costs_original` daneben.
+  `convert-to-purchase-order` setzt je Position über
+  `utils/pricing.klischee_fuer_bestellung` (vor `bestellsumme`, also auch je
+  Teilbestellung):
+  - `cliche_costs_original` > 0 → dieser Betrag (auch bei Kundenbetrag 0);
+  - sonst Kundenbetrag > 0 → `cliche_costs` leer und `cliche_ek_pruefen: True`
+    (Feld an `QuoteItem`, nur an Bestellpositionen). Die Antwort meldet sie in
+    `cliche_ek_offen` (`{order_number, position_number, article_name}`), die
+    Angebotsseite hängt es an die Erfolgsmeldung; `OrderItemCard` zeigt gelb
+    „Klischee EK prüfen“ (`cliche-ek-pruefen-{index}`), eine Änderung am
+    Klischeefeld setzt das Kennzeichen zurück (`utils/klischeeEk`), die
+    Rückfrage zu „Bestellt“ nennt offene Positionen, gesperrt wird nicht;
+  - sonst wie bisher.
+
+  Vorher trug die Bestellung den Kundenbetrag: Detailseite, `total_amount`
+  und Klischeezeile auf dem Bestell-PDF an den Lieferanten. **Kundenseite
+  unverändert:** AB (`resolve_confirmation_items` nimmt die Angebotsposition),
+  Rechnung und Gutschrift rechnen mit dem Kundenbetrag. Duplizieren und
+  `copy-for-new-order` nehmen `cliche_costs_original` nicht mit
+  (`build_quote_item`), dort greift der Hinweis; Sammelangebot und
+  Sammelbestellung kopieren die Position samt Feldern. Die Nachproduktion
+  setzt das Kennzeichen zurück (kein Klischee, §5.5). Altbestand:
+  `python -m scripts.repair_klischee_bestellungen` (§5.5g).
+  `tests/test_klischee_ek_bestellung.py`, `utils/klischeeEk.test.js`.
 - `constants/price_calc.py` — feste Kalkulations-Wertelisten (Folientyp, Material,
   Klebverschluss, Stanzung, Druck, Inlay), gespiegelt in `purchase/inquiry/calcUtils.js`.
 
@@ -737,6 +1474,11 @@ Grenze und Prozente stehen seit 2026-10-21 in `utils/mengentoleranz`
 (`GRENZE`, `UNTER_GRENZE`, `AB_GRENZE`): dieselben Zahlen sagt die AB dem
 Kunden als „Mengentoleranzen“ zu (§5.5h). Gespiegelt, nicht daran
 angebunden, ist die Anzeige im Wareneingang (`WarenEingangTab.js`).
+
+**Jeder Kunde seine Abweichungs-Mail** (seit 2026-11-26, §5.1c): die
+Empfängerprüfung und das Protokoll nehmen den Kunden **der Position** – in
+einer Sammelbestellung den ihrer Quelle, nicht den des Kopfes; die
+Wareneingangsliste belegt Kontakt und E-Mail je Zeile damit vor.
 
 **Die Kunden-Mail baut der Server** (seit 2026-09-24, AUDIT.md #73). Der
 Dialog (`warehouse/deviation/DeviationEmailModal`) schickt nur Textteile —
@@ -840,6 +1582,14 @@ der Datensatz lässt sich nicht löschen — daran hängt der gesamte Bestand.
 Er bleibt aber ein **normaler, auswählbarer Kunde**: eine Anfrage oder
 Bestellung darf direkt aufs Lager laufen. In der Kundenliste trägt er dafür das
 Kennzeichen „Eigenes Lager".
+
+**Wer den Lager-Kunden braucht, holt ihn über `GET /customers/internal-warehouse`**
+(seit 2026-11-24), nicht aus `GET /customers`. Die Liste liefert höchstens
+`STANDARD_LISTE` = 2.000 Kunden, neueste zuerst; bei einem großen Stamm fiel
+der Lager-Kunde heraus, und „Nachbestellen“ ohne Lieferant
+(`usePurchaseInquiries.loadStockArticleForReorder`) meldete „Kein
+Lager-Kunde“. Ausfiltern oder beschriften über `is_internal_warehouse` bleibt
+erlaubt. Vitest: `purchase-inquiries/usePurchaseInquiries.test.js`.
 
 > **Testfallstrick:** `test_lager_pick.py` löschte früher in einer
 > `autouse`-Fixture *alle* Positionen des Lager-Kunden. Auf einer Datenbank mit
@@ -1183,6 +1933,12 @@ nachbestellt und oft direkt vom Lager zum Kunden geschickt wird. Seit
   ist die Menge, `positionenZumSpeichern`) und ist auch ohne Verkaufsanfrage
   bearbeitbar: die Detailseite baut ihre Positionen aus der Einkaufsanfrage,
   die Verkaufsanfrage ergänzt nur (`inquiry/bearbeitungsPositionen`).
+  **Verbundmaterialien** lassen sich seit 2026-11-25 im Formular der
+  Einkaufsanfrage (Nachbestellen, Bearbeiten über `?edit=`) und auf ihrer
+  Detailseite eingeben – dieselbe Komponente wie in der Verkaufsanfrage
+  (`shared/VerbundMaterialien.jsx`). Gespeichert wie dort (Stärke als Zahl,
+  nur vollständige Einträge, `positionenZumSpeichern.verbundBereinigt`), ein
+  übernommener Artikel füllt sie vor, ein anderes Produkt leert sie.
   - `status_target` ist zwingend **`draft`**: bei `"ordered"` legt der Endpunkt
     zusätzlich eine **Auftragsbestätigung** an — an das eigene Lager sinnlos.
   - Kein `create_sales_quote`: der Wareneingang liest das Angebot nur optional
@@ -1313,6 +2069,17 @@ aus der URL genommen, sonst käme der Dialog bei jedem Reload wieder.
   Preis und Anhänge bleiben bearbeitbar: die gehören zum Kundenauftrag, nicht
   zum Produkt. Gepflegt wird die Spezifikation über den Artikel
   (Stammdaten → Produkte) bzw. den Lagerware-Stammsatz.
+- **Lagerware ohne Preis ist gesperrt wie jede Position** (seit 2026-11-26,
+  §5.1b „Kein Angebot ohne Verkaufspreis“): Freigabe, Versand und AB
+  antworten mit 409, bis der Preis im Angebot steht. Weil `pick-stock` erst an
+  der AB hängt und `convert-to-purchase-order` Lagerware überspringt, kommt
+  eine Lagerware-Position zu 0 auf keinem regulären Weg mehr bis zur
+  Rechnung.
+- **An der Bestellung ebenso** (seit 2026-11-12): eine Position mit
+  `is_stock_item` oder `is_stock_shortfall` zeigt auf der Bestell-Detailseite
+  (`OrderItemCard`) die Spezifikation auch im Bearbeiten-Modus nur an, mit dem
+  Hinweis „Lagerware: Spezifikation wird am Artikel gepflegt.“; der Server
+  lehnt eine geänderte Spezifikation mit 409 ab (§5.5d).
 
 ### 5.5d Bestellung abschicken: „Bestellt" vor dem PDF
 
@@ -1324,10 +2091,12 @@ Aufbau, Sprache und Inhalt des PDFs: §5.5g.
 
 - Bei `merged` (in einer Sammelbestellung aufgegangen) und `cancelled` gibt es
   keinen der beiden Knöpfe.
-- Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an; die Rückfrage
-  im UI sagt das, sonst käme sie unangekündigt. Er setzt außerdem das Angebot
-  auf „Bestellt" und eine übernommene AB auf „Bestätigt" (§5.14) — beim
-  Anlegen des Bestellentwurfs bleibt das Angebot „Freigegeben".
+- Der Statuswechsel legt zusätzlich die **Auftragsbestätigung** an – oder
+  hängt die Bestellung an die vorhandene AB des Angebots (eine AB je Angebot,
+  seit 2026-11-26, §5.5e); die Rückfrage im UI sagt beides, sonst käme sie
+  unangekündigt. Er setzt außerdem das Angebot auf „Bestellt" und die AB auf
+  „Bestätigt" (§5.14) — beim Anlegen des Bestellentwurfs bleibt das Angebot
+  „Freigegeben".
 - Er rechnet außerdem **Versanddatum und Liefertermin** mit dem jetzigen
   Zeitpunkt neu, soweit sie noch automatisch sind (§5.5f).
 - **Die Vorbedingung „Angebot muss freigegeben sein" wird vor dem Schreiben
@@ -1347,16 +2116,19 @@ verloren ihre Bestellung, `find_confirmation_for_order` und
 
 | Folgebeleg | woran erkannt |
 |---|---|
-| AB | `order_confirmations.purchase_order_id` |
+| AB | `order_confirmations.purchase_order_id` oder `purchase_order_ids` (`bestellung_der_ab_filter`) |
 | Verpackungspositionen | `packing_items.purchase_order_id` |
 | Lieferschein | `delivery_notes.purchase_order_id` |
 | Lieferungen im Produktionsplan | `items[].deliveries`, `delivered_quantity`, `total_delivered` |
 | Wareneingang | `received_quantity`, `sent_to_logistics`, `total_received`; dazu `sample_quantity` |
 
-- **Die AB nur über `purchase_order_id`**, nicht über
-  `find_confirmation_for_order`: dessen Rückfall findet eine herrenlose AB des
-  Angebots. Die hängt am Angebot, bleibt gültig und wird vom nächsten
-  „Bestellt" übernommen.
+- **Die AB nur über den Bestellbezug** (`purchase_order_id` oder, seit
+  2026-11-26, `purchase_order_ids`), nicht über
+  `find_confirmation_for_order`: dessen Rückfall findet eine AB des
+  Angebots. Die hängt am Angebot, bleibt gültig und nimmt das nächste
+  „Bestellt" auf. Ein Entwurf hängt nie an einer AB (angehängt wird erst bei
+  „Bestellt“) und bleibt löschbar; zurück auf „Entwurf“ gesetzt, sperrt die
+  AB.
 - **Der Status allein genügt nicht.** `PUT` lässt „Bestellt" zurück auf
   „Entwurf" zu; die AB und alles danach bleiben dabei stehen.
 - **Bedingt gelöscht** (`purchase._loeschfilter`): nur solange Status und
@@ -1385,6 +2157,60 @@ verloren ihre Bestellung, `find_confirmation_for_order` und
   für jede abgelehnte Bestellung auf. Eigene Teardowns rufen es nach dem
   API-Löschen auf (§8).
 
+**Der Artikel folgt der Spezifikation** (seit 2026-11-12, mit dem Betreiber
+abgestimmt). `PUT /purchase-orders/{id}` verknüpfte bis dahin nie neu: eine
+auf der Detailseite geänderte Breite behielt die Artikelnummer der alten,
+das Bestell-PDF druckte sie (die Lieferanten ordnen darüber zu), und der
+Wareneingang buchte die Ware unter dem alten Artikel ins Lager (§5.5a).
+Jetzt (`purchase._spezifikation_der_bestellung`, Regel wie am Angebot, §5.1b):
+
+- **Nur Positionen, deren Spezifikation dieses Speichern geändert hat**
+  (`spez_geaendert`, Fingerprint). Zugeordnet wird die gespeicherte Position
+  wie in `bewahre_serverfelder` – über die `id`, ohne ID über die eindeutige
+  Positionsnummer; die Funktion liefert die Zuordnung dafür über
+  `zuordnung=`. Unveränderte Positionen behalten die **gespeicherte**
+  `variant_id`/`variant_number`, ein veralteter Stand aus dem Browser zählt
+  nicht – eine bewusste Artikelwahl gibt es an der Bestellung nicht. Eine neu
+  mitgeschickte Position mit Produkt, ohne `variant_id` und keine Lagerware
+  wird verknüpft.
+- **409, nichts geschrieben, kein Artikel angelegt**, wenn die Spezifikation
+  geändert ist und …
+
+  | Fall | Meldung (Beispiel) |
+  |---|---|
+  | an der Position hängt Ware: ein Feld aus `_POSITION_MIT_WARE` an der gespeicherten Position (`_ware_an_der_position`, dieselbe Benennung wie `_ware_an_der_bestellung`) oder eine Verpackungsposition mit `purchase_order_id` + `position_number` (ein Zugriff) | „Position 2: Die Spezifikation lässt sich nicht mehr ändern – zu dieser Position ist bereits Ware erfasst (Wareneingang). Mengen, Preise und Notizen bleiben änderbar.“ |
+  | Lagerware (`is_stock_item` oder `is_stock_shortfall`, gespeichert oder mitgeschickt) | „Position N: Lagerware – die Spezifikation wird am Artikel gepflegt (Stammdaten → Produkte).“ |
+  | die Bestellung ist in einer Sammelbestellung aufgegangen (`merged`/`merged_into`) | „… – die Bestellung ist in der Sammelbestellung BEST-… aufgegangen.“ |
+
+  Mengen, Preise, Klischee, Lieferzeit und Notizen bleiben an solchen
+  Positionen änderbar. Sonst wird neu verknüpft, **auch im Status
+  „Bestellt“**, solange keine Ware hängt.
+- **Erst geprüft, dann verknüpft:** die Prüfung steht nach
+  `bewahre_serverfelder`, `auto_link_articles` direkt vor dem Schreiben,
+  innerhalb der AB-Sperre – ein abgelehntes `PUT` legt keinen Artikel an.
+  Der Nettobetrag hängt nicht am Artikel.
+- **Die AB wird nicht angefasst**, `PUT /order-confirmations` bleibt
+  unverändert: sie ist das Kundendokument und folgt dem Angebot. AB und
+  Bestellung können danach verschiedene Artikel tragen (die Bestellung den
+  der geänderten Ausführung).
+- Die Kunden-Artikelnummer spielt an der Bestellung keine Rolle.
+- **Oberfläche** (`purchase-order-detail/OrderItemCard`): an einer Position
+  mit Ware (`received_quantity`, `sent_to_logistics`, `delivered_quantity`,
+  `deliveries`, `sample_quantity`) ist die Spezifikation im Bearbeiten-Modus
+  nur lesbar, mit „Spezifikation gesperrt: zu dieser Position ist bereits
+  Ware erfasst.“ (`spez-gesperrt-{index}`); Lagerware siehe §5.5c
+  (`spez-lagerware-{index}`). Das Gewicht (`weight_per_1000`) steht nicht im Fingerprint und bleibt in beiden Fällen änderbar. Der Server bleibt maßgeblich (er kennt auch die
+  Verpackungspositionen), seine Meldung steht im Fehler-Toast. Nach dem
+  Speichern übernimmt die Seite den Stand des Servers und meldet wie das
+  Angebot „Position N: Spezifikation geändert – Artikel jetzt 1234567.“
+  (`shared/artikelWechsel.artikelWechselBestellung`), ab „Bestellt“ dazu
+  „Bitte die Bestellung erneut an den Lieferanten senden.“
+- **Altbestand prüfen:** `python -m scripts.pruefe_artikelverknuepfung`
+  (liest nur, deploy/README-Server.md 8b).
+
+Tests: `tests/test_bestellung_artikel_verknuepfung.py`,
+`purchase-order-detail/OrderItemCard.test.jsx`, `shared/artikelWechsel.test.js`.
+
 ### 5.5e Woran die Auftragsbestätigung hängt
 
 Die AB entstand ursprünglich **nur** aus der Bestellung — das Modell führte
@@ -1392,14 +2218,83 @@ Die AB entstand ursprünglich **nur** aus der Bestellung — das Modell führte
 „Angebot → Auftragsbestätigung" gibt, stimmt das nicht mehr. Merksatz:
 
 > **Die Verknüpfung hängt an der Bestellung, der Inhalt kommt aus dem Angebot.**
+>
+> **Eine AB je Angebot** (seit 2026-11-26, Entscheidung des Betreibers): aus
+> einem Angebot entsteht für den Kunden genau eine AB, gleich auf wie viele
+> Lieferanten und Bestellungen es sich verteilt und über welchen Weg.
 
 Drei Stellen schreiben nach `order_confirmations`:
 
-| Weg | `purchase_order_id` | `sales_quote_id` | Status |
-|---|---|---|---|
-| Bestellung → „Bestellt" (`purchase.py`) | gesetzt | vom Auftrag kopiert | `confirmed` |
-| Quick-Create mit `status_target: ordered` | gesetzt | nur mit Schatten-Angebot | `confirmed` |
-| Angebot → AB (`sales.py::convert-to-confirmation`) | **leer** | gesetzt | `draft` |
+| Weg | `purchase_order_id` | `purchase_order_ids` | `sales_quote_id` | Status |
+|---|---|---|---|---|
+| Bestellung mit Angebot → „Bestellt" (`purchase._abs_bei_bestellt`) | die erste Bestellung (bei einer Sammelbestellung die Quellbestellung dieses Angebots) | alle Bestellungen des Angebots | gesetzt | `confirmed` |
+| Bestellung ohne Angebot → „Bestellt" (`purchase._ab_aus_bestellung`) | gesetzt | `[diese]` | leer | `confirmed` |
+| Quick-Create mit `status_target: ordered` | gesetzt | – (unverändert) | nur mit Schatten-Angebot | `confirmed` |
+| Angebot → AB (`sales.py::convert-to-confirmation`) | **leer**, bis „Bestellt“ | `[]` | gesetzt | `draft` |
+
+**Anlegen oder anhängen** (`routes/helpers/ab_anlage.py`):
+
+- **Anlegen** – `ab_aus_angebot`, die **eine** Fassung für „Angebot → AB“ und
+  „Bestellt“: alle **freigegebenen** Positionen des Angebots (`approved` nicht
+  `False`, Lagerware eingeschlossen) mit `effective_quantity`,
+  `quote_position_number` und der Positionsnummer des Angebots; Summen samt
+  Fracht nach dem Warenwert (`belegfracht(…, bestaetigt=True)`, §5.6b);
+  Lieferadresse, Zahlungs- und Lieferbedingungen aus Angebot bzw.
+  Kundenstamm; Notizen des Angebots, interne mit „Aus Angebot: …“; Verkäufer
+  (`verkaeufer_fuer_ab`); die Nummer zieht sie, der Aufrufer prüft vorher.
+  Vorher trug die AB aus „Bestellt“ nur die Positionen dieser Bestellung,
+  die Notizen **der Bestellung** und keine Kundendaten; die aus „Angebot →
+  AB“ auch abgewählte Positionen.
+- **Anhängen** – `ab_anhaengen`: `vorhandene_ab_des_angebots` liefert
+  `(ab, art)`, und „Bestellt“ behandelt jede Art ausdrücklich:
+  `eigene` (die Bestellung hängt schon an ihr), `herrenlos` (die AB aus
+  „Angebot → AB“, **ohne Deckungsprüfung** übernommen – sie trägt das ganze
+  Angebot), `deckend` (unter allen ABs des Angebots die älteste, die die
+  Angebotspositionen dieser Bestellung trägt, `ab_mit_den_positionen`) –
+  angehängt; `keine_deckt` (Bestand, nur Teil-ABs anderer Bestellungen) –
+  die Bestellung bekommt ihre eigene (`_ab_aus_bestellung`); keine AB –
+  anlegen. Angehängt heißt: die Bestellung kommt in
+  `purchase_order_ids`/`order_numbers`, eine herrenlose AB bekommt sie
+  zusätzlich als `purchase_order_id` (bedingt). Danach „Bestätigt“
+  (`ab_bestaetigen`).
+- **Die AB nennt Positionen, deren Bestellung noch Entwurf ist** (auf dem Weg
+  „Angebot → AB“ war das schon immer so): sie bestätigt dem Kunden den
+  Auftrag, nicht die einzelne Bestellung.
+- **Gleichzeitig:** unter `ab_anlage_sperre` je Angebot; vier gleichzeitige
+  „Bestellt“ – auch verschiedener Bestellungen desselben Angebots – ergeben
+  eine AB (`tests/test_eine_ab_je_angebot.py`).
+- **Sammelbestellung** (§5.1c): jeder Kunde behält seine eigene AB aus seinem
+  Angebot. „Bestellt“ sorgt je Angebot dahinter (`angebote_der_bestellung`)
+  für dessen AB und hängt die Sammelbestellung an jede;
+  `purchase_order_id` ist dort die Quellbestellung des Angebots (der
+  Unique-Index lässt je Bestellung nur eine AB zu). Wareneingang und „an die
+  Logistik geben“ ordnen jede Position der AB **ihrer Quelle** zu
+  (`helpers.ab_zur_bestellposition`: über `source_order_number` die AB, die
+  die Quellbestellung in `purchase_order_id`/`purchase_order_ids` trägt;
+  ohne sie nur eine AB direkt an der Sammelbestellung, Bestand – nie die
+  eines anderen Angebots). Eine **Quelle ohne Angebot** (etwa eine
+  Nachbestellung fürs Lager neben einer Kundenbestellung) bekommt ihre eigene
+  AB aus ihren Positionen, mit ihrem Kunden, an die Quellbestellung gebunden,
+  die Sammelbestellung in den Listen (`_ab_aus_bestellung` mit
+  Teilpositionen). **Mehrere Quellen desselben Angebots** (zwei
+  Nachproduktionen, zusammengeführt) hängen alle an der einen AB – sonst
+  fände der Wareneingang für die zweite keine. Eine Sammelbestellung **nur** aus Quellen ohne Angebot:
+  eine AB an der Sammelbestellung, wie bisher. Vorher entstand **eine** AB
+  über das erste Angebot mit den Positionen aller Kunden.
+  **Jede Position bekommt ihren Kunden** (seit 2026-11-26, Entscheidung des
+  Betreibers): siehe §5.1c „Sammelbestellung: Kunde je Position“.
+- **Bestand** bleibt: Angebote, die schon zwei ABs haben (je Bestellung eine),
+  werden nicht zusammengeführt – verschickte Belege ändern sich nicht. Jede
+  Bestellung findet ihre alte AB zuerst; ein weiteres „Bestellt“ (etwa eine
+  Nachproduktion) hängt sich an die AB, die seine Angebotspositionen trägt
+  (`ab_deckt_bestellung`, bei mehreren die älteste) – keine dritte AB. Trägt
+  keine sie, erhält die Bestellung wie damals ihre eigene
+  (`_ab_aus_bestellung`), sonst stünden ihre Positionen ohne AB da.
+  `find_confirmation_for_order` liest denselben Fall genauso
+  (`ab_mit_den_positionen`), damit der Wareneingang der Nachproduktion ihre
+  AB findet.
+  `python -m scripts.pruefe_abs_je_angebot` (liest nur) nennt Angebote mit
+  mehreren ABs samt Rechnungen mit Fracht.
 
 - **Mindestens einer der beiden Bezüge ist gesetzt, nie zwingend beide.** Im
   Modell sind deshalb `purchase_order_id`/`order_number` **optional**, und
@@ -1409,19 +2304,20 @@ Drei Stellen schreiben nach `order_confirmations`:
   durchlaufen.
 - **Wer eine AB zu einer Bestellung sucht, nimmt
   `helpers.find_confirmation_for_order(db, order)`** — nie `purchase_order_id`
-  allein. Der Helfer prüft erst die Bestellung und fällt dann aufs Angebot
-  zurück, dort aber **nur auf herrenlose ABs** (ohne Bestellbezug): eine AB, die
-  bereits zu einer *anderen* Bestellung desselben Angebots gehört, ist nicht die
-  gesuchte — bei mehreren Lieferanten entsteht je Bestellung eine eigene.
-  Betroffen sind der Wareneingang (`warehouse.py`) und „an die Logistik geben"
-  (`logistics.py`); vorher trugen deren Verpackungspositionen weder
-  `order_confirmation_id` noch `confirmation_number`, wenn die AB aus dem
-  Angebot kam.
-- **Der Inhalt kommt in jedem Fall aus dem Angebot.**
-  `purchase.resolve_confirmation_items` lehnt die Bestellung als Preisquelle
-  ausdrücklich ab (sie führt EK-Preise) und löst jede Position über
-  `sales_quote_id` + `quote_position_number` zurück ins Angebot auf — samt
-  `effective_quantity` und der Lagerware, die in der Bestellung gar nicht steht.
+  allein: erst `purchase_order_id`, dann `purchase_order_ids` (bei einer
+  Sammelbestellung die AB des Angebots im Kopf), dann die herrenlose AB des
+  Angebots, dann – nur wenn es genau eine gibt – die eine AB des Angebots
+  (Bestand: die zweite Bestellung von „Angebot → AB, dann Bestellt“ fand ihre
+  AB bis 2026-11-26 nie; ihre Verpackungspositionen trugen keine AB, die
+  Rechnung aus ihrem Lieferschein kam ohne Preis). Für **eine Position**
+  `helpers.ab_zur_bestellposition` (Sammelbestellung), für „alle ABs dieser
+  Bestellung“ `helpers.bestellung_der_ab_filter`. Ein Sucher in
+  `tests/test_eine_ab_je_angebot.py` meldet direkte Filter auf
+  `purchase_order_id` außerhalb der Helfer (Ausnahme: `_ab_aus_bestellung`).
+- **Der Inhalt kommt in jedem Fall aus dem Angebot** (`ab_aus_angebot`). Nur
+  ohne Angebot(sdokument) baut `_ab_aus_bestellung` die AB wie bisher aus
+  der Bestellung: `purchase.resolve_confirmation_items` löst Positionen, wo
+  möglich, über `sales_quote_id` + `quote_position_number` ins Angebot auf.
 
 **Doppelschutz** (seit 2026-08-19 hart, vorher nur eine Rückfrage im UI):
 
@@ -1429,16 +2325,12 @@ Drei Stellen schreiben nach `order_confirmations`:
   gibt, und nennt deren Nummer. Dieser Weg legt die AB über das *ganze* Angebot
   an; eine zweite bestätigte dem Kunden denselben Auftrag erneut und ließe
   `pick-stock` die Lagerware ein zweites Mal entnehmen.
-- Die Gegenrichtung legt deshalb auch keine zweite an: „Bestellt" **übernimmt**
-  eine herrenlose AB des Angebots (`helpers.adopt_orphan_confirmation` trägt
-  `purchase_order_id` + `order_number` nach). Die Positionen bleiben unberührt —
-  die aus dem Angebot sind vollständiger als die der Bestellung.
-- Bei **mehreren Lieferanten** hätte die zweite Bestellung keine herrenlose AB
-  mehr gefunden und eine mit bereits bestätigten Positionen angelegt. Dagegen
-  prüft `helpers.order_positions_already_confirmed`, ob eine AB desselben
-  Angebots die Angebotspositionen dieser Bestellung schon abdeckt. Im Normalfall
-  — je Bestellung eine eigene AB — greift das nicht, weil die ABs disjunkte
-  Positionen tragen.
+- Die Gegenrichtung legt deshalb auch keine zweite an: „Bestellt" **hängt**
+  die Bestellung an die AB des Angebots (`ab_anhaengen`, siehe oben). Die
+  Positionen bleiben unberührt. `adopt_orphan_confirmation` und
+  `order_positions_already_confirmed` (bis 2026-11-26 der Schutz für den
+  zweiten Lieferanten) nutzt keine Route mehr; das zweite liest noch
+  `scripts/repair_versandstatus.py`.
 - **Gleichzeitig hält der Schutz auch** (seit 2026-09-24, AUDIT.md #87).
   Beide Wege prüfen und legen unter `helpers.ab_anlage_sperre(db, quote_id)`
   an: eine kurze Sperre am Angebot (`ab_anlage_sperre` mit Token, 30 s
@@ -1447,6 +2339,40 @@ Drei Stellen schreiben nach `order_confirmations`:
   Unique-Index `confirmation_purchase_order` (je Bestellung eine AB, herrenlose
   ausgenommen) als Netz, vor allem für Bestellungen ohne Angebot. Vorher
   ergaben vier gleichzeitige „Bestellt" vier ABs mit eigener Nummer.
+
+**Gelöscht wird nur eine AB ohne Folgebelege** (seit 2026-11-12).
+`DELETE /order-confirmations/{id}` verlangt einen **Admin** (403 sonst, wie
+die Bestellung) und lehnt mit **409** ab, solange etwas an der AB hängt; die
+Meldung nennt es (`sales._folgebelege_der_ab`, Nummern je Art höchstens drei,
+dann „und N weitere“). Vorher löschte der Endpunkt ohne jede Prüfung mit dem
+Recht „Verkauf löschen“: Verpackungspositionen, Lieferscheine und Rechnungen
+zeigten ins Leere, die Entnahmen aus dem Lager waren weg (dieselbe Ware ließ
+sich nach einer neuen AB erneut entnehmen), und eine bestellte Bestellung
+hatte keine AB mehr.
+
+| sperrt | woran erkannt |
+|---|---|
+| bestellte Bestellung | **eine** ihrer Bestellungen (`purchase_order_id` und `purchase_order_ids`, seit 2026-11-26) mit Status in `vorgang.BESTELLT`, eine Quelle über den Status ihrer Sammelbestellung (wie `angebot_ist_bestellt`); Entwurf, storniert oder gelöscht sperrt nicht |
+| Verpackungspositionen | `packing_items.order_confirmation_id` (Wareneingang, `pick-stock`) |
+| Lieferschein | `delivery_notes.order_confirmation_id` oder seine `packing_item_ids` (der aus der Fracht trägt keine AB) |
+| Rechnung | `invoices.order_confirmation_id`; eine Gutschrift hängt an ihrer Rechnung |
+| Fracht | `registered_freight.order_confirmation_id`, nur Altbestand |
+| Entnahme aus dem Lager | eine Position mit `picked_quantity` > 0 oder `stock_picks` |
+
+- **Unkritisch** bleiben: das Versandprotokoll (`sent_emails`, Historie), die
+  Ordnerzuordnung (steht an der AB), Laufzettel und AB-Anlage-Sperre (hängen
+  am Angebot), der Vorgangsstand (berechnet beim Lesen).
+- **Bedingt gelöscht** (`sales._ab_loeschfilter`): nur solange
+  `purchase_order_id` und `purchase_order_ids` stehen wie gelesen und keine Position eine Entnahme trägt
+  (`_AB_POSITION_MIT_ENTNAHME`); Prüfen und Löschen laufen unter der
+  `ab_anlage_sperre` des Angebots, damit „Bestellt“ die AB nicht in derselben
+  Zeit übernimmt.
+- **Am Angebot ändert sich nichts:** `convert-to-confirmation` setzt dort
+  weder Status noch Verweis; danach lässt der Doppelschutz wieder eine AB zu.
+  Die Umwandlung eines Interessenten zum Kunden (K-Nummer) bleibt bestehen.
+- Oberfläche: der Löschknopf der AB-Detailseite steht nur für Admins da, die
+  409-Meldung steht im Fehler-Toast. Tests: `tests/test_ab_loeschen.py`,
+  `sales/OrderConfirmationDetailPage.test.jsx`.
 
 ### 5.5f Versanddatum und Liefertermin der Bestellung
 
@@ -1471,8 +2397,9 @@ Kopffelder beider Wege baut `kopffelder_der_termine`:
   Lieferantengruppe geladen wie in `convert-to-quote`) und steht danach als
   `supplier_delivery_time_*` an jeder Bestellposition, damit „Bestellt“ damit
   rechnen kann. Hat die Position `variants`, gilt die Lieferzeit der
-  Variante mit demselben Schlüssel wie in `variantenZuStaffeln.js` –
-  Material und Stärke der Position, ihr Lieferant, die bestellte Menge
+  angebotenen Zeile, die nach `utils/preiszeilen.zeile_passt` zur Position
+  passt – Material, Stärke, Verbund und (bei `key_version` 2) Optik und Druck
+  der Position, ihr Lieferant, die bestellte Menge
   (`lieferzeit_der_variante`); ohne passende Variante die der Position. Die
   Varianten selbst gehen nicht in die Bestellung. Eine Wunsch-KW gibt es
   hier nicht: ohne Lieferzeit bleiben Termine und KW leer.
@@ -1674,23 +2601,107 @@ stehen (und zählt in ihrer Summe) und wird nur gemeldet. Geschrieben wird je
 Feld und nur, solange der Wert steht wie gelesen. Ablauf in
 `deploy/README-Server.md`, Abschnitt 8b.
 
+**Das Klischee der Bestellposition ist seit 2026-11-11 der Einkauf** (§5.4,
+`klischee_fuer_bestellung`), `bestellsumme` rechnet also mit dem Betrag des
+Lieferanten. Altbestand: `python -m scripts.repair_klischee_bestellungen`
+(Probelauf, `--apply`, `--nur <Nummer>`, idempotent) betrachtet Bestellungen
+in `draft`/`pending` aus einem Angebot ohne `merged_into`. Einkauf ist
+`cliche_costs_original` der Position, sonst der eindeutig passenden
+Angebotsposition; weicht `cliche_costs` ab, wird er gesetzt und
+`total_amount` neu gerechnet. Ohne bekannten Einkauf bleibt der Betrag und
+die Position bekommt `cliche_ek_pruefen`. Abgeschickte Bestellungen werden nur
+gelistet. Geschrieben wird je Feld und nur, solange der Betrag steht wie
+gelesen.
+
 **RPT je Position:** „RPT: {Bestell-Nr.} – {Datum} – {Menge} – {Preis}/1000“.
 Teile, Reihenfolge und Datum stehen einmal in `utils/rpt.rpt_teile`, gemeinsam
 mit der Einkaufsanfrage-Mail (`email_service._rpt_zeile_mail`); den Preis
 schreibt das PDF in der Belegsprache, die Mail wie bisher „30.00 €/1000“.
 Gedruckt werden die Angaben des bestellten Lieferanten und die ohne
 `supplier_id` (`utils/rpt.rpt_fuer_lieferant`), nie die eines anderen.
+Die Mail der Einkaufsanfrage baut die Zeile ebenso nur aus RPT-Angaben,
+nie aus `date`/`quantity`/`sales_price_per_1000` der Position (§5.9c).
+**Der RPT-Preis ist immer ein Einkaufspreis, nie ein VK** (seit 2026-11-25).
+Der Bestellimport der Verkaufsanfrage nimmt nur `purchase_price_per_1000` der
+alten Bestellposition (`InquiryFormHelpers.rptPreisAusBestellung`); fehlt er,
+bleibt der Preis leer (gespeichert 0, die Zeile nennt dann nur Nummer, Datum
+und Menge). Vorher fiel er auf `price_per_1000` zurück – an jeder Bestellung
+der VK. Altbestand mit Kundenbetrag an der Bestellposition findet
+`python -m scripts.pruefe_bestellbetraege` (liest nur).
 „RPT“ bleibt in allen Sprachen.
+
+**Der RPT-Preis wird auch nie zum Kundenpreis** (seit 2026-11-25). Die
+Verkaufsanfrage hat kein VK-Feld. Bis dahin spiegelte ihr Formular den Preis
+der ersten RPT-Angabe in `price_per_1000` der Position (`updateRptInfo`,
+Speichern; der Bestellimport setzte EK oder VK der alten Bestellung). Daraus
+wurde der VK des Angebots (`convert-to-quote`, der Vorab-Dialog belegte sein
+Pflichtfeld damit vor) und der `sales_price_per_1000` der Einkaufsanfrage
+(`convert-to-purchase`). Von dort ging er über „Einkaufsanfrage → Angebot“
+an die Angebotsposition und, weil `invoice_position_price` dieses Feld vor
+`price_per_1000` liest, auf die Rechnung (API-Nachweis:
+`test_ek_nicht_als_vk.py::test_kette_…`).
+- **Regel** `utils/rpt.ohne_ek_preis` (gespiegelt in
+  `frontend/src/utils/rptPreis.js`): ein Preis, der auf den Cent dem einer
+  RPT-Angabe der Position gleicht, ist kein VK (0). Altformat ohne
+  `rpt_infos`, aber mit `order_number` an der Position: dort *ist*
+  `price_per_1000` der RPT-Preis. Angewandt in `convert-to-quote` (ohne
+  ausdrücklichen Preis), `convert-to-purchase` und „Einkaufsanfrage →
+  Angebot“ (gegen die Angaben der Einkaufs- **und** der Verkaufsposition),
+  im Browser in `bearbeitungsPositionen` (VK der Einkaufsanfrage) und beim
+  Laden einer Verkaufsanfrage zum Bearbeiten.
+- **Eng, damit nichts verloren geht:** Ein Preis, der von jedem RPT-Preis
+  abweicht, bleibt VK – vor allem der, den der Vorab-Dialog an der Anfrage
+  ablegt. Fällt ein echter VK zufällig auf den Cent auf einen RPT-Preis, gilt
+  er nur noch, wo er ausdrücklich mitkommt (Rumpf von `convert-to-quote`).
+- **Das Formular** schreibt den RPT-Preis nicht mehr in die Position; der
+  Bestellimport setzt keinen Positionspreis. Das Preisfeld heißt „Letzter
+  Einkaufspreis/1000 (€)“ mit dem Hinweis „Geht an den Lieferanten, nicht ins
+  Angebot.“ (Formular, Detailseite, Einkaufsanfrage).
+- „Einkaufsanfrage → Bestellung“ (`convert-to-order`) ist unverändert: der Weg
+  gilt nur fürs eigene Lager, ein Kundenpreis entsteht dort nicht.
+- Altbestand: `python -m scripts.pruefe_ek_als_vk` (liest nur) listet Angebote,
+  deren VK einem RPT-Preis gleicht, mit AB, Rechnung und Versand. Tests:
+  `test_ek_nicht_als_vk.py` (samt Spiegel über Node),
+  `test_pruefe_ek_als_vk.py`, Vitest `salesinquiry/ekNichtAlsVk.test.jsx`.
 
 - **Weg:** `rpt_infos: List[RptInfo]` an `QuoteItem` (und an
   `SalesQuoteItemCreate`, damit Duplizieren und die Kopie für eine neue
   Bestellung sie mitnehmen). `build_quote_item` übernimmt sie aus der
   Verkaufsanfrage (`convert-to-quote`). Einkaufsanfrage → Angebot nimmt die
-  der Einkaufsposition, sonst die der Verkaufsanfrage: die Einkaufsposition
-  verliert sie beim ersten Speichern, `PurchaseInquiryItem` kennt sie nicht
-  (deshalb liest auch die Anfrage-Mail aus der Verkaufsanfrage).
+  der Einkaufsposition, sonst die der Verkaufsanfrage.
   `convert-to-purchase-order` kopiert die Angebotsposition ganz,
   `convert-to-order` (Lager) die Einkaufsposition.
+- **Die Einkaufsanfrage trägt ihre eigene Kopie** (seit 2026-11-26):
+  `rpt_infos: List[RptInfo]` an `PurchaseInquiryItem`; `convert-to-purchase`
+  kopiert die Angaben der Verkaufsanfrage, Anlegen, Lesen und Bearbeiten
+  behalten sie (`PRESERVED_ITEM_SPEC_FIELDS`: ein Speichern ohne sie löscht
+  sie nicht). Den „Letzten Einkaufspreis/1000“ ändert man auf der
+  Detailseite der Einkaufsanfrage; er steht in `price_per_1000` der Angabe
+  dieser Kopie (leer = Angabe ohne Preis).
+  - **Vorrang:** die eigene Kopie, ohne sie (Altbestand) die Verkaufsanfrage –
+    in Mail samt Vorschau und Positionsauswahl, Einkaufsanfrage → Angebot,
+    `convert-to-order` und `_rpt_aus_der_anfrage` (Einkaufsanfrage vor
+    Verkaufsanfrage); im Browser `bearbeitungsPositionen` und der
+    Versand-Dialog (gleiche Reihenfolge, sonst träfe die Auswahl je Index
+    eine andere Angabe). **Nichts läuft nach**: eine spätere Änderung an der
+    Verkaufsanfrage erreicht eine Einkaufsanfrage mit eigener Kopie nicht, und
+    nichts geht zurück (`SYNC_PURCHASE_TO_SALES_FIELDS` kennt `rpt_infos`
+    nicht). So wird ein an der Einkaufsanfrage geänderter Preis nie still
+    überschrieben.
+  - Vorher kannte `PurchaseInquiryItem` die Angaben nicht: Anlegen verwarf
+    sie, `GET` blendete sie aus, die Detailseite schrieb einen geänderten
+    Preis in die parallele Liste `rpt_purchase_prices`, die niemand las, und
+    die Mail ersetzte die Angaben immer durch die der Verkaufsanfrage.
+    **Altbestand:** ein Wert in `rpt_purchase_prices` wird beim Lesen in die
+    Angabe mit demselben Index übernommen (`utils/rpt.rpt_der_einkaufsposition`,
+    Modell-Validator); `None` hieß „nicht geändert“.
+  - `ohne_ek_preis` kennt die Preise der Kopie **und** der
+    Verkaufsposition – nach einer Änderung weichen sie ab, beide sind
+    Einkaufspreise.
+  - Aus der Kundenauskunft gehen `rpt_infos` nicht mehr mit
+    (`INTERN_IM_KUNDENEXPORT`, wie vorher `rpt_purchase_prices`).
+  - Tests: `test_ea_letzter_einkaufspreis.py`, Vitest
+    `purchase/inquiry/letzterEinkaufspreis.test.jsx`.
 - **Altbestand** (Bestellposition ohne `rpt_infos`):
   `purchase._rpt_aus_der_anfrage` holt sie beim Rendern aus der
   Verkaufsanfrage – über das Angebot (`inquiry_id`, sonst
@@ -1873,10 +2884,15 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    unterstrichene Absenderzeile, Rechnungsanschrift (`_format_customer`).
    Rechts daneben mit senkrechter Linie „Bearbeiter“, „Angebots-Nr.“
    (Markenfarbe, fett), „Angebotsdatum“, dann „Tel.“ (Durchwahl des
-   Anlegers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des Anlegers,
-   sonst der Firma). Der Anleger kommt über `created_by` (ID, Altbestand
-   über die E-Mail-Adresse, wie die Unterschrift im Mahnbrief §5.6c); ein
-   pseudonymisierter Zugang zählt nicht (dann stehen die Firmendaten).
+   Verkäufers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des
+   Verkäufers, sonst der Firma). **Bearbeiter ist seit 2026-11-26 der
+   wirksame Verkäufer** (`seller_id`, §5.11 „Verkäufer“), nicht mehr der
+   Anleger – nach „Einkaufsanfrage → Angebot“ stand dort der Einkäufer. Dieselbe
+   Person unterschreibt auf Seite 2. Aufgelöst über
+   `bearbeiter_des_belegs` (ID, Altbestand über die E-Mail-Adresse, wie die
+   Unterschrift im Mahnbrief §5.6c); ein pseudonymisierter Zugang zählt nicht
+   (dann stehen die Firmendaten). Bestellung und Rechnung zeigen weiter ihren
+   Anleger.
 
    **Kopfblock, gemeinsam mit Bestellung (§5.5g) und Rechnung (§5.6f)**,
    seit 2026-10-25 (Entscheidung des Betreibers):
@@ -1910,8 +2926,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    Knopf und Mailanhang sprechen deshalb gleich an.
 3. **Referenzzeile:** „Ihre KD-Nr“ (`customer_number`) und „Ihre Anfrage“:
    `customer_reference` am Angebot, sonst die Referenz des Laufzettels zum
-   Angebot (§5.13), sonst „–“. Das Angebot hat das Feld im Modell nicht und
-   keine Eingabe dafür – heute greift praktisch nur der Laufzettel.
+   Angebot (§5.13), sonst „–“. Seit 2026-11-26 hat das Angebot das Feld samt
+   Eingabe („Kundenreferenz“, §5.13).
 4. **Je Position ein Block** „Angebot für {Produktname}“ (grauer Titel, Name
    übersetzt wie bisher), darunter die Tabelle mit grauer Beschriftungsspalte;
    Titel und Block bleiben zusammen auf einer Seite (`page-break-inside:
@@ -1956,7 +2972,7 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
 
    | Zeile | Quelle |
    |---|---|
-   | Lieferung | „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert“; Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`) |
+   | Lieferung | frei: „**Frei** Haus {Land} ab {Grenze} netto Warenwert.“, sonst „**Unfrei** – Frei Haus {Land} ab {Grenze} netto Warenwert.“ (Regel unten); Land der Rechnungsanschrift wie eingetragen, Deutschland (auch „DE“ oder leer) im Wortlaut der Sprache; Grenze `utils/pricing.frei_haus_schwelle` (die Regel von `load_frei_haus_schwelle`), Betrag über `betrag(…)` |
    | Lieferzeit | „ca. {von}–{bis} Wochen nach Auftragserhalt“ über `utils/liefertermine.lieferzeit_spanne` (Positionen); nur ein Wert „ca. n Wochen …“, ohne Angabe „nach Vereinbarung“ |
    | Preisgültigkeit | „aktuell {N} Tage (bis {Datum})“, siehe unten |
    | Zahlungsbedingung | `helpers/business.zahlungsart_text` aus `payment_terms` des Angebots, sonst des Kunden (die Regel der AB), leer „–“ |
@@ -1984,8 +3000,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
 - Trägt keine Variante einen VK: eine Zeile „Preis / 1.000:“ aus
   `staffed_prices[].price_per_1000`, für die Basismenge der Preis der
   Position (`approved_price_per_1000` ohne Varianten, also
-  `sales_price_per_1000` vor `price_per_1000` – im EA-Pfad steht dort der EK,
-  §5.1b).
+  `sales_price_per_1000` vor `price_per_1000` – bei alten Angeboten aus der
+  Einkaufsanfrage stand dort der EK, §5.1b).
 - Sonst je bepreistem Material „Preis / 1.000 {Material}:“ mit dem VK der
   Variante je Menge (bei mehreren Varianten desselben Materials und derselben
   Menge – je Lieferant eine – die erste mit VK). Das **Hauptmaterial** steht
@@ -2005,8 +3021,9 @@ speichert; nicht als Text nachgebaut).
 
 | Fall | Zelle |
 |---|---|
+| **der Liefertext sagt „Frei“** (seit 2026-11-26, `angebot_frei_haus`) | „frei Haus“ in **jeder** Zelle, auch ohne Kombination |
 | keine Rechnerdaten, keine Kombination oder nicht in `selected_for_quote` | „–“ |
-| `wert_eur` ≥ Frei-Haus-Grenze | „frei Haus“ (grün, fett) |
+| `wert_eur` dieser Kombination ≥ Frei-Haus-Grenze | „frei Haus“ (grün, fett) |
 | `combo_selections[label].finalPrice` > 0 | „{baseName}: {Betrag}“, davor „n Paletten“ bei `palette` > 0 (Anzahl aus `paletteKey` „…-2xeuropalette“, sonst 1) |
 | Paketversand (`parcel_shipping.enabled` nicht `false`, 0 < `gewicht_kg` ≤ `max_total_weight`, je Anbieter aus `providers` mit Preis in `results[titel==label].daten[0][key]`) | „n Paket(e)“, je Anbieter „{Name}: {n × Einzelpreis}“, n = Gewicht / `max_per_parcel` aufgerundet (wie `TransportResultCard`); bei verschiedener Anzahl je Anbieter „{Name}: {Betrag} (n Pakete)“ |
 | sonst der günstigste Spediteur fürs Land (`_find_cheapest_transport`, Länderschlüssel aus dem Rechner, sonst der Rechnungsanschrift, auch als ISO-Code) | „ab {Betrag}“ |
@@ -2022,6 +3039,48 @@ speichert; nicht als Text nachgebaut).
 - `transport_costs` am Angebot und die Summen am Beleg (`recalculate_totals`,
   Fracht, Klischee) bleiben unverändert und laufen in die Folgebelege; nur
   das Angebots-PDF zeigt sie nicht mehr.
+
+**Liefertext: frei oder unfrei** (seit 2026-11-26,
+`pdf_service.angebot_frei_haus` → `utils/pricing.auftrag_frei_haus`, **die**
+Frei-Haus-Regel, §5.6b). Die Zeile „Lieferung“ auf Seite 2 sagt, ob
+das Angebot frei Haus geht. Es zählt der **Warenwert des ganzen Angebots**
+(Nachtrag des Betreibers, 2026-11-26; die erste Fassung prüfte jede Menge
+für sich). Verglichen wird über `utils/pricing.frei_haus(wert, schwelle)`
+(Wert ≥ Grenze), wie in der Zelle; der Warenwert je Position und Menge ist
+derselbe (`wert_eur` der Einzelkombination unter `einzel_label_der_menge`,
+sonst VK × Menge).
+
+| Fall | Satz |
+|---|---|
+| Summe über alle Positionen erreicht die Grenze | frei |
+| Summe darunter | unfrei |
+| Staffeln vor der Freigabe | je Position die **kleinste** angebotene Menge (der ungünstigste Fall) |
+| nach der Freigabe (`selected_quantity`) | die freigegebene Menge |
+| ohne Transportkalkulation | Warenwert aus den Positionen (`transport_kombinationen.virtuelle_positionen`, VK × Menge) |
+| Position abgewählt (`approved: false`) | zählt nicht mit |
+| Lagerware | zählt wie jede Position |
+| eine Position ohne VK/Wert, keine Position oder keine Menge | unfrei |
+
+> **Satz, Zelle und Berechnung sagen dasselbe** (Entscheidung des
+> Betreibers, 2026-11-26). Vorher zeigten drei Positionen zu je 400 € mit
+> gewählten Einzelkombinationen den Satz „Frei Haus“, je Zelle „Spedition:
+> 85,00 €“, und die AB berechnete 255 €. Heute: Satz frei → jede Zelle „frei
+> Haus“ → keine Fracht auf Angebot, AB und Rechnung (§5.6b). Sagt der Satz
+> „Unfrei“, bleibt die Zelle je Menge: eine einzelne Staffel ab der Grenze
+> zeigt dort weiter „frei Haus“ – das ist nie falsch, denn wird sie
+> freigegeben, erreicht der Auftrag die Grenze. Umgekehrt kann eine Zelle mit
+> Preis am Ende frei sein, wenn andere Positionen mit größerer Menge
+> freigegeben werden (`test_fracht_nach_summe.test_html_unfrei_grosse_staffel_zeigt_frei`).
+
+- Das Kundenkennzeichen `frei_haus` zählt nicht (wie bei `frachtbetrag`,
+  §5.6b).
+- Fett ist je das Wort, das den Fall sagt: de „**Frei** Haus …“ /
+  „**Unfrei** – Frei Haus …“, en „**Free** delivery to …“ / „**Carriage
+  forward** – free delivery to …“, tr „… adresine **ücretsiz teslimat**.“ /
+  „**Navlun alıcıya ait** – … ücretsiz teslimat.“ (`sales_quote.T`).
+- Die „Lieferung:“-Zeile der AB (`delivery_terms`) ist davon unberührt.
+- `quoteTotals.istFreiHaus` im Browser fragt seit 2026-11-26 dieselbe Regel
+  (`transportKombinationen.auftragFreiHaus`, gespiegelt, §7).
 
 **Preisgültigkeit 10 Tage** (`utils/preisgueltigkeit`, Konstante `TAGE`):
 ohne `valid_until` am Angebot gilt Angebotsdatum + 10 Tage; ein gesetztes
@@ -2231,6 +3290,35 @@ Seit 2026-09-09 (AUDIT.md #13) hat die Rechnung eine Richtung. Drei Wächter in
 - `mark-vorkasse` setzt `paid` **nur, wenn die Vorauszahlung den Beleg deckt**,
   und lehnt eine zweite Vorkasse sowie eine Rechnung mit bereits erfassten
   Zahlungen ab. `create-final-invoice` gibt es je Vorkasse genau einmal.
+- **Die Schlussrechnung trägt den ganzen Beleg** (seit 2026-11-10). Positionen
+  und Summen baut `invoices._schlussrechnung_entwurf` – für das Anlegen
+  **und** die Vorschau `POST /invoices/{id}/final-invoice-preview` (Rumpf
+  `{final_items?}`, schreibt nichts, zieht keine Nummer, dieselben 404/400/409;
+  Antwort `net_total`, `tax_total`, `gross_total`, `goods_total`,
+  `cliche_total`, `transport_costs`, `vorkasse_amount`, `difference`,
+  `difference_label`).
+  - **Positionen über `id`:** eine mitgeschickte Position mit der `id` einer
+    Position der Vorkasse ist diese Position, geändert werden nur Menge,
+    Preis/1.000, Betrag, Steuersatz, Name, Nummer, Beschreibung
+    (`SCHLUSS_AENDERBAR`). Ohne oder mit unbekannter `id` gilt sie wie
+    geschickt (ältere Aufrufer). Vorher baute der Server jede Position aus
+    diesen sieben Feldern neu: Klischee, Spezifikation, `quote_position_number`
+    und Kunden-Artikelnummer gingen verloren, die Schlussrechnung war um das
+    Klischee zu niedrig. Negative Beträge: 422.
+  - **Neue Positions-IDs**, auch ohne `final_items` (vorher die der Vorkasse).
+  - **Fracht und Spediteur** von der Vorkasse, unverändert; vorher fehlten
+    sie in Schlussrechnung, PDF, XML und Differenz.
+  - **Belegkopf** über `BELEGKOPF` wie beim Storno (§5.6e): Kundenname,
+    Vorgangsbezug, Referenz, Lieferschein-Nr., „Bestellt von/am“, USt-Nr.,
+    Lieferung, Zahlungsart, Lieferanschrift, Foliengewicht. Nicht
+    `freight_id`/`delivery_note_id`.
+  - **Der Dialog rechnet nicht mehr selbst** (`FinalInvoiceModal`): er fragt
+    die Vorschau beim Öffnen und 300 ms nach jeder Änderung, verwirft
+    veraltete Antworten und zeigt Warenwert, Klischee, Fracht (nur > 0), MwSt,
+    „Rechnungsbetrag brutto“, Vorkasse und Differenz. Vorher: Satz 0 wurde 19,
+    ohne Klischee, Fracht und Steuerbefreiung.
+  - Tests: `tests/test_schlussrechnung_vollstaendig.py`,
+    `accounting/modals/FinalInvoiceModal.test.jsx`.
 - **`is_vorkasse` und `vorkasse_amount` setzt ausschließlich `mark-vorkasse`**
   (seit 2026-09-24, AUDIT.md #60). Beide stehen in `INVOICE_GESPERRT`.
   `create-final-invoice` liest `vorkasse_amount` als **bereits gezahlten**
@@ -2339,9 +3427,18 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
   abgeleitete Wert eine Kopie, die veraltet. Wer den Preis liest, muss deshalb
   über die Variante gehen.
 - **`sales_price_per_1000` steht vor `price_per_1000`.** Der EA-Pfad
-  (`convert_purchase_inquiry_to_quote`) schreibt den **Einkaufspreis** ins
-  flache Feld und legt den VK daneben (§5.1b). Ohne diese Reihenfolge stünde
-  der Einkaufspreis auf der Kundenrechnung.
+  (`convert_purchase_inquiry_to_sales_quote`) schrieb bis 2026-11-25 den
+  **Einkaufspreis** ins flache Feld und legte den VK daneben (§5.1b). Neue
+  Positionen tragen den VK im flachen Feld; für alte Belege, die beide Felder
+  noch tragen, muss die Reihenfolge bleiben, sonst stünde der Einkaufspreis
+  auf der Kundenrechnung.
+- **Das AB-PDF rechnet den Zeilenbetrag aus derselben Quelle wie den Preis**
+  (`invoice_position_price`, seit 2026-11-25), nicht aus dem gespeicherten
+  `total_price`. Bei Angeboten aus der Einkaufsanfrage mit Varianten stand
+  dort Menge × EK; das PDF nannte bei 110 €/1000 einen Betrag zum EK und einen
+  zu kleinen Gesamtbetrag. Eine abgewählte Position (`approved: false`) zählt
+  wie in `calculate_item_total` nicht. Die gespeicherte AB-Summe rechnete
+  schon immer über die Variante; PDF und Summe stimmen jetzt überein.
 - **`unit_price` ist keine Preisquelle.** Das ist der Preis je **Stück**; als
   Rückfall hinter `price_per_1000` war er ein Faktor 1.000, und eine Rechnung
   über ein Tausendstel fällt vor dem Versand niemandem auf.
@@ -2451,13 +3548,104 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
   bündelt seine drei Rechenstellen dafür in einer Funktion.
 
 > **Frei Haus: `transport_costs` ist nicht der berechenbare Betrag.** Erreicht
-> der Warenwert der gewählten Transportkombination die Freigrenze
+> der **Warenwert des Auftrags** die Freigrenze
 > (`business_rules.parcel_shipping.free_shipping_threshold`, Vorgabe 900 €),
 > liefert das Haus frei — das Feld bleibt trotzdem gesetzt, denn es ist, was der
 > Spediteur nimmt. Gefragt wird **immer** `utils/pricing.frachtbetrag` bzw.
 > `helpers.belegfracht` (lädt die Grenze dazu). Die Regel stand bis 2026-09-18
 > als einzige Fassung im AB-Template und wirkte damit nur auf die Anzeige eines
 > einzigen Dokuments.
+>
+> **Eine Regel für alles** (seit 2026-11-26, Entscheidung des Betreibers):
+> `utils/pricing.auftrag_warenwert` / `auftrag_frei_haus`. Dieselbe Regel
+> sagt den Liefertext und die Zellen „Versandkosten“ des Angebots-PDFs
+> (§5.5i) und den berechneten Betrag. Vorher prüfte die Berechnung nur die
+> **gewählte** Transportkombination: 3 × 400 € mit einzeln gewählten
+> Kombinationen hießen im Angebot „Frei Haus“, AB und Rechnung berechneten
+> 255 €. Die alte Kombinationsregel gibt es nicht mehr, auch nicht als
+> Rückfall – sie widerspräche dem Satz im Angebot.
+>
+> - **Warenwert:** Summe über alle Positionen, abgewählte (`approved: false`)
+>   nicht, Lagerware schon. Je Position eine Menge, ihr Wert aus der
+>   Einzelkombination des Rechners (`wert_eur`), sonst VK × Menge
+>   (`transport_kombinationen.virtuelle_positionen`). Ein Wert ≤ 0 oder nicht
+>   bestimmbar, keine Position, keine Menge: unfrei.
+>   Mit Preiszeilen gilt je Menge die Zeile der **Hauptauswahl**
+>   (`preiszeilen.hauptzeile_je_menge`: nur angebotene, die zur angebotenen
+>   Spezifikation passende, sonst die erste angebotene der Menge; seit
+>   2026-11-27). Vorher die erste Zeile der Menge – für Altbestand
+>   dieselbe, außer nach der Freigabe einer Material-Alternative: dann
+>   zählt jetzt deren VK, wie in Summe und Rechnung.
+> - **Welche Menge:**
+>
+>   | Beleg | Menge je Position |
+>   |---|---|
+>   | Angebot vor der Freigabe | die **kleinste** angebotene (Menge, Staffeln, Varianten) |
+>   | Angebot nach der Freigabe | `selected_quantity` |
+>   | AB (`bestaetigt=True`) | ihre `quantity` (= freigegebene Menge, §5.5e) |
+>   | Rechnung | **die der AB** – der Wert des Auftrags, nicht der gelieferten Teilmenge |
+>
+> - **Die Rechnung rechnet nicht selbst**: beide Vorbelegungen und die
+>   automatische Rechnung schreiben `transport_costs` aus
+>   `helpers/pricing.rechnungsfracht(db, ab)` (= `belegfracht(…,
+>   bestaetigt=True)`, siehe unten); Summen, PDF, ZUGFeRD, DATEV,
+>   Rechnungsliste und Gutschrift lesen danach den gespeicherten Betrag. Eine
+>   frei angelegte Rechnung ohne AB behält den eingetippten Betrag (wie
+>   bisher).
+> - **Fracht nur einmal je Auftrag** (seit 2026-11-26, Entscheidung des
+>   Betreibers). Wird ein Auftrag in mehreren Lieferungen berechnet, steht
+>   die Fracht nur auf der **ersten** Rechnung; vorher trug jede sie
+>   (600 € in zwei Lieferungen → zweimal 85 €). `rechnungsfracht` gibt
+>   `(betrag, schon_berechnet)`:
+>   - **derselbe Auftrag:** dieselbe AB (`order_confirmation_id`); eine
+>     Rechnung ganz **ohne** AB-Bezug zählt über dasselbe Angebot
+>     (`sales_quote_id`). Seit 2026-11-26 gibt es eine AB je Angebot (§5.5e)
+>     – mehrere Lieferanten sind ein Auftrag, Frei Haus entscheidet die
+>     Summe des Angebots, `transport_costs` steht einmal. Nur Bestand mit
+>     zwei ABs je Angebot bleibt zwei Aufträge (`pruefe_abs_je_angebot`).
+>   - **schon berechnet** (`fracht_schon_berechnet`): eine andere
+>     Ausgangsrechnung mit `transport_costs > 0`, **auch ein Entwurf**. Nicht
+>     zählen `status: storniert` und der Stornobeleg (`is_storno`) – nach
+>     einem Storno trägt die nächste Rechnung die Fracht wieder. Eine
+>     Gutschrift (`credit_notes`) ändert nichts (eine Gutschrift über die
+>     Fracht ist ein Erlass). Vorkasse und Schlussrechnung: die
+>     Schlussrechnung übernimmt die Fracht der Vorkasse-Rechnung unverändert
+>     und zieht die Vorauszahlung ab (§5.6a) – das ist dieselbe Fracht, kein
+>     zweites Mal; eine spätere Lieferungsrechnung sieht die Vorkasse-Rechnung
+>     als „schon berechnet“.
+>   - **Vorbelegung** (beide Wege): ein Vorschlag – dann `transport_costs: 0`
+>     und `fracht_bereits_berechnet: {invoice_id, invoice_number, betrag}`;
+>     das Formular (`InvoiceFormModal`) zeigt „Fracht wurde bereits auf AR-…
+>     berechnet (… €).“, schickt den Hinweis aber nicht mit.
+>   - **Automatische Rechnung** (`warehouse._auto_create_outgoing_invoice`):
+>     schreibt 0. Prüfen und Anlegen laufen unter `fracht_sperre` je AB
+>     (`order_confirmations.fracht_rechnung_sperre`, kein Modellfeld, 30 s
+>     Verfall, wie `ab_anlage_sperre`); wer sie nach 5 s nicht bekommt,
+>     schreibt **keine** Fracht – lieber einmal zu wenig (der Entwurf lässt
+>     sich ergänzen) als zweimal beim Kunden. Zwei gleichzeitige
+>     Vorbelegungen sperren nicht: sie sind Vorschläge, das Anlegen
+>     (`POST /invoices`) prüft nichts.
+>   - `tests/test_fracht_einmal_je_auftrag.py` (zwei Lieferungen,
+>     gleichzeitig abgeholt, beide Vorbelegungen, Storno, über der Grenze,
+>     Rechnung ohne Auftragsbezug), Vitest `accounting/frachtHinweis.test.jsx`.
+> - **Leser** (alle über `frachtbetrag`): `recalculate_totals` an Anlage,
+>   Liste, Detail, neuer Position und Freigabe des Angebots (`sales.py`),
+>   Angebot → AB (`convert-to-confirmation`, über die Positionen der AB),
+>   „Bestellt“ → AB (`purchase.py`, über die Positionen der AB), AB-PDF
+>   (Frachtzeile und Hinweis „Frei Haus“), Lieferschein-PDF
+>   (`logistics.py`), Laufzettel (`laufzettel_pdf`), beide
+>   Rechnungs-Vorbelegungen (`invoices.py`), automatische Rechnung
+>   (`warehouse.py`). Im Browser `quoteTotals.frachtbetrag` (Detailseite,
+>   `QuoteItemCard`, Freigabe-Dialog, AB-Detailseite mit `{ bestaetigt: true }`)
+>   – immer **mit den geänderten Positionen**, und der Transportrechner
+>   zeigt bei freiem Auftrag „Frei Haus“ an jeder Kombination.
+> - **Bestand:** keine Migration. Das Angebot rechnet beim Lesen neu; die
+>   **AB nicht** – ihre gespeicherte Summe gilt, bis sie gespeichert wird,
+>   während neue Rechnungen zu ihr schon nach der neuen Regel entstehen.
+>   `python -m scripts.pruefe_frei_haus` (liest nur) nennt die Belege, bei
+>   denen alte und neue Regel verschieden entscheiden.
+> - `tests/test_fracht_nach_summe.py` (Regel, Spiegel über Node, HTML, API
+>   samt AB-PDF, Vorbelegungen, automatischer Rechnung und ZUGFeRD).
 >
 > **Das Kundenkennzeichen `frei_haus` zählt hier nicht.** Es ist ein Hinweis
 > fürs Lager (Laufzettel, Fracht-Badge) und war noch nie eine Preisregel.
@@ -2866,6 +4054,17 @@ Befreiungshinweis) und Endbetrag mit Doppellinie. Fußzeile
   Artikelnummer, `pdf_service._rechnungsposition` wie bei der Gutschrift),
   die Beträge nie. Stornos von davor tragen weiter kein Klischee und keine
   Fracht; nachgezogen wird nichts.
+- **Kundenname und Vorgangsbezug** (seit 2026-11-10): der Storno übernimmt den
+  Belegkopf der Rechnung über `invoices.BELEGKOPF`/`belegkopf_der_rechnung`
+  (dieselbe Liste wie die Schlussrechnung, §5.6a), darunter `customer_name`
+  (fehlt er am Original: `kunden_anzeige` aus dem Stamm),
+  `order_confirmation_number`, `sales_quote_id`, `quote_number`,
+  `order_number`. Vorher fehlte `customer_name`, und die Suche der Übersicht
+  (`such_filter`) fand keinen Storno. **Nicht** `freight_id`: über sie sucht
+  `warehouse._rechnung_zur_fracht` die Rechnung zur Fracht. `sales_quote_id`
+  am Storno ist unbedenklich: an Rechnungen lesen es nur der Vorgangsstand
+  (§5.14, nimmt Storno-Belege aus), der Laufzettel (derselbe wie am Original)
+  und `bestellmengen_der_rechnung` (AB zuerst).
 - **E-Rechnung:** In der ZUGFeRD-XML (TypeCode 384) trägt jede Zeile des
   Stornos eine negative `BilledQuantity` (Ware, Klischee und Fracht −1),
   einen positiven `ChargeAmount` und einen negativen `LineTotalAmount`; der
@@ -3180,7 +4379,13 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   - aus `product_templates.py`: `/product-templates`, `/product-templates/{id}`,
     `/product-templates/{id}/versions/{v}` und `/articles/{id}/template`;
   - aus `settings.py`: `/product-settings`, `/note-templates`,
-    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`.
+    `/note-templates/all`, `/email-attachments/list` und `/business-rules/forms`;
+  - aus `auth.py` (dort ohnehin kein Modul-Wächter, seit 2026-11-26):
+    **`GET /users/lookup`**, die schlanke Mitarbeiterliste – je Zugang genau
+    `id`, `first_name`, `last_name`, `is_active`, `kuerzel`; keine Adresse,
+    Rolle oder Rechte; pseudonymisierte fehlen (§5.11). Steht **vor**
+    `/users/{user_id}` (`tests/test_mitarbeiter_lookup.py`). `GET /users`
+    bleibt Admins.
 
   **Warum:** Am Beleg und am Artikel stehen nur Schlüssel
   (`stanzung: "euroloch_rund"`, `material: "ldpe"`). Feldnamen und Optionen
@@ -3215,8 +4420,8 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
     `tests/test_nachschlagedaten_lesen.py` halten beide Listen fest und prüfen
     mit einem Mitarbeiter ohne Einstellungsrecht beide Richtungen.
 - **Impressum und Datenschutzerklärung kommen vom Server** (seit 2026-09-25,
-  AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, als
-  einziger Endpunkt neben dem Login. Er liefert:
+  AUDIT.md #121). `GET /api/public/imprint` antwortet ohne Anmeldung, wie
+  sonst nur der Login und `/public/branding` (unten). Er liefert:
   - den Betreiber aus den Firmendaten, **nur** die Felder aus
     `oeffentlich.OEFFENTLICHE_FELDER` (keine Bankverbindung, keine
     Steuernummer, kein Logo),
@@ -3228,7 +4433,19 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Kontaktspalte der Startseite. Vorher stand in allen drei der Entwickler.
   **Wer ein Feld öffentlich machen will, trägt es in die Positivliste ein**;
   `tests/test_oeffentliche_angaben.py` hält Frontend und Liste aneinander.
-  Den Wortlaut der Erklärung prüft der Betreiber. **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
+  Den Wortlaut der Erklärung prüft der Betreiber.
+  **Firmenname und Logo** liefert seit 2026-11-27 `GET /api/public/branding`
+  ohne Anmeldung (`company_name`, `logo_data` nur als `data:image/…`, nie
+  `logo_url`); Seitenleiste, Anmeldung und Startseite zeigen sie über
+  `shared/firmenauftritt` (sonst das Zeichen „Folienlagen“ und „Business
+  Central“). Das Logo geht als data-URL im JSON statt als eigene
+  Bild-Antwort: ein SVG unter einer Adresse in unserem Origin könnte beim
+  direkten Aufruf Skript ausführen, in `<img src="data:…">` nicht. Die
+  Positivliste des Impressums bleibt ohne Logo (`tests/test_firmenauftritt.py`).
+  Favicon, App-Symbole, `site.webmanifest` und `og-image.png` liegen fest in
+  `frontend/public/`.
+
+- **Das Dashboard prüft je Kennzahl selbst** (seit 2026-09-25,
   AUDIT.md #131): `dashboard.KENNZAHLEN` ordnet jedem Feld ein Leserecht zu
   (Stammdaten, Buchhaltung, Provisionen, Logistik). Ohne das Recht wird die Zahl
   nicht ausgerechnet und fehlt in der Antwort (`response_model_exclude_none`),
@@ -3561,6 +4778,116 @@ await protokolliere(db, belegart="sales_quote", beleg_id=quote_id, ...)
 > `tests/test_mail_stammdaten_escaped.py` füllt jedes Textfeld mit Markup und
 > verlangt es in keiner Vorlage roh.
 
+**Absender: der versendende Mitarbeiter** (seit 2026-11-26,
+`services/absender.py`, Helfer `helpers/versand.absender_des_nutzers`).
+Vorher stand in jeder Mail „{Firmenname} <SENDER_EMAIL>“ ohne Reply-To, und
+der Firmenname war ein Zustand am Singleton (`EmailService.set_company_name`,
+von der Abweichungs-Mail nie gesetzt).
+
+| Fall | `from` | `reply_to` |
+|---|---|---|
+| Weg A (Vorgabe) | `"Vorname Nachname – Firma" <SENDER_EMAIL>` | Adresse des Mitarbeiters |
+| Weg B: Domain der Adresse in `MAIL_FROM_DOMAINS` | `"Vorname Nachname – Firma" <adresse.des.mitarbeiters>` | dieselbe |
+| ohne Namen | `"Firma" <…>` | wie oben |
+| ohne gültige Adresse | Weg A | keins |
+
+- **Kein Singleton-Zustand:** `send_email(…, absender=…)` bekommt den
+  Absender je Aufruf; der Firmenname kommt je Aufruf aus `company_settings`.
+  Alle sechs Versender rufen `absender_des_nutzers(db, current_user)` und
+  geben ihn an `send_email` und das Protokoll – `tests/test_mail_absender.py`
+  hält das per Sucher fest. `set_company_name` setzt keine Route mehr; die
+  Methode bleibt für `_format_sender` (Rückfall ohne `absender`) und das
+  ungenutzte `text_to_html_email`.
+- **Kopf-Sicherheit:** Steuerzeichen (auch Zeilenumbrüche) und `" \ < >`
+  fallen aus dem Anzeigenamen, der Rest steht in Anführungszeichen, höchstens
+  120 Zeichen – immer genau eine Adresse, kein zweiter Kopf. Kein HTML: `&`
+  bleibt `&`.
+- **Weg B nur mit bei Resend bestätigter Domain** – sonst lehnt Resend jede
+  Mail dieser Mitarbeiter ab. Vergleich ohne Groß-/Kleinschreibung, exakte
+  Domain (keine Subdomains).
+- **Protokoll:** `sender_address` (tatsächliche Absenderadresse) und
+  `reply_to` stehen am Eintrag; `shared/Versandprotokoll` zeigt „Antwort an …“
+  (nur eine Adresse mit „@“). Auskunft: beide in `MITARBEITERANGABEN` (nicht
+  in Kunden-/Lieferantenauskunft) und in der Mitarbeiterauskunft; beim
+  Löschen des Mitarbeiters ersetzt `adressen_durch_kennung` seine Adresse dort
+  durch seine Kennung, wie bei `sent_by`.
+- **Vorschau:** jede `*/email-preview` (und die Abweichungs-Vorschau) liefert
+  `absender: {from, reply_to}`; `shared/EmailPreviewPanel` (Angebot, AB,
+  Bestellung, Einkaufsanfrage, Rechnung) zeigt „Von: … · Antwort an: …“. Der
+  Abweichungs-Dialog zeigt es noch nicht.
+- **Die Signatur hängt nicht am Absender**: unter jeder der fünf Belegmails
+  steht eine der drei pflegbaren Firmensignaturen (Einkauf, Verkauf,
+  Buchhaltung, §5.9c „Mail-Signaturen“), darüber je nach Einstellung der
+  persönliche Teil des Absenders. Absender (Mitarbeiter) und Firmenblock
+  (Abteilung/Firma) liegen damit bewusst auseinander.
+
+**Eigenes Postfach (SMTP)** (seit 2026-12-01, `services/smtp_versand.py`,
+`routes/helpers/postfach.py`, Endpunkte `/auth/smtp` in `routes/auth.py`).
+Ein Mitarbeiter hinterlegt im Profil die Zugangsdaten seines Postfachs; dann
+gehen **alle** seine Belegmails (die sechs Versender) per SMTP von dort statt
+über Resend.
+
+- **Drei Teile müssen zusammenkommen**, sonst gilt Weg A/B wie bisher:
+  Schlüssel `SMTP_SECRET_KEY` (§8), Mailserver in den Firmendaten
+  (`smtp_host`, `smtp_port`, setzt der Admin unter Einstellungen → E-Mail →
+  Mailserver) und vollständige Zugangsdaten am
+  Nutzer. Entschieden wird allein in `versand.absender_des_nutzers`: dann
+  `weg = "SMTP"`, `from` und `reply_to` = Absenderadresse des Postfachs,
+  Anzeigename wie bei Weg A/B, `absender.smtp` trägt den Zugang
+  (`services.absender.SmtpZugang`, Passwortfeld ohne `repr`).
+- **Port nur 465 (SSL/TLS) oder 587 (STARTTLS, Pflicht)**, Vorgabe 587;
+  Host nur als Hostname (`models/settings.pruefe_smtp_host`). Zertifikat wird
+  geprüft, 30 s Zeitlimit.
+- **Der Admin pflegt den Server unter Einstellungen → E-Mail → Mailserver**
+  (seit 2026-12-02, vorher im Formular „Unternehmen“), gespeichert über den
+  eigenen Endpunkt `PUT /company-settings/mail-server` (Rumpf
+  `{smtp_host, smtp_port}`, Antwort dasselbe; nur Admin, sonst 403; 422 bei
+  ungültigem Host/Port; 409, solange es noch keine Firmendaten gibt). Er
+  schreibt nur `smtp_host`, `smtp_port`, `updated_at`; die Regeln stehen
+  einmal in `models/settings.MailServerEingabe`, von der
+  `CompanySettingsCreate` erbt. `PUT /company-settings` nimmt `smtp_*` weiter
+  an, lässt den Mailserver aber stehen, wenn `smtp_host` im Rumpf fehlt – und
+  das Firmendaten-Formular schickt ihn **nicht** mehr mit
+  (`useCompanySettings.speicherRumpf`), sonst überschriebe es einen
+  inzwischen im E-Mail-Reiter geänderten Server mit dem beim Laden gelesenen.
+- **Am Nutzer unter `smtp`**: `username`, `password_enc` (Fernet,
+  `utils/geheimnis.py`, Schlüssel = SHA-256 aus `SMTP_SECRET_KEY`),
+  `from_address` (leer = Adresse des Zugangs), `bcc_self`, `updated_at`,
+  `verified_at`. **In keinem Modell** (`User`, `UserUpdate`): kein
+  `response_model` gibt es aus, `PUT /users/{id}` setzt es nicht. Auskunft
+  ohne `password_enc` (`IMMER_OHNE`, Projektion am Zugang), Pseudonymisieren
+  entfernt `smtp` ganz.
+- **Endpunkte, nur der eigene Zugang:** `GET /auth/smtp` (Stand, nie ein
+  Passwort), `PUT /auth/smtp` (Passwort beim ersten Mal Pflicht, danach leer =
+  unverändert; Änderung an Benutzer, Passwort oder Absender leert
+  `verified_at`; 503 ohne Schlüssel oder Mailserver), `DELETE /auth/smtp`,
+  `POST /auth/smtp/test` (eine Testmail **nur an die eigene Absenderadresse**,
+  setzt `verified_at`; 502 mit Meldung; 5 Versuche in 10 Minuten,
+  `rate_limit.smtp_test_limiter`).
+- **Kein Rückfall auf Resend**, wenn SMTP scheitert: die Meldung
+  (`smtp_versand.meldung_fuer`, z. B. „Anmeldung abgelehnt … App-Passwort“)
+  kommt über `assert_mail_versendet` als 502 beim Nutzer an.
+  `Versandschutz` lässt einen SMTP-Nutzer ohne `RESEND_API_KEY` durch, die
+  Bremse je Nutzer gilt für beide Wege.
+- **Teilablehnung = keine Mail**: Umschlag einzeln (`MAIL FROM`/`RCPT TO`),
+  lehnt der Server einen Empfänger ab, folgt `RSET` statt `DATA`. Bcc und
+  „Kopie an mich“ nur im Umschlag, nie im Kopf.
+- **Protokoll:** `versandweg` (`"smtp"`/`"resend"`) am Eintrag, vom Zugang
+  sonst nur die Adresse (`sender_address`). Ins Log nie Passwort, nie volle
+  Adressen.
+- **Schlüssel weg oder gewechselt** ⇒ gespeicherte Passwörter unlesbar;
+  `GET` meldet `passwort_lesbar: false`, Versand und Test sagen „Passwort im
+  Profil neu eintragen“. Kein 500.
+- Tests: `tests/test_eigenes_postfach.py` (smtplib und Resend als Attrappe,
+  Endpunkte in-process und gegen die API, keine Verbindung).
+- Frontend: `settings/EigenesPostfachKarte.jsx` (Profil; Abschnitt
+  „Postfach“ unter dem Abschnitt „E-Mail-Signatur“, der über die Prop
+  `signatur` hineinkommt und selbst speichert, §5.9c „Eigenes HTML“), `settings/mail-server/`
+  (`MailServerReiter` + `useMailServer` + `MailServerSection`, Reiter
+  „Mailserver“ in `settings/EmailEinstellungenPage.js`, `?tab=mailserver`;
+  Nicht-Admins sehen die Werte schreibgeschützt), Markierung „über eigenes
+  Postfach“ in `shared/Versandprotokoll.jsx`.
+
 **Jeder gelungene Versand steht in `sent_emails`** — Empfänger, Herkunft,
 Betreff, Anhangs**namen**, Beleg und `sent_by` (die Nutzer-ID, §5.11).
 
@@ -3726,8 +5053,10 @@ fest und meldet jedes andere `"status": "sent"` unter `routes/`.
 
 Seit 2026-10-13 sind die Mails zu **Angebot**, **Auftragsbestätigung** und
 **Rechnung** reine Anschreiben, mit dem Betreiber abgestimmt. Alles
-Fachliche steht im angehängten PDF. Die Rechnung hat eigene Texte und
-unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
+Fachliche steht im angehängten PDF. Die Rechnung hat eigene Texte (unten,
+„Rechnung“). Unterschrieben wird mit einer der drei Firmensignaturen (unten,
+„Mail-Signaturen“): Angebot und AB mit „Verkauf“, die Rechnung mit
+„Buchhaltung“.
 
 ```
 {Anrede},
@@ -3735,7 +5064,7 @@ unterschreibt mit der Firma statt mit dem Absender (unten, „Rechnung“).
 <Freitext aus dem Versand-Dialog, falls vorhanden>
 <Schlusssatz je Belegart>
 <Grußformel>
-<Signatur des Absenders>
+<Signatur: persönlicher Teil (je nach Einstellung) + Firmenblock mit Logo>
 ```
 
 - **Weggefallen:** der graue Kasten mit Nummer, Datum, Gültigkeit und
@@ -3797,23 +5126,25 @@ reine Funktion). Persönlich nur bei **genau einem** externen Empfänger:
   Muster“.
 - Beim Pseudonymisieren geht `salutation` mit (`loeschen.kunde_pseudonym`).
 
-**Signatur** (`email_service.signatur(user, company_settings)`):
+**Signatur:** die Firmensignatur „Verkauf“ (unten, „Mail-Signaturen“).
+Persönlicher Teil darüber aus dem Profil des Absenders:
 
 - `User.email_signature`, gesetzt nur vom Nutzer selbst über
   `PATCH /users/me` (Profilseite, Feld „E-Mail-Signatur“). Höchstens
   `auth.MAX_SIGNATUR` = 2000 Zeichen (sonst 422), außen bereinigt, leer oder
   `null` löscht sie. Nicht im Mitarbeiterformular und nicht in `UserUpdate`.
-- **Rückfall** ohne eigene Signatur: Vor- und Nachname des Absenders,
-  Firmenname, Telefon, E-Mail und Website aus den Firmendaten, je eine
-  Zeile, nur was gesetzt ist.
 - Wird **nicht übersetzt**. Jede Zeile escaped, Umbrüche als `<br>`
-  (`clean_text_block` für die eigene Signatur).
+  (`clean_text_block`).
+- `email_service.signatur(user, company_settings)` (eigene Signatur, sonst
+  Name + Firmenname/Telefon/E-Mail/Website) gilt nur noch, wenn die
+  Firmensignatur abgeschaltet ist.
 - Die Auskunft (§5.12) gibt sie mit dem Zugang heraus (`users` ganz, ohne
   Passwort); beim Pseudonymisieren geht sie (`loeschen.mitarbeiter_pseudonym`).
 
 **Vorschau = Versand.** `routes/sales.render_quote_email` bekommt `belegart`,
 `current_user` (Signatur) und `empfaenger` (Anrede), alle drei als
-Pflicht-Schlüsselwörter. Der Versand gibt `recipient_emails` weiter, die
+Pflicht-Schlüsselwörter, und liefert das Signatur-Logo als vierten Wert
+(Versand: `inline_attachments`, Vorschau: `data:`). Der Versand gibt `recipient_emails` weiter, die
 Vorschau (`POST /sales-quotes/{id}/email-preview`,
 `/order-confirmations/{id}/email-preview`) nimmt dafür `recipient_emails`
 (Liste) im Rumpf, ungeprüft und ohne Pflicht — sie verschickt nichts. Der
@@ -3838,7 +5169,7 @@ Anbei erhalten Sie Ihre Rechnung {Rechnungsnummer} vom {Datum}.
 <Freitext aus dem Dialog, falls vorhanden>
 Bei Rückfragen stehen wir Ihnen gerne unter {Rechnungsmail} oder unter {Telefon} zur Verfügung.
 Mit freundlichen Grüßen
-<Firmenname / Straße / PLZ Ort>
+<Signatur „Buchhaltung“: Firmenblock mit Logo, ohne Person (Vorgabe)>
 ```
 
 | Platzhalter | Quelle (`email_service.rechnungsfelder`) |
@@ -3854,9 +5185,10 @@ Mit freundlichen Grüßen
   steht nur der andere da, ohne „oder“; fehlen beide, entfällt der Satz.
 - Jeder Platzhalter wird escaped (`_e`); die Vorlage selbst ist Text. Ein
   fehlender Platzhalter bleibt leer statt eines Fehlers.
-- **Die Signatur ist die Firma** (`email_service.firmensignatur`):
-  Firmenname, Straße, PLZ und Ort, nur gesetzte Zeilen, escaped, `<br>`.
-  Keine persönliche Signatur, kein farbiger Kopf.
+- **Die Signatur ist die Firma**: die Firmensignatur „Buchhaltung“ (unten,
+  „Mail-Signaturen“), in der Vorgabe ohne persönlichen Teil. Bis 2026-12-02
+  standen hier Firmenname, Straße, PLZ und Ort als Textzeilen
+  (`email_service.firmensignatur`, entfallen).
 - **Anrede** wie oben über `anrede()`; der Dialog hat nur einen Empfänger,
   `interne` greift erst bei mehreren.
 - **Sprache nur im Mailtext.** Der Versand nimmt `language` (Vorgabe „de“),
@@ -3876,15 +5208,15 @@ Mit freundlichen Grüßen
   `None`. Beide stehen **nicht** in `oeffentlich.OEFFENTLICHE_FELDER`, also
   nicht im Impressum.
 - Tests: `tests/test_kundenmail.py` (Teil 3 und 4: Texte, Datum, Rückfrage,
-  Rückfälle, Firmen-Signatur, Escaping, Vorschau über die API),
+  Rückfälle, Signatur „Buchhaltung“, Escaping, Vorschau über die API),
   `tests/test_rechnungs_mail_escaped.py` (Escaping über den gemeinsamen Weg,
   der Sucher über alle Versender und dass `routes/invoices.py` keine eigene
   Vorlage mehr baut), `accounting/modals/EmailModal.test.jsx`.
 
 **Einkaufsanfrage und Bestellung** (seit 2026-10-13, mit dem Betreiber
 abgestimmt): eigene Texte in DE/EN/TR, eine persönliche Anrede aus den
-Ansprechpartnern des Lieferanten und die Signatur der Einkaufsabteilung mit
-Logo.
+Ansprechpartnern des Lieferanten und die Firmensignatur „Einkauf“ mit Logo
+(unten, „Mail-Signaturen“).
 
 ```
 {Anrede}
@@ -3893,7 +5225,8 @@ Logo.
 <Freitext aus dem Versand-Dialog, falls vorhanden>
 <Schluss>
 <Gruß>
-<Signatur der Einkaufsabteilung (Tabelle mit Logo)>
+<Signatur „Einkauf“: persönlicher Teil + Firmenblock (Tabelle mit Logo)>
+
 ```
 
 | | Einkaufsanfrage | Bestellung |
@@ -3921,6 +5254,33 @@ ederiz.“ / „İyi çalışmalar“.
 - **Einkaufsanfrage – geblieben:** die Positionsliste mit RPT-Zeilen, Staffeln,
   Druckdaten-Namen (nur die mitgeschickten), Positionsnotizen und den
   Anmerkungen der Anfrage, unverändert. Nur Rahmen, Texte und Signatur sind neu.
+- **Die RPT-Zeile entsteht nur aus RPT-Angaben** (seit 2026-11-25): aus
+  `rpt_infos`, ohne sie nur aus den `rpt_`-Einzelfeldern des Altbestands
+  (`email_service._rpt_altfelder`), nie aus Feldern der Kundenseite. Vorher
+  las der Rückfall `order_number`, `date`, `quantity` und
+  `sales_price_per_1000` der Position – Tagesdatum, Anfragemenge und
+  **Verkaufspreis** –, und jede Anfrage ohne RPT-Angabe (Nachbestellen mit
+  Festpreis, Verkaufsanfrage ohne RPT) zeigte dem Lieferanten „25.11.2026 –
+  10.000 – 100.00 €/1000“. Ebenso trägt eine Bestellposition ohne EK den
+  Betrag 0, nie VK × Menge (`convert-to-purchase-order` über
+  `bestellposition_betrag`). `tests/test_lieferantenmail_ohne_vk.py`.
+- **Die Materialzeile nennt den Verbund** (seit 2026-11-25): „LDPE 50 µ,
+  glänzend + PET 12 µ“ in Hauptzeile und jeder Alternative, dieselbe
+  Reihenfolge wie die PDFs (`pdf_service._material_text`: Optik am
+  Grundmaterial, Verbund dahinter, nur Einträge mit Material **und** Stärke,
+  Name übersetzt in der Mailsprache); eine Schmückung bleibt am Grundmaterial.
+  Vorher fehlte `compound_materials` in `_format_material_chunk`, und der
+  Lieferant kalkulierte das falsche Material. `tests/test_lieferantenmail_verbund.py`.
+- **Gruppen „Weitere Maße“ (`group_id`): eine gemeinsame Zeile nur, wenn sie
+  für alle Positionen gilt** (seit 2026-11-25, `email_service._gruppen_zeile`,
+  Mail und Positionsauswahl gleich). Das betrifft Produkt und Artikelnummer,
+  Material, Druck, die kompakten Template-Werte, Positionsnotiz und die Namen
+  der Druckdaten: ist eine Angabe überall gleich, steht sie einmal oben wie
+  bisher (die Mail ist dann Zeichen für Zeichen die alte); sonst steht sie an
+  jeder Position. Maße, Staffeln und RPT standen schon immer je Position.
+  Unterscheiden sich die Template-Werte, entfällt die beschriftete Aufteilung
+  (`split_group_specs`), weil sie keine Alternativen kennt. Vorher kam alles
+  aus der **ersten** Position. `tests/test_lieferantenmail_gruppe.py`.
 - **Freitext statt bearbeitbarer Einleitung (Nebenbefund).** Der Dialog der
   Einkaufsanfrage hatte zwei Textfelder „Einleitung“ und „Schluss“, vorbelegt
   mit den alten Texten und als `custom_text` mit einer Markierung „Position 1“
@@ -3960,26 +5320,17 @@ Adresse an genau einem Ansprechpartner, gilt er (wie beim Kunden).
   `ContactPerson.salutation`. Beim Pseudonymisieren gehen die Ansprechpartner
   ganz (`loeschen.lieferant_pseudonym`, `contacts: []`) und mit ihnen die Anrede.
 
-**Signatur mit Inline-Logo.**
-
-- `backend/services/templates/signaturen/einkauf.html` (Tabelle, Rumpf ohne
-  `<html>`) und `einkauf-logo.png`. `email_service.einkaufssignatur()` liest
-  die Vorlage einmal (`lru_cache`) und hängt sie **unescaped** an: eine
-  Firmenvorlage aus dem Repo, kein Nutzertext. Sprachunabhängig, gilt nur für
-  Einkaufsanfrage und Bestellung.
-- Das Logo steht dort als `<img src="cid:einkauf-logo">` und geht als
-  **Inline-Anhang** mit: `send_email(…, inline_attachments=[einkauf_logo_anhang()])`
-  (`content_id` laut Resend-SDK 2.19, `content_type: image/png`). Resend
-  bekommt beide Listen als `attachments`; der Aufrufer schreibt nur
-  `attachments` ins Versandprotokoll – **das Logo zählt nicht als Anhang**.
-- **Vorschau:** `vorschau_mit_logo` ersetzt `cid:einkauf-logo` durch
-  `data:image/png;base64,…` – nur in der Vorschau-Antwort, ein `cid:` kann
-  der Browser nicht auflösen. DOMPurify lässt `data:` an `<img>` stehen, die
-  CSP erlaubt `img-src data:` (Caddyfile, nginx, Backend).
+**Signatur mit Inline-Logo:** die Firmensignatur „Einkauf“ (unten,
+„Mail-Signaturen“). Bis 2026-12-02 eine feste Vorlage im Repo
+(`templates/signaturen/einkauf.html`, entfallen); ihre Werte sind heute die
+Vorgaben der Signatur „Einkauf“, das Logo `einkauf-logo.png` deren
+Logo-Rückfall.
 
 **Vorschau = Versand.** `routes/purchase.render_purchase_order_email` und
-`render_purchase_inquiry_email` nehmen `empfaenger` als Pflicht-Schlüsselwort;
-Versand und Vorschau rendern darüber. Die Vorschau-Rümpfe nehmen
+`render_purchase_inquiry_email` nehmen `empfaenger` und `current_user` (für
+den persönlichen Teil der Signatur) als Pflicht-Schlüsselwörter und liefern
+das Signatur-Logo als letzten Wert mit; Versand und Vorschau rendern darüber.
+Die Vorschau-Rümpfe nehmen
 `recipient_emails` (`versand.vorschau_empfaenger`, ohne Pflicht, ungeprüft;
 dieselbe Funktion nutzt jetzt auch `sales.py`). Die Anfrage-Vorschau nimmt
 dazu `message`, `filter_supplier_id`, `selected_item_ids`, `rpt_selections`
@@ -3996,7 +5347,224 @@ Versand in-process mit `send_email` als Attrappe samt Protokoll ohne Logo),
 `tests/test_mail_stammdaten_escaped.py`, `PurchaseInquiryEmailModal.test.jsx`,
 `purchase-order-detail/EmailModal.test.jsx`, `utils/mailPreview.test.js`.
 
+**Mail-Signaturen** (seit 2026-12-02; `services/mail_signatur.py` rendert
+ohne Datenbank, `routes/helpers/signaturen.signatur_fuer_mail` lädt
+Dokument, Firmendaten und Nutzer; Eingabe `models/mail_signatur.py`). Die
+eine Stelle für die Signatur aller fünf Belegmails; die Abweichungs-Mail
+(§5.5) und alle PDFs sind nicht betroffen.
+
+| Signatur (`key`) | Belege | Vorgabe ohne Dokument |
+|---|---|---|
+| `einkauf` | Einkaufsanfrage, Bestellung | aktiv, mit Person; Firma, Telefon, E-Mail, Website, Anschrift und Abteilung (de „Einkaufsabteilung“, en „Purchasing department“, tr „Satın alma departmanı“) aus der früheren festen Vorlage; Logo-Rückfall `templates/signaturen/einkauf-logo.png` |
+| `verkauf` | Angebot, AB | aktiv, mit Person; Felder leer = Firmendaten; Logo-Rückfall Firmenlogo |
+| `buchhaltung` | Rechnung | aktiv, **ohne** Person; sonst wie `verkauf` |
+
+- **Sammlung `mail_signaturen`**, ein Dokument je `key` (Unique-Index
+  `mail_signatur_key`, `server.py`), eigenes `id`. Felder: `aktiv`,
+  `mit_person`, `bezeichnung: {de, en, tr}`, `firma`, `telefon`, `email`,
+  `website`, `anschrift`, `zusatz`, `logo_data`, `updated_at` – **kein**
+  `updated_by`, die Sammlung bleibt ohne Personenbezug. Es wird nichts
+  geseedet: ein fehlendes Dokument (oder Feld) gilt als Vorgabe
+  (`mail_signatur.VORGABEN`/`eintrag`), das erste `PUT` legt es an. Überlebt
+  den DB-Reset wie die Firmendaten.
+- **Regel** (`mail_signatur.signatur_html(art, eintrag=…, firma=…, nutzer=…,
+  sprache=…) → (html, inline_anhaenge)`):
+  - `aktiv` → [persönlicher Teil, wenn `mit_person`] + Firmenblock;
+  - nicht `aktiv` → nur `email_service.signatur(nutzer, firmendaten)` wie
+    vor 2026-12-02 (eigene Signatur oder Name + Firmenname/Telefon/E-Mail/
+    Website) – eine Mail ohne jede Signatur gibt es nicht.
+- **Persönlicher Teil** bei aktivem Block: `User.email_signature`
+  (`clean_text_block`), sonst Vor- und Nachname, `job_title` und `phone` des
+  Absenders, nur gesetzte Zeilen. Firmenangaben stehen dann nur im Block.
+- **Firmenblock:** Tabelle 480 px, Logo links (78 px breit, `height:auto`),
+  Trennstrich `#ddaec1`, rechts Bezeichnung (fett, 18 px), Firma (grau),
+  Telefon/E-Mail/Website, Anschrift; `zusatz` (mehrzeilig) unter dem Block.
+  Ohne Bezeichnung rückt die Firma in die Titelzeile, ohne Logo fällt die
+  Bildspalte samt Strich weg, ohne Text und Logo gibt es keinen Block.
+  - Leere Felder = Firmendaten, beim Rendern aufgelöst, nie gespeichert:
+    `company_name`, `phone`, `email`, `website`, Anschrift „Straße, PLZ Ort“.
+  - Bezeichnung in der Mailsprache, sonst Deutsch, sonst keine.
+  - **Jeder Wert escaped.** Links: `tel:` nur aus Ziffern und führendem `+`,
+    `mailto:` nur für eine Adresse nach `absender.gueltige_adresse`, Website
+    nur als `http(s)`-Link für einen sauberen Host mit Pfad (ohne Schema
+    `https://`). Sonst Text in einem `span`, nie `javascript:`/`data:`.
+- **Logo:** eigenes `logo_data` → (nur `einkauf`) mitgeliefertes PNG →
+  Firmenlogo, nur wenn PNG/JPEG/GIF bis 500 KB → keins. `logo_url` wird nie
+  verwendet (kein Abruf fremder Adressen). Im HTML `cid:signatur-logo-<key>`,
+  dazu ein Inline-Anhang `{filename, content (Base64), content_type,
+  content_id}` an `send_email(inline_attachments=…)` – für Resend **und**
+  SMTP. **Nie im Versandprotokoll**, es ist kein gewählter Anhang.
+- **Vorschau:** `email_service.vorschau_mit_logo(html, inline_anhaenge)`
+  ersetzt jedes `cid:` der Anhänge durch `data:<typ>;base64,…` – nur in der
+  Vorschau-Antwort. DOMPurify lässt `data:` an `<img>` stehen, die CSP
+  erlaubt `img-src data:`.
+- **Einbau:** `render_quote_email`, `render_invoice_email`,
+  `render_purchase_order_email` und `render_purchase_inquiry_email` holen die
+  Signatur über `signatur_fuer_mail(db, belegart, current_user, sprache)` in
+  der Mailsprache; Versand und Vorschau gehen denselben Weg. Die Signatur ist
+  ein Block und steht ungeklammert (kein `<p>`) am Ende der Mail.
+- **Logo-Prüfung** (`models/settings.pruefe_signatur_logo`): nur
+  `data:image/png|jpeg|gif;base64` (kein SVG, kein WebP – viele
+  Mailprogramme zeigen sie nicht), höchstens `MAX_SIGNATUR_LOGO_BYTES` =
+  500 KB, die ersten Bytes passen zum Typ. `logo_data` steht in
+  `strenges_json.DATEI_FELDER`; die 4-MB-Grenze im Caddyfile reicht.
+
+**API** (`routes/settings.py`, Modul-Wächter `settings`):
+
+| Endpunkt | Recht | Rumpf / Antwort |
+|---|---|---|
+| `GET /api/mail-signatures` | `can_view_settings` | Liste der drei, je `{key, titel, belege, aktiv, mit_person, bezeichnung:{de,en,tr}, firma, telefon, email, website, anschrift, zusatz, logo_data, logo_quelle, vorgaben, updated_at}`; `logo_data` nur das eigene, `logo_quelle` `eigen`/`vorgabe`/`firma`/`kein`, `vorgaben` = Firmendaten für leere Felder |
+| `PUT /api/mail-signatures/{key}` | nur **Admin** (wie `PUT /company-settings`), sonst 403 | dieselben Felder, alle optional; weggelassen = unverändert, die Bezeichnung je genannter Sprache, `logo_data: null`/`""` entfernt das eigene Logo; Antwort wie ein Listeneintrag |
+| `POST /api/mail-signatures/{key}/preview` | `can_edit_settings` | ungespeicherter Stand wie beim `PUT` plus `language` (`de`/`en`/`tr`); Antwort `{html}`: kleines HTML-Dokument mit Grußzeile und Signatur, Logo als `data:`, persönlicher Teil mit dem aufrufenden Nutzer; schreibt nichts |
+
+- Unbekannter `key` → 404. Längen (422): Bezeichnung je 120, Firma 200,
+  Telefon 60, E-Mail 320 (und gültig oder leer), Website 200, Anschrift 300,
+  Zusatz 1000; keine Steuer- oder unsichtbaren Zeichen, im Zusatz nur der
+  Zeilenumbruch. Unbekannte Schlüssel im Rumpf werden ignoriert.
+- Frontend: Einstellungen → E-Mail → Signaturen (`/settings/email?tab=signaturen`,
+  Modul `settings` wie „Unternehmen“). Die Seite `settings/EmailEinstellungenPage.js`
+  trägt die Reiter „Anlagen“ und „Signaturen“; ein besuchter Reiter bleibt
+  eingehängt (nur `hidden`), damit ungespeicherte Änderungen den Wechsel
+  überleben. Die alten Adressen `/settings/email-attachments` und
+  `/settings/mail-signatures` leiten um. Signaturen: Shell
+  `settings/MailSignaturenPage.js` (mit `eingebettet` ohne eigene Überschrift),
+  Hook und Teile in `settings/mail-signaturen/`; `logo_data` geht nur bei
+  geändertem Logo mit, Vorschau entprellt im `<iframe sandbox>`, Speichern
+  nur für Admins. Tests `settings/MailSignaturenPage.test.jsx`,
+  `settings/EmailEinstellungenPage.test.jsx`.
+- Tests: `tests/test_mail_signaturen.py` (Regel, Vorgaben, Rückfälle,
+  Logo-Kette, Links, Escaping, Eingabe; API mit Sicherung und Wiederherstellung
+  der Sammlung, Rechte, Vorschauen aller fünf Belege),
+  `tests/test_mail_stammdaten_escaped.py` (jedes Signaturfeld mit Markup),
+  `tests/test_kundenmail.py`, `tests/test_lieferantenmail.py`,
+  `tests/test_rechnungs_mail_escaped.py`.
+
+**Eigenes HTML** (seit 2026-12-02). Statt der festen Felder kann jede der
+drei Signaturen eigenes HTML tragen, typischerweise aus einem
+Signatur-Generator eingefügt; ebenso – nur wenn der Admin es freigibt – ein
+Mitarbeiter im Profil. Das HTML ist fremder Inhalt und geht an Kunden und
+Lieferanten.
+
+- **Abteilung:** Felder `modus` (`"felder"`, Vorgabe, oder `"html"`) und
+  `html` (Vorgabe `""`) im Dokument. Regel in `signatur_html`: `aktiv` und
+  `modus == "html"` und `html` nicht leer → [persönlicher Teil, wenn
+  `mit_person`] + gerendertes HTML statt des Firmenblocks. Leeres `html` →
+  wie `felder`; ein gespeichertes HTML bleibt im Modus `felder` liegen.
+  Nicht `aktiv` → wie oben.
+- **Bereinigung an einer Stelle:** `services/signatur_html.py` (ohne DB),
+  Bibliothek `nh3`, beim Speichern **und** beim Rendern.
+  - Tags (`ERLAUBTE_TAGS`): `table thead tbody tfoot tr td th p br div span
+    a img b strong i em u s small sup sub hr h1 h2 h3 h4 ul ol li font
+    center blockquote`; alle anderen fallen weg, der Text bleibt.
+  - Attribute: überall `style title align valign width height`; `table`
+    `border cellpadding cellspacing bgcolor role`; `td`/`th` `colspan
+    rowspan bgcolor nowrap`; `a` `href`; `img` `src alt`; `font` `color face
+    size`. Kein `on*`, kein `class`, kein `id`. An Links setzt nh3
+    `rel="noopener noreferrer"`.
+  - CSS (`ERLAUBTE_STILE`): `color background-color font font-family
+    font-size font-weight font-style line-height letter-spacing text-align
+    text-decoration text-transform vertical-align white-space`, `padding*`,
+    `margin*`, `border border-top/-right/-bottom/-left border-color
+    border-style border-width border-radius border-collapse border-spacing`,
+    `width height max-width min-width max-height display`. Kein
+    `background`, kein `position`; eine Deklaration mit `url(`,
+    `expression(`, `javascript:`, `@import`, `\`, `<`, `>` oder `/*` fällt
+    auch bei erlaubter Eigenschaft weg.
+  - Links nur `https:`, `http:`, `mailto:`, `tel:` (Groß-/Kleinschreibung,
+    Leerraum und Tabs davor helfen nicht); relativ, `javascript:`, `data:`,
+    `cid:` fallen weg.
+  - **Bilder nur `cid:`**, also nur `{{logo}}`. Externe Bilder blockieren
+    viele Mailprogramme, und jedes Laden verrät dem Absender, wer wann
+    öffnet; `data:` zeigen viele nicht an. Ein `img` ohne erlaubte Quelle
+    fällt ganz weg.
+  - Kommentare (auch `<!--[if mso]>`) fallen weg; `script style form iframe
+    object embed applet svg math link meta base title noscript template
+    textarea select button audio video canvas frame frameset noframes`
+    samt Inhalt (`MIT_INHALT_WEG`). `html`/`head`/`body` fallen still weg.
+  - Eingabe höchstens 20.000 Zeichen (422), wie `MAX_TEXT` der Rumpfgrenzen.
+  - `bereinigen(html) → (sauber, entfernt)`; `entfernt` ist eine kurze Liste
+    wie `["script (1)", "Attribut onclick (2)", "externes Bild (1)",
+    "Stil position (1)", "unsicherer Link (1)", "Kommentar (1)"]`, ermittelt
+    über `html.parser` (grob, nennt das Typische).
+- **Platzhalter** (`{{name}}`, Kleinbuchstaben, Leerzeichen innen erlaubt),
+  Werte aus `mail_signatur.platzhalter`: `name`, `vorname`, `nachname`,
+  `funktion` (`job_title`), `durchwahl` (`phone`), `email`, `bezeichnung`
+  (Abteilungszeile in der Mailsprache), `firma`, `telefon`, `website`,
+  `anschrift` (wirksame Felder der Signatur, leer = Firmendaten), `logo`.
+  Unbekannte bleiben als Text stehen.
+  - `{{email}}` ist die **Antwortadresse** des Absenders
+    (`versand.absender_des_nutzers(...).reply_to`): beim eigenen Postfach
+    dessen Absenderadresse, sonst die Login-Adresse. Ermittelt nur, wenn
+    `{{email}}` vorkommt (`signaturen.render_kontext`). Die Adresse der
+    Abteilung (Feld `email`) hat keinen Platzhalter.
+  - Ist ein Platzhalter das **ganze** `href` (`href="{{website}}"`), kommt
+    die Linkform wie im Firmenblock: `website` → `https://…`, `email` →
+    `mailto:…`, `telefon`/`durchwahl` → `tel:…`. Sonst der escapte Wert.
+- **Reihenfolge beim Rendern** (`signatur_html.rendern`): gespeichertes
+  (bereinigtes) HTML → Platzhalter durch **escapte** Werte ersetzen
+  (`{{logo}}` als `img src` durch `cid:signatur-logo-<art>`) → **noch
+  einmal bereinigen**, diesmal ohne Platzhalter als Ziel. So fällt ein
+  `href="{{website}}"` mit dem Wert `javascript:…` heraus, und auch ein an
+  der Prüfung vorbei gespeichertes HTML wird sauber. Beim Speichern dürfen
+  Platzhalter als ganzes Link- bzw. Bildziel stehen bleiben.
+- **`{{logo}}`** bekommt das Logo dieser Signatur (`logo_wahl`). Der
+  Inline-Anhang geht nur mit, wenn danach `cid:` im HTML steht; ohne Logo
+  fällt das `img` weg. Profil und Block teilen sich einen Anhang.
+- **Profil-HTML:** am Nutzer `email_signature_html` (bereinigt) und
+  `email_signature_modus` (`"text"`/`"html"`, Vorgabe `"text"`), gesetzt nur
+  über `PATCH /users/me`, **nicht** über `PUT /users/{id}` (`UserUpdate`
+  kennt sie nicht). Gilt als persönlicher Teil – bei aktivem Block mit
+  `mit_person` **und** im Rückfall bei inaktivem Block –, wenn der Schalter
+  an ist **und** `modus == "html"` **und** das HTML nicht leer ist
+  (`mail_signatur.profil_html`); sonst Text bzw. Name/Funktion/Durchwahl.
+  Bei ausgeschaltetem Schalter bleibt es liegen. `{{logo}}` nimmt das Logo
+  der Abteilungssignatur der jeweiligen Mail.
+- **Schalter** „Mitarbeiter dürfen eigene HTML-Signaturen verwenden“: Dokument
+  `{key: "optionen", mitarbeiter_html}` in `mail_signaturen`, Vorgabe aus.
+  `GET /mail-signatures` liefert weiter nur die drei.
+- **Pseudonymisieren** leert `email_signature_html` und setzt den Modus auf
+  `text`; die Auskunft gibt beides mit dem Zugang aus.
+
+| Endpunkt | Recht | Rumpf / Antwort |
+|---|---|---|
+| `GET /api/mail-signatures`, `PUT /api/mail-signatures/{key}` | wie oben | zusätzlich `modus`, `html`; `PUT` nimmt beide (weggelassen = unverändert, `modus: null` ebenso, `html: null` leert), 422 bei unbekanntem Modus oder `html` über 20.000 Zeichen. Die `PUT`-Antwort trägt zusätzlich `html_entfernt: [...]` (nur aus diesem Speichern, nicht gespeichert; ohne `html` im Rumpf `[]`) |
+| `POST /api/mail-signatures/{key}/preview` | wie oben | dieselben Felder; Antwort `{html, entfernt}` – das Profil-HTML des Aufrufenden gilt wie im Versand |
+| `GET /api/mail-signature-options` | `can_view_settings` | `{mitarbeiter_html: bool}` |
+| `PUT /api/mail-signature-options` | nur **Admin**, sonst 403 | `{mitarbeiter_html: true\|false}` (nur echte Booleans, sonst 422); Antwort wie `GET` |
+| `PATCH /api/users/me` | angemeldet | zusätzlich `email_signature_html` (Text oder `null`/leer = löschen; 422 über 20.000 Zeichen) und `email_signature_modus` (`text`/`html`, `null`/leer = `text`). Schalter aus: `modus: "html"` oder nicht-leeres HTML → **409** „Eigene HTML-Signaturen sind nicht freigegeben – bitte den Administrator fragen.“ Antwort `ProfilAntwort`: der Zugang samt `email_signature_html`, `email_signature_modus`, `signatur_html_erlaubt` und `email_signature_html_entfernt` (nur mit `email_signature_html` im Rumpf, sonst `null`) |
+| `GET /api/users/{id}` | Admin oder selbst | `ProfilAntwort`; `signatur_html_erlaubt` nur für den eigenen Zugang, sonst `null` |
+
+- Frontend: Reiter „Signaturen“ mit Umschalter „Gestaltung“ (Felder / Eigenes HTML)
+  in `settings/mail-signaturen/SignaturFormular.jsx`; im HTML-Modus Textarea,
+  Platzhalter-Liste (Klick fügt an der Cursorposition ein, `{{logo}}` als
+  `<img src="{{logo}}">`) und Hinweis „Beim Bereinigen entfernt“ aus
+  `settings/mail-signaturen/HtmlSignaturFeld.jsx` (auch fürs Profil); die
+  Felder bleiben eingeklappt als „Werte für die Platzhalter“. Nach dem
+  Speichern steht das bereinigte HTML aus der Antwort in der Textarea; die
+  Meldung des Speicherns bleibt bis zur nächsten Änderung. Schalter für
+  Mitarbeiter-HTML `settings/mail-signaturen/SignaturOptionen.jsx` (speichert
+  sofort, springt bei Fehler zurück, nur Admin). Profil:
+  `settings/ProfilSignatur.jsx` (`useProfilSignatur`, `ProfilSignaturAbschnitt`)
+  steht seit 2026-12-02 als Abschnitt „E-Mail-Signatur“ oben in der Karte
+  „Eigener Mailversand“, immer sichtbar, mit eigenem Knopf „Signatur
+  speichern“ (`PATCH /users/me` nur mit den Signaturfeldern; die Daten reicht
+  die Profilseite aus ihrem `GET /users/{id}` herunter). „Profil speichern“
+  schickt die Signatur nicht mehr mit – sonst überschriebe der beim Laden
+  gelesene Stand eine inzwischen gespeicherte. Umschalter Text/HTML
+  nur mit `signatur_html_erlaubt`, Modus und HTML gehen nur dann in den
+  PATCH; Vorschau des **gespeicherten** Stands über
+  `POST /mail-signatures/verkauf/preview` nur für Admins bzw. mit
+  `can_edit_settings` (die Vorschau ist ein POST im Modul `settings`), sonst
+  ein Hinweis. Tests `settings/MailSignaturenPage.test.jsx`,
+  `settings/ProfilePage.test.jsx`.
+- Tests: `tests/test_signatur_html.py` (XSS-Sammlung durch Speichern und
+  Rendern, Generator-Signatur, Bericht, Platzhalter samt bösartiger Werte,
+  `{{logo}}` mit/ohne Logo, Regel, Profil-HTML mit/ohne Schalter, API samt
+  Rechten, 409, Admin-`PUT`, Belegvorschauen; stellt Sammlung, Schalter und
+  die Signaturfelder des Admins wieder her).
+
 ---
+
 
 ### 5.10 Belegübersichten: Seitengrenze und Filter
 
@@ -4031,6 +5599,222 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   bleiben Text — über sie sortiert niemand in MongoDB. Nebenwirkung, die
   schon für alle Modell-Belege galt: Mongo liefert das Datum ohne Zeitzone
   zurück, die Antwort trägt dann kein `+00:00`.
+- **Auch Kunden und Lieferanten tragen ein Datum** (seit 2026-11-24).
+  `POST /customers/quick-create` („Als Interessent anlegen“) schrieb
+  `created_at`/`updated_at` als Text; die Kundenliste sortiert absteigend
+  danach, der neue Interessent stand hinter allen anderen und fiel ab 2.000
+  Kunden heraus. Ebenso der Seed des DB-Resets und die Umwandlung zum Kunden
+  (`updated_at`, `sales.py`/`purchase.py`). Die Antwort von `quick-create`
+  trägt das Datum weiter als ISO-Text. Der Sucher in `test_beleg_datum.py`
+  (`test_stammdaten_entstehen_ohne_text_datum`) prüft `customers`/`suppliers`
+  in `routes/` **und** `services/`, auch `insert_many`, das `$set` von
+  `update_*` und lokale Namen (`now = ….isoformat()`). Altbestand: `python -m
+  scripts.migrate_stammdaten_dates` (Probelauf, `--apply`, idempotent).
+  `tests/test_stammdaten_datum.py`.
+- **E-Mail-Adressen der Stammdaten prüft nur der Eingang** (seit
+  2026-11-24). `Customer`, `Supplier` und `ContactPerson` (Lesemodelle) führen
+  `Optional[str]`, `CustomerCreate`, `SupplierCreate` und
+  `ContactPersonCreate` weiter `EmailStr`. Vorher lief beim Lesen jede
+  Adresse durch email-validator, bei 2.500 Kunden mit je drei Adressen
+  gemessen 0,42 s statt 0,05 s für `GET /customers` (Wegwerf-Stack, je drei
+  Läufe; im einzigen Arbeitsprozess warten in der Zeit alle). Eine kaputte
+  Altadresse (Import) ist dadurch lesbar, Speichern damit gibt 422 mit dem
+  Feld. Alle Schreibwege laufen über die Eingabemodelle oder schreiben keine
+  Adresse; wer einen neuen baut, prüft am Eingang.
+  `tests/test_stammdaten_email_lesen.py` hält die Modelle fest.
+- **Die Lieferantenliste meldet ihre Kappung** (seit 2026-11-24): `GET
+  /suppliers` über `uebersicht` und `lesbare` wie oben (vorher `to_list(1000)`
+  ohne Hinweis). `tests/test_lieferantenliste_kappung.py`.
+- **Keine Seite lädt den vollen Kundenstamm für eine Auswahl** (seit
+  2026-11-24). Vorher luden zehn Stellen `GET /customers` – höchstens 2.000
+  volle Sätze, neueste zuerst – und filterten im Browser; mit über 2.200
+  Altkunden fehlten die ältesten in jeder Auswahl, und Buchhaltung und
+  Provisionen suchten Namen in dieser Liste (dazu über `company_name`, §5.6b).
+  Heute:
+  - **`GET /customers/lookup`** liefert alle Kunden außer pseudonymisierten
+    (inaktive und der Lager-Kunde bleiben drin), je Kunde nur `id`,
+    `customer_number`, `name` (`kunden_anzeige`), `company`, `first_name`,
+    `last_name`, `city`/`postal_code` (Rechnungsanschrift), `customer_type`,
+    `is_active`, `is_internal_warehouse`, `is_vat_free`, `language` und
+    `has_email` – keine Adressen, Ansprechpartner, Notizen. Sortiert nach
+    Anzeigename, deutsch, ohne Groß-/Kleinschreibung
+    (`helpers/kunden.sortierschluessel`); `q`, `limit` (Vorgabe und Deckel
+    `MAX_LISTE`), `X-Total-Count`/`X-Truncated` wie oben. Ohne Modell je Zeile.
+  - Im Frontend lädt **`shared/useKundenAuswahl`** die Liste (Ladefehler über
+    `ladefehler`, `{ aktiv: show }` für Dialoge), `utils/kundenAuswahl.kundenName`
+    ist der Anzeigename, `kundeTrifft` die Suche (Name, Nummer, Ort, PLZ),
+    `waehlbareKunden` blendet Inaktive aus. Wer mehr braucht (Mailadresse,
+    USt-ID), lädt **den gewählten** Kunden mit `ladeKunde` (`GET /customers/{id}`).
+  - **Kundennamen an Belegen kommen vom Server**:
+    `helpers/kunden.mit_kundennamen` legt `customer_name` beim Lesen an
+    Dokumente ohne Namen (wie `mit_namen`, §5.11: ein Zugriff, nie gespeichert,
+    ein gespeicherter Name bleibt, Pseudonymisierte werden aufgelöst) – an
+    Gutschrift, Provision, AB-Liste und Lieferscheinliste; die Rechnungsliste
+    tut dasselbe mit den schon geladenen Kunden. `CreditNote` und `Commission`
+    führen das Feld nur für die Antwort, angelegt wird ohne.
+  - `tests/test_kundenauswahl.py` (Felder, Sortierung, Kappung, Namen, nichts
+    in der DB); `tests/test_keine_volle_kundenliste.py` meldet jedes
+    `apiClient.get('/customers')` ohne Parameter unter `frontend/src`, ohne
+    Ausnahme (die Kundenliste blättert, siehe unten).
+- **Produktauswahl und Artikelsuche ohne die Artikel aller Produkte** (seit
+  2026-11-24, Server und Frontend). Die Artikel stecken
+  eingebettet im Produkt (`variants`), und `GET /articles` liefert jedes
+  Produkt samt allen – bei 1.000 Produkten mit 100.000 Artikeln 68 MB und
+  2–3 s; 14 Stellen im Frontend luden das. Drei Endpunkte in
+  `routes/articles.py` (Bausteine in `helpers/produkte.py`), alle vor
+  `/articles/{article_id}` und am Wächter `master_data`:
+  - **`GET /articles/lookup`**: alle Produkte, inaktive eingeschlossen, je
+    Produkt `id`, `name`, `is_active`, `variant_count` (`$size` in MongoDB, die
+    Artikel gehen nicht über die Leitung) und die Kennzeichen der
+    Positionsformulare `has_material`, `has_printing`, `has_bottom_width`,
+    `has_bottom_fold`, `has_header`, `has_side_pocket`, `has_folds`, `has_flap`
+    (Vorgaben wie im Modell). Sortiert wie die Kundenauswahl
+    (`helpers/suche.sortierschluessel`, dorthin gezogen; bei gleichem Namen
+    die ID, also stabil); `q` im Namen, `limit`, `X-Total-Count`/`X-Truncated`
+    wie oben. Für die Produktliste (seit 2026-11-25, ohne die bisherigen
+    Antworten zu ändern): `skip` (kleiner 0 gilt als 0; `X-Truncated`, wenn
+    hinter `skip + limit` noch etwas liegt), `beschreibung=true` (je Zeile
+    zusätzlich `description`, Text oder leer) und `aktiv=true|false` (nur
+    aktive, Altbestand ohne Feld zählt als aktiv, bzw. nur stillgelegte;
+    `helpers/produkte.auswahl_filter`).
+  - **`GET /articles/variant-search?q=`**: die Nummernsuche von
+    `matchArticles` am Server – Artikel, deren `article_number_7` oder `name`
+    den Begriff enthält (Teilstring, ohne Groß-/Kleinschreibung, Sonderzeichen
+    als Text). Antwort `[{article: {id, name, is_active}, variants: [{id,
+    article_number_7, name, material, material_thickness, width, length}]}]`,
+    je Produkt nur die treffenden, nach Produktname und Nummer; `limit` zählt
+    Artikel (20, höchstens 100), `X-Total-Count` alle Treffer. Treffer im
+    Produkt**namen** bildet das Frontend aus dem Lookup.
+  - **`GET /articles/variants/{id}`**: `{article: <Zeile wie oben>, variant:
+    <voller Artikel>}`, 404 sonst.
+  - **Indizes** `articles_variants_id` und `articles_variants_article_number_7`
+    (nicht eindeutig, `helpers/indizes.FELD_INDIZES`, beim Start wie die
+    `id`-Indizes). Die Zufallsnummer und `vergeben_an` mit einer Nummer ohne
+    Buchstaben treffen sie gezielt (~1 ms); eine Nummer mit Buchstaben läuft
+    als Regex ohne Groß-/Kleinschreibung durch alle Schlüssel (~90 ms bei
+    100.000 Artikeln). Die Artikelsuche liest wegen `variants.name` ohne Index
+    die Sammlung (~75 ms) – ein Index auf den Namen machte sie langsamer.
+  - **Ein neuer Artikel wird angehängt, nicht das Array überschrieben**
+    (`artikel_verknuepfung.artikel_anhaengen`, für `auto_link_articles` und
+    `add-variant`): `$push` nur, solange kein Artikel den Fingerprint trägt
+    (`variants.property_hash: {$ne: …}`); sonst neu lesen und auf die
+    Dublette verknüpfen (Neuberechnung über `find_duplicate_variant`). Vorher
+    blieben von 12 gleichzeitigen Anlagen zum selben Produkt 2 übrig, und
+    Positionen zeigten auf Artikel, die es nicht gab. Eine mitgebrachte Nummer
+    prüft `add-variant` jetzt auch nach dem Schreiben.
+  - **`PUT /articles/{id}` ohne `variants`** lässt die Artikel unberührt (seit
+    2026-11-25; so speichert die Detailseite). **Mit `variants`** (auch `[]`)
+    wie bisher, aber nur auf den gelesenen Stand, sonst 409 „Das Produkt wurde
+    inzwischen geändert …“ ohne zu schreiben: ein mitgeschicktes `updated_at`
+    muss dem gespeicherten entsprechen (`add-variant`, Nummer ändern, Artikel
+    löschen und `PUT` setzen es; `auto_link_articles` nicht – dessen Artikel
+    sperrt die Verweisprüfung, sobald der Beleg steht), und das Update trägt
+    das ganze gelesene Array im Filter. `migrate-article-numbers` schreibt
+    weiter das ganze Array.
+  - **Gemessen** (1.000 × 100 Artikel): Lookup 35–47 ms, 274 KB; Suche
+    ~75 ms, ein einzelnes Zeichen („2“, 102.000 Treffer) ~0,5 s; Artikel per
+    ID 4–8 ms. Je Produkt bleiben Laden und Anlegen bis etwa 10.000 Artikel
+    unter 0,3 s (5.000: ~0,1 s; 20.000: 0,3–0,5 s; Grenze ist die
+    Dokumentgröße von 16 MB bei rund 25.000 Artikeln).
+  - Die Rechnungs-PDF lädt für die Übersetzung nur noch `id`/`translations`
+    der Produkte des Belegs (vorher bis zu 1.000 volle Produkte).
+  - `tests/test_produktauswahl.py` (Felder, Sortierung, Kappung, Routen,
+    Suche, Indizes, Rechte, gleichzeitige Anlagen über `add-variant` und
+    Angebot), `tests/test_id_index.py` (Indexliste).
+  - **Im Frontend lädt keine Seite mehr `GET /articles`** (die Produktliste
+    seit 2026-11-25, siehe unten). Bausteine:
+    - **`shared/useProduktAuswahl(apiClient, toast, { aktiv })`** lädt den
+      Lookup (Ladefehler über `ladefehler`, `aktiv: show` für Dialoge) und
+      liefert `{ produkte, laedt, neuLaden, mitArtikeln, ladeFuer,
+      laedtArtikel }`. `mitArtikeln(id)` lädt das **gewählte** Produkt einmal
+      (`GET /articles/{id}`, gleichzeitige Aufrufe teilen sich den Abruf) und
+      legt es an seine Stelle in `produkte` – wer `articles.find(...).variants`
+      liest, findet die Artikel eines gewählten Produkts also wie früher; ein
+      ungewähltes trägt nur `variant_count`. `ladeFuer(ids)` tut das für
+      mehrere, entdoppelt. Ein 404 (gelöschtes Produkt) bleibt still und wird
+      nicht erneut gefragt, andere Fehler melden sich und dürfen später neu
+      laden. `laedtArtikel(id)` treibt den Ladezustand im Artikel-Feld
+      („Artikel werden geladen…“ statt „Keine Artikel“). `neuLaden` holt auch
+      die schon geladenen Produkte neu (nach „Position hinzufügen“).
+    - Die Positionsformulare (`InquiryPositionForm`,
+      `purchase-inquiries/InquiryPositionCard`) rufen `mitArtikeln` selbst in
+      einem Effekt auf `position.article_id` – beim Wählen, beim Öffnen eines
+      bestehenden Belegs, nach Duplizieren und Import. Das ändert nur
+      `articles`, nie eine Position; der Varianten-Effekt in `useQuoteForm`
+      (§5.1b) bleibt still.
+    - **`shared/useArtikelSuche(apiClient, begriff, { toast })`** fragt
+      `GET /articles/variant-search` **ab 2 Zeichen**, entprellt (275 ms),
+      verwirft veraltete Antworten, ist beim Leeren sofort leer und meldet
+      die Kappung als `gekappt` (das Feld sagt „Weitere Artikel gefunden“;
+      `seitenweise: true` hält den allgemeinen Hinweis von `apiClient` fern).
+      Gefragt wird nur, solange die Vorschlagsliste offen ist.
+    - **`shared/articleSearch.sucheProdukte(produkte, begriff, treffer)`**
+      verbindet Namenstreffer aus der Auswahl mit den Artikeltreffern des
+      Servers zu `[{ article, variants }]`; ein Treffer eines Produkts, das
+      nicht in der (per `waehlbareProdukte` gefilterten) Auswahl steht,
+      fällt heraus. `matchArticles` gibt es seit 2026-11-25 nicht mehr.
+    - Ein Klick auf einen Artikeltreffer lädt den vollen Artikel über
+      `utils/produktAuswahl.ladeArtikel` (`GET /articles/variants/{id}`,
+      `{ article, variant }`, 404 → `null`) und setzt Produkt und Artikel
+      samt Spezifikation in einem Patch. Ebenso über `ladeArtikel`:
+      Lagerware im Angebot (`?stock_article=`, Picker), Nachbestellen
+      (Einkaufsanfrage und Lagerbestand), die Artikelnummern im Bestellimport
+      der Verkaufsanfrage (je `variant_id` einmal, parallel).
+    - Detailseiten (Angebot, AB, Einkaufsanfrage) und die Einstellungen
+      (Produkt-Templates, Geschäftsregeln) brauchen nur Namen und Kennzeichen
+      und nehmen die schlanke Liste; Buchhaltung und Bestell-Detailseite
+      luden die Produkte, ohne sie zu lesen – gestrichen.
+    - `tests/test_keine_volle_produktliste.py` meldet jedes
+      `apiClient.get('/articles')` ohne Parameter unter `frontend/src`,
+      **ohne Ausnahme** (seit 2026-11-25). Vitest neben dem Code
+      (`useProduktAuswahl`, `useArtikelSuche`, `articleSearch`,
+      `produktAuswahl`, die Formulare und Dialoge) und
+      `components/produktauswahlSeiten.test.jsx` (je Seite: Lookup, nie
+      `/articles`).
+    - Gemessen im Browser mit 1.000 × 100 Artikeln: größte Antwort der
+      Formulare ist der Lookup (270 KB, ~30 ms), ein gewähltes Produkt mit
+      100 Artikeln 53 KB, eine Suche ~3 KB; die volle Liste waren 53 MB.
+  - **Die Produktliste blättert** (seit 2026-11-25, §5.1a). Vorher lud
+    Stammdaten → Produkte `GET /articles` – alle Produkte samt aller Artikel
+    (gemessen 66 MB, 2,5 s) – und suchte im Browser. Jetzt je Seite 50
+    Zeilen über `GET /articles/lookup?skip=&limit=50&beschreibung=true&aktiv=true`
+    (~22 KB, 30–40 ms, auch die letzte Seite; Suche ~15 ms) und die
+    Nummernsuche über `variant-search`. Blättern, URL, Entprellung, veraltete
+    Antworten und Auswahl teilen sich Kunden- und Produktliste in
+    **`shared/useSeitenListe`** (`useKundenliste` liegt seitdem darauf, ihre
+    Tests unverändert). Tests: `tests/test_produktliste.py` (Seiten ohne
+    Überlappung auch bei gleichen Namen, Kopfzeilen mit `skip`, negativer
+    `skip`, `beschreibung`, `aktiv`), `ArticlesPage.test.js`,
+    `shared/useSeitenListe.test.jsx`.
+  - **Wie groß sind die Produkte?** `python -m scripts.pruefe_produktgroessen`
+    (liest nur): Zahl der Produkte und Artikel, Gesamtgröße, die 20 größten
+    (`$bsonSize`, in MongoDB gerechnet), Warnzeilen mit `!` ab
+    `--warn-artikel` (5.000) Artikeln oder `--warn-mb` (8) MB je Produkt, ab
+    12 MB eine Zeile mit `!!` (nahe an den 16 MB je Datensatz). Exit-Code 1
+    mit Warnung. `tests/test_pruefe_produktgroessen.py`; Ablauf in
+    `deploy/README-Server.md`, Abschnitt 8b.
+- **Rechnungsdatum und Fälligkeit sind ebenfalls Daten** (seit 2026-11-10).
+  Mahnwesen (Arbeitsliste, Zusammenfassung, Mahnlauf) und die Dashboard-Kachel
+  filtern `due_date` per `$lt` gegen ein datetime; MongoDB vergleicht Text nie
+  mit einem Datum. Die automatische Rechnung beim Warenausgang schrieb
+  `invoice_date`, `due_date` und `updated_at` als Text und erschien deshalb
+  **nie** im Mahnwesen. Sie schreibt jetzt datetime; `PUT /invoices/{id}`
+  speichert `invoice_date`, `due_date` und `ordered_date` aus dem Rumpf als
+  datetime in UTC (`invoices.rechnungsdaten_als_datum`, dieselbe Lesart wie das
+  Modell; Unlesbares ist schon in `validiere_gegen` ein 422, ein leeres
+  `ordered_date` wird `None`). `POST /invoices` liest ein leeres
+  `ordered_date`/`due_date` ebenfalls als `None` (`InvoiceCreate._leeres_datum`;
+  vorher 422 für jede neue Rechnung ohne „Bestellt am“, das Formular schickte
+  `""`). Die Zahlungs-, Storno-, Vorkasse- und
+  Schlussrechnungswege schreiben `updated_at` ebenfalls als datetime. Der
+  Sucher in `test_beleg_datum.py` prüft `invoice_date`/`due_date`/`updated_at`
+  an jeder `db.invoices.insert_one`. Altbestand: `python -m
+  scripts.migrate_rechnungsdaten` (Probelauf, `--apply`, idempotent, je Feld
+  nur solange derselbe Text steht); das Protokoll nennt die Rechnungen, die
+  danach **zum ersten Mal im Mahnwesen** stehen. `tests/test_rechnungsdaten.py`.
+  Die Dashboard-Kachel „Überfällig“ zählt über denselben
+  `invoices._ueberfaellig_filter` wie das Mahnwesen (vorher nur `sent`: eine
+  gemahnte Rechnung fehlte, der Storno-Beleg zählte mit).
 - **Ein kaputter Beleg reißt keine Übersicht mehr mit** (seit 2026-09-25,
   AUDIT.md #76). Die Listen von Verkaufs- und Einkaufsanfragen bauen ihre
   Modelle über `helpers.lesbare(…)`: ein unlesbares Dokument fällt heraus und
@@ -4053,6 +5837,36 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   gedruckte Pickliste.
 - Frontend: `shared/JahrFilter.jsx` schickt das Jahr an den **Server**. Ein
   Filter über die geladene Liste hülfe genau dort nicht, wo er gebraucht wird.
+- **Die Kundenliste blättert** (seit 2026-11-24). Vorher lud sie
+  `GET /customers` ganz (höchstens 2.000, neueste zuerst), zeigte Karten und
+  suchte im Browser; ab dem 2.001. Kunden fehlten die ältesten, und die Karten
+  lasen Felder, die es am Kunden nicht gibt (`city`, `email`, `phone`, §5.1a).
+  Jetzt eine Tabelle zu 50 je Seite (`components/customers/`:
+  `useKundenliste`, `KundenTabelle`, `kundenAnzeige`), Seite und Suche in der
+  URL (`?seite=3&q=…`, per `replace`; ein Begriff, der von außen in die URL
+  kommt, etwa über „Kunden“ in der Navigation, geht ins Suchfeld), Suche
+  300 ms entprellt, veraltete
+  Antworten verworfen, eine Seite hinter dem Ende fällt auf die letzte zurück,
+  die Löschauswahl gilt nur für die sichtbare Seite. `GET /customers` hat
+  dafür:
+  - `sortierung=name`: Anzeigename A–Z (Firma, sonst „Nachname Vorname“;
+    eine Firma aus Leerzeichen zählt als leer), in einer Aggregation mit
+    `NAMENS_KOLLATION` (`de`, Stärke 1: „Ärmel“ bei A, ohne Groß/Klein),
+    ohne Namen unten, Gleichstand über Kundennummer und `id`. Die Kollation
+    braucht kein Recht über `readWrite` (`wawi_app`, §8). Vorgabe bleibt
+    `neueste`, jetzt mit `id` als Gleichstandsbrecher; anderes 422.
+  - `q` über `KUNDENSUCHE_FELDER` (Nummer, Namen, PLZ und Ort der
+    Rechnungsanschrift, beide Stammadressen, `contacts.email`); jedes Wort
+    muss vorkommen („müller dortmund“), jedes einzeln durch `suchmuster`.
+  - `skip < 0` gilt als 0, auch für `X-Truncated`.
+
+  **Kein Kappungshinweis für eine Seite:** der Server sendet `X-Truncated`
+  weiter (es liegt ja noch etwas dahinter); die Liste ruft mit
+  `seitenweise: true` im axios-Config, und `apiClient.meldeKappung`
+  übergeht solche Antworten, ohne den Pfad als gemeldet zu verbuchen.
+  Gemessen mit 10.000 Kunden: eine Seite nach Name 65–150 ms, eine Suche
+  90–140 ms. Tests: `tests/test_kundenliste.py`,
+  `CustomersPage.test.jsx`, `utils/apiClient.test.js`.
 
 ### 5.11 Nutzerbezug an Belegen
 
@@ -4065,6 +5879,60 @@ AUDIT.md #35). Die Regeln stehen in `routes/helpers/nutzer.py`:
 | in der Anzeige | der Name, aufgelöst beim Lesen über `mit_namen(db, dokumente)` |
 | in einem **Freitext** („abgespalten durch …") | `nutzer_label(current_user)`, also der Name |
 
+- **Verkäufer ≠ Anleger** (seit 2026-11-26, `routes/helpers/verkaeufer.py`).
+  `created_by` bleibt der Anleger (Historie, Auskunft, `mit_namen`); wer
+  verkauft, steht in `seller_id` an `sales_quotes` und `order_confirmations`,
+  der Name kommt beim Lesen als `seller_name` daneben (nie gespeichert,
+  gesperrt im `PUT`).
+
+  | Weg | Verkäufer |
+  |---|---|
+  | Verkaufsanfrage → Angebot | Anleger der Verkaufsanfrage |
+  | Einkaufsanfrage → Angebot | Anleger der Verkaufsanfrage dahinter (`sales_inquiry_id`), ohne sie der Umwandelnde |
+  | Direktanlage `POST /sales-quotes` | `seller_id` aus dem Rumpf (geprüft), sonst der Anlegende |
+  | Duplizieren, „Als Kopie neu bestellen“ | der Kopierende (das Formular belegt den angemeldeten Nutzer vor) |
+  | Sammelangebot | gemeinsamer Verkäufer der Quellen, sonst der Zusammenführende |
+  | Schatten-Angebot der Schnellanlage | der Anlegende |
+  | AB (alle drei Wege) | Verkäufer des Angebots, ohne Angebot der Anlegende |
+
+  - **Bestand ohne Feld wird nicht migriert.** Beim Lesen gilt dieselbe
+    Regel rückwärts: Feld, sonst Anleger der Verkaufsanfrage (`inquiry_id`
+    roh in der DB bzw. `purchase_inquiry_id → sales_inquiry_id`), sonst
+    `created_by`; bei der AB über `sales_quote_id`. `mit_verkaeufer` füllt
+    Liste und Detail in festen Zugriffen (EA, VA, Namen; bei der AB dazu die
+    Angebote), nicht je Beleg. Erst ein bewusstes Ändern schreibt:
+    `verkaeufer_im_update` lässt einen unveränderten (auch nur abgeleiteten)
+    Wert aus dem `PUT` fallen.
+  - **Ändern:** am Angebot (Detailseite, `can_edit_sales`); ein neuer Wert
+    muss ein vorhandener, aktiver, nicht pseudonymisierter Nutzer sein
+    (`pruefe_verkaeufer`, sonst 422, ID über `optional_id`). An der AB nur
+    Anzeige (`seller_id` gesperrt). Die Auswahl lädt seit 2026-11-26 die
+    schlanke Liste `GET /users/lookup` (siehe unten) – jeder mit
+    Bearbeitungsrecht sieht alle aktiven Kollegen; vorher `GET /users`
+    (Admin), ohne Liste nur der bisherige und der angemeldete Nutzer.
+  - **Die schlanke Mitarbeiterliste** `GET /users/lookup` (seit 2026-11-26,
+    `auth.mitarbeiter_nachschlagen`, jeder Angemeldete): je Zugang `id`,
+    `first_name`, `last_name`, `is_active` und `kuerzel` nach
+    `utils/format.vertreter_kuerzel`.
+    - **Keine E-Mail-Adresse.** Ohne Vornamen fällt die Regel weiter auf die
+      ersten drei Zeichen vor dem „@“ zurück – der Server bildet das Kürzel
+      und gibt nur das Kürzel heraus. Diese drei Zeichen standen schon immer
+      auf dem gedruckten Laufzettel und in der Liste der Admins; ein Kürzel
+      ohne Namen ist sonst „–“ für alle außer dem Admin.
+    - Deaktivierte stehen drin (`is_active: false`, Kürzel ja – sie stehen
+      an alten Belegen), als Verkäufer wählbar sind sie nicht.
+    - **Pseudonymisierte fehlen** (§5.12a): ihr Name ist nur noch
+      „Geloeschter Nutzer“, im Ersteller-Filter stand er dutzendfach. Am alten
+      Beleg steht „–“; den Platzhalter liefert dort weiter `mit_namen`.
+    - Frontend: `shared/useMitarbeiterAuswahl` (alle fünf Übersichten,
+      `VerkaeuferFeld.useMitarbeiter`). Mitarbeiterverwaltung und Profilseite
+      bleiben bei `GET /users` bzw. `GET /users/{id}`.
+  - Am Beleg steht die gefundene ID auch dann, wenn die Person inzwischen
+    deaktiviert ist – das ist, wer verkauft hat. Das PDF fällt nur bei einem
+    pseudonymisierten Zugang auf die Firmendaten zurück.
+  - Auskunft: `seller_id` in `auskunft.MITARBEITER` (Angebote, ABs) und in
+    `NUR_BELEGKOPF`; beim Pseudonymisieren bleibt die ID wie `created_by`.
+  - `tests/test_verkaeufer_am_angebot.py`, Vitest `sales/verkaeufer.test.jsx`.
 - **Auch im Lager** (seit 2026-09-25, AUDIT.md #141): `packing_items.created_by`,
   `stock_movements[].user` und `order_confirmations.items[].stock_picks[].picked_by`
   tragen die ID. Bis dahin schrieben Abspalten, Auslagern, Zugangsbuchung und
@@ -4310,12 +6178,34 @@ ein gültiges Ergebnis und kein Fehler.
 | `GET /order-confirmations/{id}/running-sheet` | dito, Modul `sales` |
 | `GET /invoices/{id}/running-sheet` | dito, Modul `accounting` |
 | `shared/LaufzettelKarte.jsx` | die aufklappbare Karte auf allen dreien |
+| `GET /packing-items/{id}/running-sheet/pdf` | das **PDF** zur Picklisten-Position, Modul `logistics` (seit 2026-11-11) |
 
 > **Je Fachrouter ein eigener Endpunkt**, nicht der vorhandene unter
 > `/running-sheets/`. Der hängt am Modul `sales`; wer nur Einkauf darf, sähe auf
 > der Bestellseite sonst ein 403 statt des Laufzettels. Dieselbe Überlegung wie
 > beim Versandprotokoll (§5.9a). Die Karte hat aus demselben Grund **keinen
 > PDF-Knopf** — der Laufzettel-Druck liegt in `sales`.
+>
+> **Die Pickliste druckt ihn selbst** (seit 2026-11-11). Ihr Knopf
+> „Laufzettel“ öffnete vorher `/running-sheets/…/pdf` aus `sales`: ohne
+> Laufzettel zum Angebot stand im neuen Tab rohes JSON („Running sheet not
+> found for this quote“), und wer nur Logistik darf, bekam ein 403.
+> - `GET /packing-items` trägt je Position `has_running_sheet`, beim Lesen
+>   abgeleitet: zuerst über das Angebot (`quote_id`), sonst über eine
+>   `running_sheet_id`, die es noch gibt. Ein später angelegter Laufzettel
+>   zählt sofort. Regel einmal in `helpers/laufzettel` (`laufzettel_der_positionen`
+>   für alle Positionen in zwei Zugriffen, `laufzettel_der_position` für den
+>   Abruf).
+> - `GET /packing-items/{id}/running-sheet/pdf` (Router `logistics`) baut das
+>   PDF über `helpers/laufzettel_pdf.laufzettel_pdf_html` – denselben Weg wie
+>   `sales.py`, der Helfer liegt deshalb dort statt in `sales.py` – und
+>   antwortet `inline`; ohne Laufzettel 404 „Zu dieser Position gibt es keinen
+>   Laufzettel.“
+> - `logistics/PacklistTab`: mit Laufzettel der Knopf wie bisher
+>   (`laufzettel-btn-{id}`), ohne ihn ausgegraut „Kein Laufzettel“
+>   (`laufzettel-fehlt-{id}`); ohne Vorgang kein Knopf. Fehlt das Feld (ältere
+>   Antwort), gilt er als aktiv.
+> - Tests: `tests/test_pickliste_laufzettel.py`, `logistics/PacklistTab.test.jsx`.
 
 **Neutrale Etiketten sind ein Kennzeichen, kein Text.** `neutral_labels` am
 Laufzettel trägt die Aussage, das Freitextfeld `labels` bleibt für alles
@@ -4359,6 +6249,28 @@ der Mail.
 - Übergeben werden sie als **Parameter** (`laufzettel_hinweise`), nicht über das
   `order`-dict: ein Feld im Beleg lüde dazu ein, sie versehentlich
   mitzuschreiben, und damit wäre die Ableitung wieder eine Kopie.
+
+**Kundenreferenz** (seit 2026-11-26). Die Bestell- oder Vorgangsnummer des
+Kunden stand vorher nur am Laufzettel, der erst nach der Freigabe entsteht;
+„Ihre Anfrage“ im Angebots-PDF blieb fast immer „–“. Heute trägt sie schon
+die Anfrage:
+
+| Schritt | Verhalten |
+|---|---|
+| Verkaufsanfrage, Angebot | Feld `customer_reference` (`models/sales.Kundenreferenz`: gekürzt, höchstens 200 Zeichen, leer = `None`); Eingabe „Kundenreferenz“ (`shared/KundenreferenzFeld`, `data-testid` `inquiry-customer-reference` / `quote-customer-reference`) im Anfrageformular, in „Neues Angebot“ und im Bearbeiten der Angebots-Detailseite; die Anfrage-Detailseite zeigt sie, geändert wird über „Bearbeiten“ (Formular) |
+| `PUT` | ein Rumpf ohne das Feld lässt es stehen (VA über `model_fields_set`, Angebot über `filter_update`), `""` entfernt es |
+| VA → Angebot | übernommen |
+| VA → EA → Angebot | die EA trägt sie nicht; `convert-to-quote` liest sie aus der Verkaufsanfrage. Nie in Mail oder PDF an den Lieferanten |
+| Duplizieren, „Als Kopie neu bestellen“ | **nicht** übernommen – neuer Vorgang |
+| Sammelangebot | die Referenzen der Quellen, jede einmal, mit „ / “ (`sales._sammelreferenz`) |
+| Angebots-PDF | Angebot vor Laufzettel (`angebot_pdf.angebot_pdf_kontext`) |
+| Laufzettel | Vorbelegung aus dem Angebot, nur in ein leeres Feld – im Dialog und in `POST /running-sheets` |
+| AB-PDF „Referenz“ | Laufzettel vor Angebot (`helpers/ab_pdf._referenz_des_angebots`) |
+| Rechnung (beide Vorbelegungen, automatische Rechnung), Lieferschein | Laufzettel, sonst Angebot (seit 2026-11-26) – `helpers/laufzettel.kundenreferenz(db, laufzettel, *belege)`, die eine Stelle, auch für das AB-PDF; die Rechnung speichert den Wert als `internal_reference` (über `rechnungsangaben(…, referenz=…)`) |
+| Suche | Übersichten von Anfragen und Angeboten suchen auch darin |
+| Auskunft / Löschen | steht in der Kundenauskunft; das Pseudonymisieren lässt sie am Beleg wie `notes` – sie ist gedruckter Belegtext |
+
+`tests/test_kundenreferenz.py`, `frontend/src/components/sales/kundenreferenz.test.jsx`.
 
 **Was der Laufzettel aus dem Kundenstamm zieht** (Vorbelegung, nur in leere
 Felder — gefüllte bleiben stehen):
@@ -4417,7 +6329,7 @@ escaped nur.
 
 | Feld | Quelle |
 |---|---|
-| Betreuer | Initialen des Anlegenden (`created_by` → `users`, Vor- und Nachname; Altbestand über die E-Mail-Adresse), ohne Namen leer |
+| Betreuer | Kürzel des **wirksamen Verkäufers des Angebots** (seit 2026-11-26, `helpers/verkaeufer.verkaeufer_des_angebots`, §5.11 – dieselbe Leseregel wie Liste und Angebots-PDF), abgeleitet beim Drucken, nichts am Laufzettel gespeichert; ohne auflösbares Angebot oder Verkäufer (Altbestand, pseudonymisierter Zugang) wie bisher des Anlegenden (`created_by` → `users`; Altbestand über die E-Mail-Adresse). Beide Druckwege (Verkauf, Pickliste) gehen über `laufzettel_pdf_kontext`. Regel wie die Spalte „Vertreter“ (`utils/format.vertreter_kuerzel`, §5.1a): „Torben Andreas“ → „TOA“, nur Vorname → drei Buchstaben, ohne Vornamen drei Zeichen vor dem „@“, sonst leer. Bis 2026-11-25 „TA“ aus je einem Buchstaben |
 | Kunde, Land, Ansprechpartner, Referenz Kunde | `customer_name`, `country`, `contact_person`, `customer_reference` |
 | Datum | `date` des Laufzettels als deutscher Kalendertag, `TT.MM.JJ` |
 | Kunden-Nr | Laufzettel, sonst Kunde; Umbruch nach dem Bindestrich |
@@ -4480,12 +6392,12 @@ Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
 
 | Ton | Farbe | Status |
 |---|---|---|
-| entwurf | grau | Entwurf |
-| offen | gelb | Offen (`pending` heißt **überall** „Offen"), In Prüfung |
+| entwurf | grau | Entwurf (`draft` und `pending` — `pending` heißt **überall** „Entwurf") |
+| offen | gelb | In Prüfung |
 | unterwegs | blau | Versendet, Im Einkauf, Angeboten |
 | zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
 | bestellt | petrol | Bestellt |
-| geliefert | lila | Geliefert, Teilgeliefert |
+| geliefert | lila | Angeliefert (Bestellung `delivered`), Teilgeliefert |
 | erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
 | zusammengefuehrt | orange | Zusammengeführt |
 | abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
@@ -4499,28 +6411,58 @@ Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
 Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
 Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
 
-**Der Vorgangsstand ist seit 2026-10-13 die Pille** in jeder Liste und auf
-jeder Detailseite von Verkaufsanfrage, Angebot, AB, Einkaufsanfrage und
-Bestellung sowie im Projektfenster; der Belegstatus steht klein darunter
-(`shared/BelegStatus.jsx`). Jeder Beleg behält seinen **eigenen** Status; der
-Stand sagt, wie weit der ganze Vorgang unter der Projektnummer ist:
+**Eine Pille je Beleg** (seit 2026-12-01) in jeder Liste und auf jeder
+Detailseite von Verkaufsanfrage, Einkaufsanfrage, Angebot, Bestellung und AB
+(`shared/BelegStatusFeld.jsx`, keine Zeile mehr darunter). Der **vorderste**
+Beleg eines Vorgangs zeigt seinen eigenen Status, die Belege davor zeigen,
+wohin der Vorgang weitergegangen ist. Gespeicherte Status und Statuswechsel
+ändern sich dadurch nicht, nur die Anzeige:
 
-`angefragt` → `im_einkauf` → `angebot_in_arbeit` → angeboten → freigegeben →
-bestellt → teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu
-abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
-`vorgang.STUFEN` ist die Treppe, das Frontend sortiert danach.
+| Beleg | solange er der vorderste ist | sobald es weitergeht |
+|---|---|---|
+| Verkaufsanfrage | Entwurf | Im Einkauf → Im Angebot → In Bestellung → … |
+| Einkaufsanfrage | Entwurf, Versendet | Im Angebot → In Bestellung → … |
+| Angebot | Entwurf, Versendet, Freigegeben | In Bestellung → … |
+| Bestellung | Entwurf, Bestellt | Teilgeliefert/Geliefert → … |
+| AB | Entwurf, Versendet, Bestätigt | Teilgeliefert/Geliefert → … |
 
-- **Beide Entwurfsstufen heißen „Entwurf“** (`angefragt` und
-  `angebot_in_arbeit`, gelb; seit 2026-10-13, vorher „Angefragt“ und
-  „Angebot in Arbeit“): noch nichts ist beim Kunden. Welcher Beleg im
-  Entwurf steht, sagt die Zeile unter der Pille; sortiert wird über den
-  Schlüssel, die Stufen bleiben getrennt.
-- **Vorne entscheiden die Angebote.** Ein aktives Angebot `sent` ist
-  „angeboten“, auch neben einem Entwurf; nur Entwürfe sind
-  `angebot_in_arbeit`; sind alle raus, bleibt es „abgelehnt“/„zusammengeführt“.
-- **Der Einkauf zählt nur ohne jedes Angebot:** „Im Einkauf“, sobald eine
-  Einkaufsanfrage `sent`, `quoted` oder `ordered` ist
-  (`vorgang.EINKAUF_UNTERWEGS`); `draft`/`pending` bleiben `angefragt`.
+„…“ = Teilgeliefert/Geliefert → Berechnet/Überfällig → Bezahlt. Die Stufen
+(`vorgang.STUFEN`, Reihenfolge = Treppe): `angefragt` („Entwurf“, grau) →
+`im_einkauf` (gelb) → `im_angebot` (blau) → `in_bestellung` (petrol) →
+teilgeliefert/geliefert → berechnet/überfällig → bezahlt, dazu abgelehnt und
+zusammengeführt.
+
+- **Die Regel steht einmal:** `belegStatus.belegAnzeige(belegart, status, stufe)`.
+  Ein eigener Endstand (abgelehnt, storniert, zusammengeführt) gewinnt immer.
+  Sonst zeigt die Pille die Stufe, wenn deren Ebene (`STUFEN_EBENE`) über dem
+  Rang der Belegart liegt (`BELEGART_RANG`: Anfrage 0, Einkaufsanfrage 1,
+  Angebot 2, Bestellung und AB 3), sonst den eigenen Status. Ohne Status
+  (Projektfenster) die Stufe. Zeigt sie die Stufe, nennt der Tooltip den
+  eigenen Status.
+- **`pending` heißt überall „Entwurf“** (grau, `STATUS.pending`): es kommt
+  nur bei Einkaufsanfrage, Bestellung und AB vor und heißt dort „angelegt,
+  noch nicht raus“ – dasselbe wie `draft`. Pille, Auswahlfelder, Suche,
+  Kundenverlauf und Produkthistorie sagen dasselbe Wort.
+- **Bestellstatus `delivered` heißt „Angeliefert“**: die Ware ist vom
+  Lieferanten bei uns (`purchase._persist_items`). „Geliefert“ ist nur noch
+  die Vorgangsstufe `geliefert` – die Ware ist beim Kunden.
+- Die Status-Auswahlfelder von Einkaufsanfrage und Bestellung ziehen ihre
+  Wörter über `statusOptionen(...)` aus `belegStatus.js`.
+- **Ab wann eine Stufe gilt:** `in_bestellung`, sobald es eine Bestellung gibt,
+  die nicht storniert ist, **auch ein Entwurf** (eine zusammengeführte mit dem
+  Status ihrer Sammelbestellung). `im_angebot`, sobald es ein aktives Angebot
+  (auch ein Entwurf) oder eine AB gibt. Sind alle Angebote raus, bleibt es
+  „abgelehnt“/„zusammengeführt“, auch neben einer laufenden Einkaufsanfrage.
+  `im_einkauf`, sobald es eine nicht stornierte Einkaufsanfrage gibt, **auch
+  `draft`/`pending`**. Sonst `angefragt`.
+- **Filter und Sortierung gehen über das Wort der Pille.** Die Statusfilter der
+  fünf Übersichten bieten „Alle“ plus die Wörter an, die in der geladenen
+  Liste vorkommen (`anzeigeOptionen`); ein gewählter Wert, der nach dem
+  Neuladen fehlt, bleibt als Option stehen. `statusSortwert(vorgaenge, beleg,
+  belegart)` sortiert erst die eigenen Status (Reihenfolge von `STATUS`), dann
+  die Stufen (Treppe), am Ende die Endstände; ohne Pille unten.
+  Die Vorgänge holt je Übersicht **ein** `useVorgaenge` für die ungefilterte
+  Liste (bei den Einkaufsanfragen in `usePurchaseInquiries`).
 
 - **Berechnet, nie gespeichert** (`routes/helpers/vorgang.vorgangsstand`,
   `GET /api/vorgaenge?projekte=…`). Den Stand in jeden Beleg zu schreiben hieße,
@@ -4533,9 +6475,9 @@ abgelehnt und zusammengeführt. Die Reihenfolge der Schlüssel in
   Einkaufsanfrage und Schnellanlage samt Nachbestellen vergeben sie selbst
   (§5.3, „Projektnummer im Einkauf“). Vorher fehlte dort der Vorgangsstand,
   und die Statuspille zeigte nur den Belegstatus.
-- **Woraus:** Anfragen und Angebot über `project_number`; bestellt heißt eine
-  Bestellung in `ordered`/`delivered`/`completed` (eine zusammengeführte zählt
-  mit dem Status ihrer Sammelbestellung); geliefert über die
+- **Woraus:** Anfragen, Angebote, Bestellungen und AB über `project_number`
+  (eine zusammengeführte Bestellung zählt mit dem Status ihrer
+  Sammelbestellung); geliefert über die
   Verpackungspositionen der AB und Bestellungen — Lagerware und leere Hüllen
   eines Splits zählen nicht; Rechnungen über `sales_quote_id`/`order_confirmation_id`,
   ohne Entwurf, Storno und Stornobeleg.
@@ -4557,10 +6499,13 @@ Falsches behauptet:
   gesperrt, sobald es irgendeine Bestellung gibt: die Sperre fragt die
   Bestellungen (`vorgang.hat_bestellung`), nicht mehr den Status.
 - **Eine AB zu einer bestellten Bestellung ist „Bestätigt"**
-  (`vorgang.ab_bestaetigen`), auch eine, die „Bestellt" übernimmt
-  (`adopt_orphan_confirmation`) — die blieb vorher „Entwurf" — und die der
+  (`vorgang.ab_bestaetigen`), auch eine, an die „Bestellt" die Bestellung
+  hängt (`ab_anhaengen`, §5.5e) — die blieb vorher „Entwurf" — und die der
   Schnellanlage, die „pending" anlegte. Aus `sent` heraus ebenfalls:
-  „Bestätigt" ist der weitere Stand (§5.9a).
+  „Bestätigt" ist der weitere Stand (§5.9a). Seit 2026-11-26 eine AB je
+  Angebot: „Bestätigt“, sobald die **erste** ihrer Bestellungen bestellt ist.
+  Der Vorgangsstand (je Projektnummer) und die Sperren (`hat_bestellung`)
+  fragen weiter die Bestellungen und bleiben unberührt.
 - Altbestand: `python -m scripts.repair_bestellstatus` (Probelauf ohne `--apply`).
 
 ### 5.15 Lieferschein-PDF
@@ -4668,8 +6613,9 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
 | `customer_article_number` „Kunden-Artikelnummer“ | Angebotsposition (`QuoteItem`, `SalesQuoteItemCreate`) | freier Text, höchstens 60 Zeichen, außen bereinigt, leer → `None` (`models/sales.kunden_artikelnummer`) |
 
 - `PUT /articles/{id}` setzt das ganze Produkt: die Oberfläche schickt das
-  geladene Produkt samt Feld mit (`useArticleDetail`), wer die API direkt
-  ruft, ebenfalls – sonst ist die Warennummer danach leer.
+  geladene Produkt samt Feld mit (`useArticleDetail`, ohne die Artikel), wer
+  die API direkt ruft, ebenfalls – sonst ist die Warennummer danach leer. Nur
+  ein fehlendes `variants` heißt „Artikel unberührt“ (§5.10).
 - Die Kunden-Artikelnummer läuft mit der Position durch:
   `build_quote_item` (`_QUOTE_ITEM_COPIED_FIELDS`), `convert-to-confirmation`
   und `resolve_confirmation_items` kopieren die Angebotsposition ganz,
@@ -4688,6 +6634,77 @@ die Lieferscheinliste (`DeliveryNoteTab`) zeigt es weiter.
   Seit 2026-10-20 läuft sie aber bis zur **Rechnungsposition** mit
   (beide Vorbelegungen und die automatische Rechnung), denn die Gutschrift
   druckt sie als „Ihre Art.-Nr.“ (§5.6d).
+
+**Gemerkt je Kunde und Artikel** (seit 2026-11-11, mit dem Betreiber
+abgestimmt). Vorher stand die Nummer nur an der einzelnen Position und war bei
+jedem neuen Angebot desselben Kunden neu einzutippen; auf dem Hauptweg
+(Einkaufsanfrage → Angebot) gab es beim Anlegen nicht einmal ein Feld. Jetzt
+merkt sich das System die zuletzt gespeicherte Nummer je
+`(customer_id, article_id, variant_id)` in `customer_article_numbers` – ohne
+Pflegemaske, ohne eigenen Endpunkt. Regeln einmal in
+`routes/helpers/kundenartikel.py`:
+
+- **Ergänzt** (`ergaenze_kunden_artikelnummern`) wird nur beim **Entstehen**
+  einer Angebotsposition, in Positionen ohne Nummer, ein Zugriff für alle:
+  `POST /sales-quotes` (Direktanlage, Duplizieren, Lagerware,
+  `copy-for-new-order`), `POST /sales-quotes/{id}/items`, Verkaufsanfrage →
+  Angebot, Einkaufsanfrage → Angebot, Sammelangebot (mitgebrachte Nummern
+  bleiben) und das Schatten-Angebot der Schnellanlage (`quick-create` mit
+  `create_sales_quote`; dann tragen Angebot, AB und Bestellung die Nummer).
+  Wo `_auto_link_articles` läuft, danach – erst dann steht die Variante.
+  **Nicht beim `PUT`**: wer die Nummer dort leert, will sie an diesem Beleg
+  nicht. **Einzige Ausnahme** (seit 2026-11-12,
+  `nummern_nach_artikelwechsel`): wechselt eine Position im `PUT` des
+  Angebots ihren Artikel, weil ihre Spezifikation geändert wurde (§5.1b),
+  gehört eine unverändert mitgeschickte Nummer zum alten Artikel – sie wird
+  durch die für den neuen gemerkte ersetzt, sonst geleert; eine im selben
+  Speichern geänderte gilt. Danach wird gemerkt, also für den neuen Artikel.
+- **Gemerkt** (`merke_kunden_artikelnummern`) wird auf denselben Wegen nach dem
+  Ergänzen und bei `PUT /sales-quotes/{id}` und `PUT /order-confirmations/{id}`
+  (dort wird sie oft nachgetragen; Kunde der AB, ohne `customer_id` der ihres
+  Angebots). Der letzte Stand gewinnt, geschrieben wird nur bei einer anderen
+  Nummer, eine leere löscht nichts. Nicht aus Rechnung, Gutschrift, Bestellung,
+  Anfrage. Fehler werden protokolliert, das Speichern des Belegs scheitert nie.
+- **Nur mit Variante** (Entscheidung des Betreibers): die Nummer gilt je
+  Artikel mit eigener Artikelnummer. Nie gemerkt oder ergänzt werden
+  Positionen ohne Variante (`variant_id` leer oder `None`), ohne echtes
+  Produkt (`article_id` leer oder `"unknown"`) und Belege ohne Kunden.
+  **Grund:** ohne Variante teilten sich alle Größen eines Produkts beim selben
+  Kunden eine Nummer, ein Beutel in anderer Größe bekäme still die Nummer des
+  ersten, und die stünde falsch auf Lieferschein und Gutschrift. Keine Nummer
+  ist der harmlose Fall, eine falsche nicht. Unique-Index
+  `customer_article_number_key` (`server.py`), eine gleichzeitige Erstanlage
+  wird zum Update. `updated_by` ist die Nutzer-ID (§5.11).
+- **Einkaufsanfrage → Angebot** verknüpft seit 2026-11-12 jede Position mit
+  dem Artikel ihrer Spezifikation (`auto_link_articles`, §5.1b), **vor** dem
+  Ergänzen. Auch eine Position aus einer direkten Einkaufsanfrage ohne
+  gewählten Artikel bekommt so einen, die gemerkte Nummer wird ergänzt und
+  eine dort nachgetragene gemerkt. Vorher blieb sie ohne Variante und damit
+  ohne Nummer. Ohne Variante bleiben nur Positionen ohne Produkt.
+- **Duplizieren mit Kundenwechsel** (`quote/form/kundenArtikelnummer.js`):
+  `positionFromQuoteItem` merkt sich die übernommene Nummer, beim Wechsel auf
+  einen anderen Kunden (`selectCustomer`, Schnellanlage eines Interessenten)
+  leert `ohneVorlagenNummern` die noch unveränderten; geänderte und danach
+  eingetippte bleiben. `handleSubmit` wendet dieselbe Regel noch einmal an.
+  Sonst merkte der Server die Nummer des alten Kunden für den neuen.
+- Im Formular steht unter dem Feld der Hinweis „Leer lassen: die zuletzt für
+  diesen Kunden und Artikel verwendete Nummer wird eingesetzt.“
+- Auskunft (`auskunft.KUNDE` über `customer_id`, `MITARBEITER` über
+  `updated_by`, nur Kopf), geht mit dem Kunden (`loeschen.GANZ_WEG`), Reset
+  leert sie. Ein gelöschtes Produkt lässt seine Einträge stehen (wie
+  Lagerware-Stammsätze), sie treffen dann nichts mehr.
+- Altbestand: `python -m scripts.migrate_kunden_artikelnummern` (Probelauf,
+  `--apply`, idempotent) füllt den Speicher aus Angeboten und ABs vor, je
+  Tripel die Nummer des jüngsten Belegs; Widersprüche werden gemeldet, ein
+  bestehender Eintrag bleibt. Positionen mit Nummer, aber ohne Produkt oder
+  Variante übernimmt es nicht und zählt sie am Ende.
+
+Tests: `tests/test_kunden_artikelnummer_merken.py` (Helfer gegen Attrappe und
+Wegwerf-Datenbank samt Wettlauf, ohne Variante weder Lesen noch Schreiben,
+alle Wege über die API samt Einkaufsanfrage ohne gewählten Artikel, Auskunft und
+Löschen, Sucher über die Wege), `tests/test_migrate_kunden_artikelnummern.py`,
+`sales/quote/form/kundenArtikelnummer.test.jsx`,
+`sales/quote/form/QuotePositionForm.test.jsx`.
 
 Tests: `tests/test_lieferschein_pdf.py` (Aufbau und Reihenfolge, Escaping,
 anonym, Fracht, Foliengewicht, Versandeinheiten, Zuordnung, Absender, beide
@@ -4778,17 +6795,21 @@ Bestätigung danach, 500 bei gescheitertem Schritt),
 `stock_articles` (Lagerware-Stammsätze, §5.5c) ·
 `number_counters` (laufende Belegnummern, §5.3) ·
 `sample_articles` · `sample_movements` ·
-`sales_inquiries` · `sales_quotes` · `order_confirmations` ·
+`sales_inquiries` · `sales_quotes` · `order_confirmations` (eine je Angebot, Bestellungen in `purchase_order_ids`/`order_numbers`, §5.5e) ·
 `purchase_inquiries` · `purchase_orders` · `production_plan` · `running_sheets` ·
-`decorated_articles` · `packing_items` · `registered_freight` · `delivery_notes` ·
+`decorated_articles` · `customer_article_numbers` (gemerkte Kunden-Artikelnummern, §5.15) ·
+`packing_items` · `registered_freight` · `delivery_notes` ·
 `invoices` · `incoming_invoices` · `credit_notes` · `dunning_processes` ·
 `dunning_runs` (Mahnlauf je Kunde, §5.6c) ·
 `commissions` · `commission_partners` · `sent_emails` (Versandprotokoll, §5.9a) ·
 `product_templates` ·
 `product_template_versions` · `field_library` · `product_settings` ·
 `company_settings` · `business_rules` · `note_templates` · `email_attachments` ·
+`mail_signaturen` (drei Firmensignaturen der Belegmails, §5.9c; ohne
+Personenbezug, überlebt den Reset) ·
 `transport_providers` · `customer_history` ·
 `demo_seed` (Marke des Demobestands, §5.16; der Reset leert sie mit) ·
+
 Ordner: `sales_folders`, `quote_folders`, `confirmation_folders`, `purchase_folders`, `order_folders`
 
 Ordner sind **user-privat**, sofern nicht `is_public: true`. Umbenennen und
@@ -4807,6 +6828,28 @@ Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
 - **Neue Ordnerart = ein weiterer Aufruf**, nie wieder vier Endpunkte von
   Hand. `tests/test_ordner_verwaltung.py` prüft Verhalten und Wächter für
   alle fünf und sucht nach handgeschriebenen Ordnerrouten.
+
+**Regel, Ausblenden und Sammelzuordnung** (seit 2026-12-02):
+- **Regel:** `regel_art` (`"status"` = Belegstatus, `"vorgang"` = Vorgangsstand,
+  §5.14) und `regel_werte` sagen, welche Belege der Ordner von selbst zeigt.
+  Ausgewertet wird **im Frontend beim Anzeigen**; von Hand gewählt
+  (`folder_id`) geht vor. Der Server speichert nur und prüft in
+  `folders.regel_normalisieren`: entdoppelt, höchstens 20 Werte, eine
+  Vorgangsstufe muss in `vorgang.STUFEN` stehen, ein Status ein schlichter
+  Schlüssel sein (sonst 422). Ohne Art oder ohne Werte gibt es keine Regel.
+- **Buchhaltungsstufen** (`vorgang.NUR_BUCHHALTUNG`) setzt nur, wer
+  `can_view_accounting` hat (sonst 403). Stehen sie schon am Ordner, darf
+  sie jeder Verwalter unverändert mitschicken.
+- **`ausblenden`** nimmt die Belege des Ordners aus der Hauptliste, ebenfalls
+  nur im Frontend.
+- Beim Ändern zählt für diese drei Felder „mitgeschickt“, auch `null`: so
+  lässt sich eine Regel entfernen. Die alten Felder übernehmen weiter nur
+  Werte ungleich `null`.
+- **Sammelzuordnung** `PUT /<ordner>/zuordnung` mit
+  `{beleg_ids: [1–500], folder_id | null}`, Antwort
+  `{verschoben, nicht_gefunden}`. Sichtbarer Ordner oder 404 wie bei der
+  Einzelzuordnung, `folder_name` nur wo die Art ihn führt. Die Route steht
+  **vor** `PUT /<ordner>/{folder_id}`; `tests/test_ordner_regel.py`.
 
 > **Wer eine Sammlung ergänzt, trägt sie an zwei Stellen ein.** Erstens in
 > `routes/helpers/auskunft.py` (Personenbezug, siehe unten), zweitens in
@@ -4835,6 +6878,13 @@ Löschen darf der Ersteller oder ein Admin (sonst 403, AUDIT.md #30).
 > `db.<name>.` im Code durch und schlägt sonst fehl. Ohne das wäre die
 > DSGVO-Auskunft (§5.12) genau so lange vollständig, bis jemand die nächste
 > Sammlung anlegt.
+
+> **Und in `routes/helpers/artikel_verweise.FUNDSTELLEN`**, wenn sie
+> `article_id`/`variant_id` trägt (am Dokument oder an Positionen) – sonst
+> lässt sich ein Artikel löschen, auf den sie zeigt (§5.1a). Ohne
+> Artikelbezug steht sie mit Grund in `OHNE_ARTIKELBEZUG` in
+> `tests/test_artikel_loeschen.py`; der Sucher dort geht alle Sammlungen im
+> Code durch (seit 2026-11-12).
 
 Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
 
@@ -4939,6 +6989,10 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     Position additiv `boxes` und `box_count`; `logistics/PacklistTab` zeigt
     sie unter der Zeile („10 × 1.000, 1 × 300 · 11 Boxen“,
     `packlist-boxes-{id}`).
+  - **Laufzettel je Position:** `GET /packing-items` trägt dazu
+    `has_running_sheet`; der Knopf „Laufzettel“ öffnet
+    `/packing-items/{id}/running-sheet/pdf` im Logistik-Router oder steht
+    ausgegraut da (§5.13, seit 2026-11-11).
   - Tests: `tests/test_pickliste_boxen.py` (Prüfung, Zuordnung gegen eine
     Attrappe, Vorlage, Sucher, API bis zum PDF-Text über PyPDF2),
     `tests/test_pdf_escaping.py::test_packliste`, `logistics/PacklistTab.test.jsx`.
@@ -4950,15 +7004,126 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   (`shared/EmailPreviewPanel`) genügt die Standardeinstellung.
 - **Keine Index-as-Key** in React-Listen — es wurde bereits systematisch bereinigt
   (composite Keys / `crypto.randomUUID()`-`_uid`).
+- **`<main>` ist positioniert** (seit 2026-12-01). Radix legt zu Checkbox,
+  Switch und Select ein unsichtbares Hilfsfeld mit `position: absolute` an.
+  Ohne positionierten Vorfahren hängt es an der ganzen Seite, verlängert sie,
+  und es stehen zwei Scrollbalken da (Seite und `<main>`); bei einem langen
+  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` im
+  Seitenrahmen (`components/AppLayout.jsx`, bis 2026-12-02 in `App.js`) und der
+  Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
+  einen eigenen Scroll-Kasten mit solchen Feldern baut (Dialog), macht ihn
+  `relative`.** Keine globale Regel auf `.overflow-y-auto`: die verschöbe die
+  `absolute` positionierten Auswahllisten. `components/AppLayout.test.jsx`,
+  `shared/DynamicFormRenderer.test.jsx`.
+- **Schmale Bildschirme** (seit 2026-12-02). Unter 768 px (Tailwinds `md`)
+  ist die Seitenleiste ein Overlay: beim Start geschlossen, geöffnet über den
+  Menüknopf links im Kopf (`menue-knopf`), geschlossen über X
+  (`sidebar-schliessen`), Escape, einen Klick daneben, einen Link oder jeden
+  Seitenwechsel. Der Kopf stellt dort das Suchfeld über die ganze Breite in
+  eine zweite Zeile, `<main>` hat `p-4` statt `p-6`. Ab 768 px bleibt alles
+  wie vorher, samt Einklappen. Vorher blieb die Leiste auf einem Handy offen
+  und belegte 256 von 390 px.
+  - **Eine Stelle entscheidet:** `hooks/useIstDesktop` (`matchMedia('(min-width:
+    768px)')`, ohne `matchMedia` Desktop). Der Seitenrahmen
+    (`components/AppLayout.jsx`) hält den Zustand und gibt `mobil` an
+    `Sidebar` und `Header` weiter.
+  - **Bewusst über JavaScript, nicht `hidden md:flex`:** App.css steht hinter
+    Tailwind (siehe unten) und überschreibt `.hidden`, `.flex`, `.p-4` …; eine
+    Variante wie `md:flex` verlöre gegen `.hidden`. Wer im Rahmen trotzdem
+    eine Breakpoint-Klasse setzt, nimmt als Grundwert keine Klasse aus App.css.
+  - Ein auf dem Desktop eingeklapptes Menü zeigt im Overlay trotzdem die Namen.
+    Nach X, Escape oder Klick daneben geht der Fokus zurück an den Menüknopf.
+  - **Die Seiten** (seit 2026-12-03): `<main>` schneidet seitlich ab
+    (`overflow-x-hidden`), deshalb folgen alle Übersichten und Detailseiten
+    einem Muster. Die Bausteine stehen einmal in `index.css`
+    (`@layer components`):
+    - `seitenkopf` – Kopfzeile aus Titel und Knöpfen. Schmal bricht sie um,
+      jeder Teil darf schrumpfen, lange Wörter im Titel brechen; der
+      Titelblock einer Detailseite (neben „Zurück“) trägt `min-w-0`.
+    - `knopfleiste` – Knopfgruppe oder Filterzeile, schmal umbrechend. Die
+      Ausrichtung steht am Element (`knopfleiste items-center`). Ein Suchfeld
+      mit `flex-1` bekommt `max-md:min-w-[14rem]`, sonst schrumpft es auf
+      das Symbol.
+    - `reiterleiste` – Reiter wischbar (`overflow-x-auto`, Reiter
+      `shrink-0 whitespace-nowrap`), auch ab 768 px.
+    - **Jede Tabelle** in einem eigenen `overflow-x-auto`-Kasten (am
+      `card-body p-0` oder statt `overflow-hidden` am gerahmten Kasten).
+      Listen aus festen Spaltenrastern (Pickliste, Kommissionierung,
+      Warenausgang, Lagerbestand) wischen schmal als Ganzes:
+      `max-md:overflow-x-auto` mit `max-md:min-w-[60rem]`, ohne Zeilen keine
+      Mindestbreite (sonst stünde der Leerhinweis außerhalb des Bildes).
+    - Feste Raster der Detailseiten schmal einspaltig (Bestellung:
+      `grid-cols-1 md:grid-cols-3`).
+  - **Ab 768 px ändert sich nichts.** Umbruch, Schrumpfen und Mindestbreiten
+    hängen an `max-md:`, derselben Grenze wie die Overlay-Seitenleiste.
+    Belegt mit einem Pixelvergleich von 40 Seiten bei 1440×900 gegen den
+    Stand davor. Ohne die Grenze rutschten im Angebot- und AB-Detail die
+    Knöpfe in eine zweite Zeile (langer Kundenname), und der Scroll-Kasten
+    des Lagerbestands schnitt die Zeilenschatten ab. Zwischen 768 und etwa
+    1280 px (Tablet, schmales Fenster mit Seitenleiste) kann ein voller Kopf
+    deshalb weiter gequetscht werden wie vorher; Tabellen und Reiter wischen
+    dort schon.
+  - **Die Dialoge** (seit 2026-12-03, 22 Zustände bei 390 px gemessen):
+    dasselbe Muster. Tabellen im eigenen `overflow-x-auto`-Kasten, schmal
+    mit Mindestbreite (`max-md:min-w-[36rem]` … `[44rem]`), damit die
+    Spalten so breit stehen wie am Desktop – Gutschrift, Schlussrechnung,
+    Mahnlauf, Transportrechner, Laufzettel. Mehrspaltige Raster schmal
+    ein- oder zweispaltig (Laufzettel `grid-cols-3 max-md:grid-cols-1`,
+    Rechnungsformular `grid-cols-5 max-md:grid-cols-2`), Kopfzeilen
+    `max-md:flex-wrap`. **Ein Dialog als Flex-Kind des Overlays** wird von
+    breitem Inhalt über seinen Rand gedrückt (`min-width: auto`): dann
+    `max-md:min-w-0` am Dialog (Mahnlauf). Bündige Dialoge ohne Seitenrand
+    (Schlussrechnung, Zahlung, Fracht, Lager-Pick) sind gewollt so
+    geblieben.
+  - **Overlays erben keinen Abstand** (seit 2026-12-03, auf jeder Breite).
+    Ein eigener Dialog (`fixed inset-0` oder `.modal-overlay`) steht meist
+    direkt in einer Seite mit `space-y-6`; Tailwinds
+    `.space-y-6 > :not([hidden]) ~ :not([hidden])` (Spezifität 0,3,0) gab ihm
+    `margin-top`: das Overlay begann 24 px (unter `space-y-4` 16 px) unter
+    der Oberkante, der Kopf blieb hell, das Fenster saß 12 px zu tief – 38
+    von 40 gemessenen Dialogzuständen. Eine Regel in `index.css` setzt
+    Overlays direkt unter `space-y-*`/`space-x-*` auf `margin: 0`, mit
+    Spezifität (0,4,0) – eins über den space-Regeln. Gleich hoch reichte
+    nicht: die **Varianten** (`sm:space-x-4` …) setzt Tailwind ans Ende des
+    Stylesheets, hinter jede Regel in `index.css`. Ein `margin: 0` an
+    `.fixed.inset-0` (0,2,0) allein verliert. **Neue Overlays** als
+    `fixed inset-0` oder `.modal-overlay`, nicht
+    `fixed top-0 left-0 w-full h-full`; `test_overlay_ohne_abstand.py`
+    hält Regel und Muster fest.
+  - **Neue Seiten und Dialoge:** Kopf mit `seitenkopf`, Tabellen im Kasten.
+    `backend/tests/test_schmale_seiten.py` meldet eine `<h1>` unter einem
+    eigenen `justify-between` und jede Tabelle ohne Kasten, auch in
+    Dialogen; `DIALOGE_SCHMAL` hält die tragenden Klassen der gerichteten
+    Dialoge fest.
+  - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`,
+    `backend/tests/test_schmale_seiten.py`,
+    `backend/tests/test_overlay_ohne_abstand.py`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
   (`utils/tax.resolve_tax_case` ↔ `frontend/src/utils/taxRate.js`) und die
   DATEV-Kontenvorbelegung (`routes/helpers/datev.py` ↔ `settings/BusinessRulesPage.js`)
-  und die Transportkombinationen (`services/transport_kombinationen.py` ↔
-  `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**)
+  und die Transportkombinationen (`utils/transport_kombinationen.py` ↔
+  `sales/quote/transportKombinationen.js`, hier ist das **JS die Vorlage**;
+  bis 2026-11-26 unter `services/` – die Frei-Haus-Regel in `utils/pricing`
+  braucht das Modul, und ein Import aus `services/` zöge WeasyPrint nach)
   und der Liefertermin der Bestellung (`utils/liefertermine.liefertermin` ↔
   `frontend/src/utils/liefertermine.js`, §5.5f)
+  und das Mitarbeiter-Kürzel (`utils/format.vertreter_kuerzel` ↔
+  `frontend/src/utils/vertreterKuerzel.js`, §5.1a, §5.13; hier ist das **JS
+  die Vorlage**, `tests/test_vertreter_kuerzel_gespiegelt.py` über Node)
+  und die Frei-Haus-Regel nach dem Warenwert des Auftrags
+  (`utils/pricing.auftrag_warenwert`/`auftrag_frei_haus`, `rechnerbetrag`,
+  `stueckzahl`, `angebotsmengen` ↔ `sales/quote/transportKombinationen.js`
+  `auftragWarenwert`/`auftragFreiHaus` …, §5.6b; hier ist **Python die
+  Vorlage**, `tests/test_fracht_nach_summe.py` über Node)
+  und die Regeln der Preiszeilen – Schlüssel, `zeile_passt`, Kombinationen,
+  angebotene Spezifikation, Wahl samt Stufe, Angebotsbasis, Hauptzeile je
+  Menge (`utils/preiszeilen.py` ↔ `frontend/src/utils/preiszeilen.js`, §5.4;
+  **Python die Vorlage**, `tests/test_preiszeilen_gespiegelt.py` über Node),
+  die Angebotstabelle (`utils/angebotstabelle.py` ↔
+  `pdfStaffeln.angebotsTabelle`) und die Sperren ohne VK/ohne Menge
+  (`utils/pricing` ↔ `sales/quote/verkaufspreis.js`)
   existieren doppelt. Änderungen immer beidseitig.
 - **Zahlen an die Make-Webhooks gehen als Text mit Komma** (seit
   2026-09-28): „12,5“ statt 12.5. Preiskalkulation über
@@ -4974,12 +7139,14 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Kombinationen, Labels und Feldern (`gewicht_kg`, `warenwert_eur`) wie
   `useTransportCalculator`; die Regel steht in
   `sales/quote/transportKombinationen.js`, gespiegelt in
-  `services/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
+  `utils/transport_kombinationen.py`. Vorher war das Gewicht 1.000-fach
   zu klein (`weight_per_1000` als Gramm gelesen), jede Position kam nur mit
   einer Menge, und der Dialog fand die Ergebnisse über `titel == label` nie
   wieder. Auch Kombinationen ab der Frei-Haus-Grenze gehen an Make (seit
   2026-10-12, wie im Dialog); frei Haus markiert erst die Anzeige über den
   Warenwert. Das Kundenkennzeichen `frei_haus` spielt hier keine Rolle.
+  Je Menge zählt die Zeile der Hauptauswahl (`hauptzeileJeMenge`, seit
+  2026-11-27, §5.6b); nicht angebotene Zeilen zählen nicht.
   `tests/test_transport_kombinationen.py` (beide
   Seiten über Node), `tests/test_transport_automatik.py` (Make als Attrappe).
 - **Maße, Stärken und Gewichte im Beleg über `utils/format.masszahl`**
@@ -4988,6 +7155,12 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Breite und Länge über `utils/format.masse_text` ↔ `shared/masse.js`**
+  (seit 2026-11-26): „400 x 300 mm“, ohne Länge (Meterware) „Breite 400 mm“,
+  ohne Breite „Länge 300 mm“ — **kein Strich als Ersatz** („400 x - mm“).
+  Mails geben `_fmt_dim` als `zahl` mit, EN/TR heißen die Wörter Width/Length
+  bzw. En/Boy. `tests/test_masse_text.py` vergleicht beide Seiten über Node
+  und sucht unter `services/` und `routes/` nach `'-'} x {`.
 - **Die Artikelnummer steht unter dem Produktnamen, nicht in einer Spalte**
   (seit 2026-10-22, Entscheidung des Betreibers). Rechnung, Gutschrift,
   Storno, Lieferschein, AB, Bestellung und Angebot haben keine Spalte
@@ -5061,6 +7234,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   jeden Rumpfwert durch Zuweisungen und Schleifen bis in den Filter; ein
   Selbsttest hält fest, dass er die Umwege sieht. Umschalter aus dem Rumpf
   (`is_urgent` …) gehen durch `bool()`.
+- **Index auf `id`** (seit 2026-11-24). Gelesen wird fast überall über das
+  Feld `id`, einen Index darauf gab es in keiner Sammlung. Beim Start legt
+  `routes/helpers/indizes.id_indizes_anlegen` je Sammlung aus
+  `ID_INDEX_SAMMLUNGEN` (Stammdaten, Belege, Logistik) einen **nicht
+  eindeutigen** Index `<sammlung>_id` an — ein eindeutiger scheiterte an
+  Dubletten im Altbestand. Ein Fehler ist nur eine Warnung im Log.
+  **Wer eine Sammlung über `id` liest, trägt sie dort ein** oder begründet
+  sie in `OHNE_ID_INDEX` (`tests/test_id_index.py`, Sucher über alle
+  `db.<sammlung>.…({"id": …})`).
 - **Was in einen Satz mit `response_model` geschrieben wird, läuft durch ein
   Modell.** `POST /customers/{id}/delivery-addresses` nahm bis 2026-09-25 ein
   freies `dict` (AUDIT.md #127). Ein `null` in der Straße landete im
@@ -5164,6 +7346,28 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   zuerst auflöst (CRA damals, Vite heute genauso). Sie sind entfernt. Wer `asChild` braucht, baut es in die
   `.js`-Datei ein, statt die `.jsx` wiederzubeleben. (`asChild` an einem
   Radix-Trigger wie `DropdownMenuTrigger` ist etwas anderes und funktioniert.)
+- **`App.css` steht hinter Tailwind.** Eine Regel dort mit dem Namen einer
+  Tailwind-Klasse gewinnt gegen jede gleichrangige Tailwind-Klasse. Bis
+  2026-11-30 setzten `.border`, `.border-t` und `.border-b` dort jeden Rand auf
+  1 px, durchgezogen, hellgrau: rund 160 farbige Ränder waren grau,
+  `border-dashed` durchgezogen und der Streifen der Frachtgruppe in der
+  Pickliste (`border-l-4`) unsichtbar. Die drei Regeln sind entfernt. **Der
+  übrige Block alter Hilfsklassen** (`.flex`, `.hidden`, `.p-4`, `.w-full`,
+  `.text-sm` …) steht noch und überschreibt ebenso, z. B. Varianten wie
+  `md:p-6`; keine weiteren Tailwind-Namen dort ergänzen.
+  **Dasselbe gilt für CSS-Variablen** (seit 2026-12-03). `tailwind.config.js`
+  liest die Themenfarben als `hsl(var(--primary))`, `index.css` setzt dafür
+  HSL-Tripel. `App.css` setzte `--primary`, `--secondary` und `--accent` als
+  Hex-Wert und gewann; `hsl(#86154B)` ist ungültig, also war jede Klasse wie
+  `bg-primary`, `bg-secondary`, `focus:bg-accent` durchsichtig (Kürzel-Kreis
+  in Kopf und Seitenleiste, gesetzte Schalter und Checkboxen ohne eigenes
+  `bg-[#86154B]`, Hervorhebung in Select und Dropdown). Die eigenen Farben von
+  `App.css` heißen jetzt `--brand`, `--brand-dark`, `--brand-light`; die
+  Markenfarbe für Tailwind steht als `--primary` in `index.css`
+  (`331.3 72.9% 30.4%` = `#86154B`). **Keine Variable aus `index.css` in
+  `App.css` setzen** und an diesen Farben kein `bg-opacity-*`, sondern
+  `bg-primary/10` – `hsl(var(…))` kennt `--tw-bg-opacity` nicht.
+  `src/farbvariablen.test.js` prüft beides.
 - **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
   Liste lädt, meldet den Fehler mit `.catch(ladefehler(toast, 'Lieferanten'))`
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
@@ -5298,6 +7502,20 @@ Schritt 8 der Anleitung.
 > **Nie wieder `--password` in einem Skript**; `tests/test_sicherung_passwort.py`
 > sucht danach und prüft den Weg gegen einen Wegwerf-Container `mongo:8.0`.
 >
+> **Nachgebessert** (seit 2026-11-24): Die Sicherung enthält auch `server.env`
+> und `deploy/sites/*.caddy` (`einstellungen.tar.gz`), nie die Passphrase.
+> `restore.sh` vergleicht in jedem Gang zuerst die Prüfsummen des Manifests,
+> die Probe liest zusätzlich die Uploads, `--einstellungen <neuer-ordner>` holt
+> die Einstellungen ohne vorhandene `server.env` (leerer Server, README 10e).
+> Scheitert der nächtliche Lauf, ruft `wawi-backup.service` per `OnFailure=`
+> `deploy/backup-meldung.sh` (Mail über Resend, Empfänger `BACKUP_MELDUNG_AN`;
+> eigener Schlüssel `BACKUP_RESEND_API_KEY`, damit die Anwendung stumm bleiben
+> kann). `tests/test_sicherung_pruefsummen_und_meldung.py`.
+> **Kopie nach Google Drive** (`deploy/drive-kopie.sh` → Apps-Script-Web-App
+> `deploy/drive-empfang.gs`, README 10f): der Server kann dort nur ablegen, die
+> zurückgemeldete Prüfsumme entscheidet über Erfolg. Höchstens 30 MB.
+> `tests/test_sicherung_drive.py` fährt das Google-Skript in Node.
+>
 > **Die Anwendung ist nicht Mongo-Administrator** (seit 2026-09-25, AUDIT.md
 > #119). Im Server-Stack meldet sich das Backend als `wawi_app` an, mit
 > `readWrite` auf `DB_NAME` und sonst nichts (`MONGO_APP_PASSWORD` in
@@ -5356,12 +7574,14 @@ cd frontend && yarn install && yarn start   # Vite-Dev-Server, Port 3000
 | `DB_NAME` | backend | Default `business_central` |
 | `JWT_SECRET` | backend | Pflicht, kein Fallback |
 | `RESEND_API_KEY`, `SENDER_EMAIL` | backend | E-Mail-Versand |
+| `MAIL_FROM_DOMAINS` | backend | Weg B des Absenders (§5.9a): kommagetrennte Domains, deren Mitarbeiter mit eigener Adresse versenden; muss bei Resend bestätigt sein; leer = aus (alle Mails von `SENDER_EMAIL`, Antwort an den Mitarbeiter). Dev-Stack leer |
 | `MAKE_TRANSPORT_WEBHOOK_URL` | backend | Make.com-Webhook der Transportkalkulation. **Kein Default mehr** — ohne ihn meldet der Endpunkt 503 |
 | `MAKE_PRICECALC_WEBHOOK_URL` | backend | Make.com-Webhook der Preiskalkulation. Lief bis 2026-09-09 direkt aus dem Browser, jetzt über `POST /price-calculations/webhook` |
 | `CORS_ORIGINS` | backend | kommagetrennt; leer ⇒ `localhost:3000` + `127.0.0.1:3000` (§7) |
 | `LOGIN_MAX_FAILURES_ACCOUNT`, `LOGIN_MAX_FAILURES_IP`, `LOGIN_MAX_FAILURES_ACCOUNT_GLOBAL`, `LOGIN_FAILURE_WINDOW_SECONDS` | backend | Login-Bremse, Defaults 10 (Konto+IP) / 50 (IP) / 100 (Konto) / 900 (§5.8) |
 | `MAIL_MAX_PER_USER`, `MAIL_WINDOW_SECONDS` | backend | Versandbremse je Nutzer, Defaults 30 / 600 (§5.9a) |
 | `SENT_EMAILS_AUFBEWAHRUNG_TAGE` | backend | Aufbewahrung des Versandprotokolls in Tagen; leer = unbegrenzt (§5.9a) |
+| `SMTP_SECRET_KEY` | backend | Schlüssel für die Passwörter des eigenen Postfachs (§5.9a), mindestens 32 Zeichen (`openssl rand -hex 32`); leer = Versand über das eigene Postfach aus. Gewechselt oder verloren: alle tragen ihr Postfach-Passwort neu ein |
 | `DEMO_PASSWORD` | backend | Passwort der vier Demo-Zugänge, für `scripts.seed_demo` Pflicht, für den Reset mit Demobestand optional (leer = Zugänge deaktiviert, §5.16) |
 | `API_DOCS` | backend | `1` schaltet `/docs`, `/redoc`, `/openapi.json` ein; ohne sind sie aus (AUDIT.md #105). Der Dev-Stack setzt es, der Server-Stack nicht, ein nativer Start braucht es selbst |
 | `TRUST_FORWARDED_FOR` | backend | nur für einen Proxy vor einem uvicorn **ohne** `--proxy-headers`; sonst leer lassen (§5.8) |
@@ -5541,6 +7761,13 @@ cd backend && pip install -r requirements.txt -r requirements-dev.txt
 > die 38 Pakete, die am 2026-09-16 entfallen sind (pandas, numpy, boto3, zeep,
 > reportlab, qrcode, passlib, python-jose, cryptography …) — keines davon wurde
 > importiert.
+>
+> **`nh3`** (seit 2026-12-02, `nh3==0.3.8`) bereinigt das eigene HTML der
+> Mail-Signaturen (§5.9c, „Eigenes HTML“). Eine Rust-Bindung ohne
+> Python-Abhängigkeiten, also ein einziger Eintrag. Die Parameter
+> (`attribute_filter`, `filter_style_properties`, `url_relative` als
+> Funktion) sind die der 0.3.x; bei einem Versionssprung zuerst
+> `tests/test_signatur_html.py` laufen lassen.
 
 > **Eine behobene Lücke kommt nicht zurück** (seit 2026-09-28). Am
 > 2026-09-25 meldete `pip-audit` 13 Einträge in sieben Paketen; seit den
@@ -5625,10 +7852,12 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
 - Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
   Nummernkreise · DATEV
-- Einstellungen: Profil · Unternehmen · Produkt · E-Mail-Anlagen · Geschäftsregeln ·
+- Einstellungen: Profil · Unternehmen · Produkt · E-Mail (Anlagen · Signaturen · Mailserver) · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.
+In Tailwind `primary` (`bg-primary`, `text-primary`, `bg-primary/10`), in
+`App.css` `var(--brand)` (§7, „`App.css` steht hinter Tailwind“).
 
 **Vokabular UI ↔ Code** (Stand 2026-08-15). Die UI-Begriffe sind bewusst andere als
 die Bezeichner im Code; beim Ändern von Anzeigetexten nie den technischen Wert

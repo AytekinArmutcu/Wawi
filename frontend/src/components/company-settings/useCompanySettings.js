@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useToast } from '../../hooks/use-toast';
+import { firmenauftrittNeuLaden } from '../shared/firmenauftritt';
 
 const INITIAL_FORM = {
   company_name: '',
@@ -29,6 +30,19 @@ const INITIAL_FORM = {
 };
 
 const MAX_LOGO_SIZE = 2 * 1024 * 1024; // 2MB
+
+/**
+ * Rumpf für `PUT /company-settings` – **ohne** Mailserver. Den pflegt
+ * Einstellungen → E-Mail → Mailserver über einen eigenen Endpunkt
+ * (CLAUDE.md §5.9a). Fehlt `smtp_host` im Rumpf, behält der Server den
+ * gespeicherten; ginge er mit, überschriebe das Speichern der Firmendaten
+ * einen inzwischen dort geänderten Server mit dem beim Laden gelesenen Stand.
+ */
+const MAILSERVER_FELDER = ['smtp_host', 'smtp_port'];
+
+export const speicherRumpf = (formData) => Object.fromEntries(
+  Object.entries(formData).filter(([feld]) => !MAILSERVER_FELDER.includes(feld)),
+);
 
 export function useCompanySettings(apiClient) {
   const { toast } = useToast();
@@ -63,8 +77,10 @@ export function useCompanySettings(apiClient) {
   const save = async () => {
     setSaving(true);
     try {
-      const res = await apiClient.put('/company-settings', formData);
+      const res = await apiClient.put('/company-settings', speicherRumpf(formData));
       setFormData({ ...INITIAL_FORM, ...(res.data || {}) });
+      // Name und Logo in Seitenleiste & Co. sofort nachziehen.
+      firmenauftrittNeuLaden();
       toast({ title: 'Erfolg', description: 'Unternehmenseinstellungen erfolgreich gespeichert' });
     } catch (err) {
       // Die Logo-Prüfung (AUDIT.md #111) antwortet mit 422 und einer Liste;

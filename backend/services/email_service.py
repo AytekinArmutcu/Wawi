@@ -4,16 +4,14 @@ Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
 Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
 plain text mails
 """
+from utils.format import masse_text
 from utils.mail_guard import clean_text_block, nur_domain
-import base64
 import logging
 import os
 import asyncio
 import html as _html
 import string
 import resend
-from functools import lru_cache
-from pathlib import Path
 from typing import Optional, List
 from datetime import datetime
 
@@ -48,6 +46,33 @@ def _rpt_zeile_mail(rpt: dict) -> str:
     """Eine RPT-Angabe als Mailzeile - Teile und Reihenfolge aus `utils.rpt`,
     gemeinsam mit dem Bestell-PDF (CLAUDE.md 5.5g)."""
     return RPT_TRENNER.join(_e(teil) for teil in rpt_teile(rpt, _rpt_preis_mail))
+
+
+#: Die Einzelfelder einer RPT-Angabe aus der Zeit vor ``rpt_infos`` (Altbestand,
+#: im heutigen Code schreibt sie niemand) -> Schluessel einer ``RptInfo``.
+RPT_ALTFELDER = {"rpt_order_number": "order_number", "rpt_date": "date",
+                 "rpt_quantity": "quantity", "rpt_price_per_1000": "price_per_1000"}
+
+
+def _rpt_altfelder(pos: dict) -> str:
+    """RPT-Zeile einer Position **ohne** ``rpt_infos`` - nur aus den
+    ``rpt_``-Einzelfeldern.
+
+    Bis 2026-11-25 las dieser Rueckfall ``order_number``, ``date``,
+    ``quantity`` und ``sales_price_per_1000`` der Position. Das sind keine
+    Angaben zur letzten Bestellung: Tagesdatum (Vorgabe beider Formulare),
+    Anfragemenge und **Verkaufspreis**. Jede Anfrage ohne RPT-Angabe - aus dem
+    Formular der Einkaufsanfrage („Nachbestellen“ mit dem Festpreis der
+    Lagerware) wie aus einer Verkaufsanfrage - zeigte dem Lieferanten so
+    „25.11.2026 – 10.000 – 100.00 €/1000“. ``order_number`` an der Position
+    ist nur ein Spiegel der ersten RPT-Angabe (`useSalesInquiries`), den es
+    ohne ``rpt_infos`` nicht geben sollte - nach dem Loeschen der Angabe
+    bliebe er veraltet stehen; er zaehlt deshalb ebenfalls nicht.
+    """
+    alt = {ziel: pos.get(quelle) for quelle, ziel in RPT_ALTFELDER.items()}
+    if not any(alt.values()):
+        return ""
+    return _rpt_zeile_mail(alt)
 
 
 # ============================================================================
@@ -180,13 +205,6 @@ LIEFERANTENMAIL = {
 #: Ueberschrift des Hinweisblocks der Bestellung (Laufzettel-Hinweise und
 #: Bemerkungen, CLAUDE.md 5.13) - wie vor 2026-10-13.
 HINWEIS_TITEL = {"de": "Anmerkungen", "en": "Notes", "tr": "Notlar"}
-
-#: Signaturen der Abteilungen liegen als Firmenvorlage im Repo.
-SIGNATUREN = Path(__file__).resolve().parent / "templates" / "signaturen"
-
-#: Content-ID des Logos in der Einkaufssignatur (``<img src="cid:einkauf-logo">``).
-EINKAUF_LOGO_CID = "einkauf-logo"
-
 
 class _LeerWennFehlt(dict):
     def __missing__(self, schluessel):
@@ -370,62 +388,21 @@ def rechnungsfelder(invoice: dict, company_settings=None, language: str = "de") 
     }
 
 
-def firmensignatur(company_settings=None) -> str:
-    """Die Signatur der Rechnungs-Mail: die Firma, nicht der Absender.
-
-    Firmenname, Strasse, PLZ und Ort - nur gesetzte Zeilen, escaped, je
-    Zeile ein ``<br>``. Leer ohne Firmendaten.
-    """
-    firma = company_settings or {}
-
-    def text(feld):
-        return str(firma.get(feld) or "").strip()
-
-    ort = " ".join(filter(None, (text("postal_code"), text("city"))))
-    zeilen = (text("company_name"), text("street"), ort)
-    return "<br>".join(_e(z) for z in zeilen if z)
-
-
-@lru_cache(maxsize=None)
-def einkaufssignatur() -> str:
-    """Die Signatur der Einkaufsabteilung als HTML (Einkaufsanfrage, Bestellung).
-
-    Eine Firmenvorlage aus dem Repo (`templates/signaturen/einkauf.html`), kein
-    Nutzertext und kein Wert aus der Datenbank - deshalb **nicht** escaped;
-    sie ist selbst Markup (Tabelle, Links, Logo). Sprachunabhaengig. Das Logo
-    steht dort als ``cid:einkauf-logo`` und geht als Inline-Anhang mit
-    (:func:`einkauf_logo_anhang`); die Vorschau setzt es als ``data:``-URI
-    ein (:func:`vorschau_mit_logo`). Einmal gelesen, danach aus dem Speicher.
-    """
-    return (SIGNATUREN / "einkauf.html").read_text(encoding="utf-8").strip()
-
-
-@lru_cache(maxsize=None)
-def _einkauf_logo_base64() -> str:
-    return base64.b64encode((SIGNATUREN / "einkauf-logo.png").read_bytes()).decode("ascii")
-
-
-def einkauf_logo_anhang() -> dict:
-    """Das Logo der Einkaufssignatur als Inline-Anhang fuer Resend.
-
-    ``content_id`` ist der Schluessel, den das Resend-SDK (2.19,
-    ``resend.emails._attachment.Attachment``) fuer ``cid:``-Verweise im HTML
-    vorsieht. Kein Eintrag im Versandprotokoll: es ist Teil der Signatur, kein
-    Anhang, den jemand ausgewaehlt hat. Jedes Mal ein neues dict.
-    """
-    return {"filename": "einkauf-logo.png", "content": _einkauf_logo_base64(),
-            "content_type": "image/png", "content_id": EINKAUF_LOGO_CID}
-
-
-def vorschau_mit_logo(html: str) -> str:
-    """Fuer die Vorschau im Dialog: ``cid:einkauf-logo`` als ``data:``-URI.
+def vorschau_mit_logo(html: str, inline_anhaenge=()) -> str:
+    """Fuer eine Vorschau: jedes ``cid:`` der mitgegebenen Inline-Anhaenge als
+    ``data:``-URI (CLAUDE.md 5.9c, „Mail-Signaturen“).
 
     Ein ``cid:`` kann der Browser nicht aufloesen, der Dialog zeigte sonst ein
     leeres Bild. Nur fuer die Vorschau-Antwort - die Mail selbst behaelt den
-    ``cid:``-Verweis und das Logo als Inline-Anhang.
+    ``cid:``-Verweis und das Bild als Inline-Anhang.
     """
-    return (html or "").replace(f"cid:{EINKAUF_LOGO_CID}",
-                                f"data:image/png;base64,{_einkauf_logo_base64()}")
+    html = html or ""
+    for anhang in inline_anhaenge or ():
+        cid, inhalt = anhang.get("content_id"), anhang.get("content")
+        if cid and inhalt:
+            typ = anhang.get("content_type") or "image/png"
+            html = html.replace(f"cid:{cid}", f"data:{typ};base64,{inhalt}")
+    return html
 
 
 def _mail_dokument(rumpf: str) -> str:
@@ -484,11 +461,15 @@ class EmailService:
         return f"{value:,}".replace(",", ".")
     
     def set_company_name(self, name: str):
-        """Set company name for email sender"""
+        """Firmenname fuer `text_to_html_email` und den Rueckfall-Absender.
+
+        Die Versender setzen ihn seit 2026-11-26 nicht mehr: der Absender kommt
+        je Aufruf ueber ``absender`` (`services/absender.py`), ein Zustand am
+        Singleton ist bei gleichzeitigen Anfragen nicht sicher."""
         self.company_name = name
     
     def _format_sender(self) -> str:
-        """Format sender email with company name"""
+        """Rueckfall ohne ``absender``: Firmenname und Versandadresse."""
         return f"{self.company_name} <{self.sender_email}>"
     
     async def send_email(
@@ -500,6 +481,7 @@ class EmailService:
         cc=None,                 # str | List[str]
         bcc=None,                # str | List[str]
         inline_attachments: List[dict] = None,
+        absender=None,           # services.absender.Absender
     ) -> dict:
         """
         Send email via Resend API
@@ -514,14 +496,31 @@ class EmailService:
             bcc: BCC recipient
             inline_attachments: Bilder, auf die das HTML per ``cid:`` zeigt
                 (``{filename, content (Base64), content_type, content_id}``),
-                etwa das Logo der Einkaufssignatur. Getrennt von
+                etwa das Logo der Mail-Signatur. Getrennt von
                 ``attachments``, damit der Aufrufer sie nicht ins
                 Versandprotokoll schreibt - sie sind Teil der Mail, kein
                 gewaehlter Anhang. Resend bekommt beide in einer Liste.
-        
+            absender: `services.absender.Absender` (seit 2026-11-26) - From-Kopf
+                und Antwortadresse des versendenden Mitarbeiters. Jeder
+                Versender unter ``routes/`` gibt ihn mit
+                (`helpers/versand.absender_des_nutzers`); ohne ihn gilt der
+                alte Kopf aus Firmenname und Versandadresse. Traegt er einen
+                SMTP-Zugang (``absender.smtp``), geht die Mail ueber
+                `services.smtp_versand` statt ueber Resend.
+
         Returns:
             dict with success status and message/error
         """
+        # Eigenes Postfach (Weg SMTP, seit 2026-12-01, CLAUDE.md 5.9a): traegt
+        # der Absender einen Zugang, geht die Mail **nur** dort hinaus. Kein
+        # stiller Rueckfall auf Resend - auch nicht, wenn SMTP scheitert.
+        if absender is not None and getattr(absender, "smtp", None) is not None:
+            from services import smtp_versand
+            return await smtp_versand.senden(
+                absender=absender, to=to, subject=subject, html_content=html_content,
+                attachments=attachments, cc=cc, bcc=bcc,
+                inline_attachments=inline_attachments)
+
         if not self.api_key:
             # `reason` ist die maschinenlesbare Unterscheidung fuer den
             # Aufrufer (AUDIT.md #16): fehlende Einrichtung ist etwas anderes
@@ -542,11 +541,14 @@ class EmailService:
 
         try:
             params = {
-                "from": self._format_sender(),
+                "from": absender.from_kopf if absender else self._format_sender(),
                 "to": empfaenger,
                 "subject": subject,
                 "html": html_content
             }
+            # Antworten an den Mitarbeiter (CLAUDE.md 5.9a).
+            if absender and absender.reply_to:
+                params["reply_to"] = absender.reply_to
 
             if cc:
                 params["cc"] = [cc] if isinstance(cc, str) else list(cc)
@@ -602,9 +604,10 @@ class EmailService:
 
         ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede`),
         ``interne`` sind Adressen, die dabei nicht mitzaehlen.
-        ``signatur_html`` kommt fertig escaped (:func:`signatur` bzw. bei der
-        Rechnung :func:`firmensignatur`). ``felder`` sind die Platzhalter der
-        Rechnung (:func:`rechnungsfelder`); escaped wird hier.
+        ``signatur_html`` ist ein fertiger, escapter Block (``<p>`` bzw.
+        Tabelle, `services/mail_signatur.signatur_html`) und steht ungeklammert
+        am Ende. ``felder`` sind die Platzhalter der Rechnung
+        (:func:`rechnungsfelder`); escaped wird hier.
         """
         if belegart not in KUNDENMAIL:
             raise ValueError(f"Unbekannte Belegart fuer die Kundenmail: {belegart}")
@@ -631,8 +634,12 @@ class EmailService:
         freitext = clean_text_block(str(custom_message or "").strip())
 
         absaetze = [f"{anrede_text},", einsetzen(t["einleitung"]), einsetzen(t.get("beleg")),
-                    freitext, einsetzen(schluss), t["gruss"], signatur_html]
-        rumpf = "\n\n".join(f"<p>{absatz}</p>" for absatz in absaetze if absatz)
+                    freitext, einsetzen(schluss), t["gruss"]]
+        teile = [f"<p>{absatz}</p>" for absatz in absaetze if absatz]
+        # Die Signatur ist ein Block (Absatz und Tabelle) - kein <p> darum.
+        if signatur_html and signatur_html.strip():
+            teile.append(signatur_html.strip())
+        rumpf = "\n\n".join(teile)
 
         return _mail_dokument(rumpf)
 
@@ -651,14 +658,16 @@ class EmailService:
         interne=(),
         felder: dict = None,
         mitte_html: str = "",
+        signatur_html: str = "",
     ) -> str:
         """Mail an den Lieferanten: Einkaufsanfrage (``belegart="inquiry"``)
         oder Bestellung (``"order"``).
 
         Aufbau: Anrede, Einleitung, ``mitte_html`` (Positionsliste der Anfrage
         bzw. Hinweisblock der Bestellung, fertiges HTML), Freitext aus dem
-        Versand-Dialog, Schlusssatz, Grussformel, Signatur der Einkaufsabteilung
-        (:func:`einkaufssignatur`, mit ``cid:``-Logo).
+        Versand-Dialog, Schlusssatz, Grussformel, ``signatur_html`` (ein
+        fertiger Block aus `services/mail_signatur.signatur_html`, das Logo
+        als ``cid:``).
 
         ``empfaenger`` entscheidet ueber die Anrede (:func:`anrede_lieferant`),
         ``interne`` zaehlen dabei nicht mit. ``felder`` sind die Platzhalter
@@ -688,14 +697,14 @@ class EmailService:
                  f"<p>{freitext}</p>" if freitext else "",
                  f"<p>{t['schluss']}</p>",
                  f"<p>{t['gruss']}</p>",
-                 einkaufssignatur()]
+                 (signatur_html or "").strip()]
         return _mail_dokument("\n\n".join(teil for teil in teile if teil))
 
     # =========================================================================
     # PURCHASE ORDER EMAIL
     # =========================================================================
 
-    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=(), *, empfaenger=(), interne=()) -> str:
+    def generate_purchase_order_email_html(self, order: dict, supplier_data: dict = None, language: str = "de", custom_message: str = "", laufzettel_hinweise=(), *, empfaenger=(), interne=(), signatur_html: str = "") -> str:
         """Anschreiben zur Bestellung (CLAUDE.md 5.9c).
 
         Seit 2026-10-13 ohne grauen Kasten (Nummer, Datum, Lieferart, Termine,
@@ -722,6 +731,7 @@ class EmailService:
         return self.generate_supplier_email_html(
             "order", supplier_data, language, custom_message,
             empfaenger=empfaenger, interne=interne, mitte_html=hinweise_html,
+            signatur_html=signatur_html,
             felder={"nummer": order.get("order_number"),
                     "datum": belegdatum(order.get("shipping_date"), language)},
         )
@@ -816,11 +826,16 @@ class EmailService:
         return " + ".join(parts)
 
     def _format_dimensions_full(self, item: dict, language: str = "de") -> str:
-        """`100 x 200 mm + BF 30 + BU 50 mm`."""
-        w, l = item.get('width', ''), item.get('length', '')
-        if not (w or l):
+        """`100 x 200 + BF 30 + BU 50 mm`, ohne Laenge `Breite 400 + BF 30 mm`.
+
+        Breite und Laenge ueber `utils/format.masse_text` (dieselbe Regel wie
+        PDF und Oberflaeche, kein Strich als Ersatz, seit 2026-11-26), die
+        Zahlen aber ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
+        `_fmt_dim` escaped Text, der keine Zahl ist, selbst."""
+        dims = masse_text(item.get('width'), item.get('length'), language,
+                          zahl=self._fmt_dim, einheit="")
+        if not dims:
             return ""
-        dims = f"{self._fmt_dim(w) or '-'} x {self._fmt_dim(l) or '-'}"
         extras = self._format_extra_dims(item, language)
         if extras:
             dims += " + " + extras
@@ -828,7 +843,16 @@ class EmailService:
         return dims
 
     def _format_material_chunk(self, src: dict, language: str, product_settings: dict) -> str:
-        """`LDPE 50 µ, glossy` – uses material / material_thickness / material_look."""
+        """`LDPE 50 µ, glossy + PET 12 µ` – Material, Staerke, Optik und Verbund.
+
+        Dieselbe Reihenfolge wie die PDFs (`pdf_service._material_text`): die
+        Optik gehoert zum Grundmaterial, der Verbund (``compound_materials``)
+        kommt dahinter, je Eintrag nur mit Material **und** Staerke. Bis
+        2026-11-25 fehlte der Verbund hier ganz - der Lieferant bekam fuer
+        „LDPE 50 µ + PET 12 µ“ nur „LDPE 50 µ“ und kalkulierte das falsche
+        Material. Eine Schmueckung (`_decorate`) bleibt am Grundmaterial,
+        dort, wo sie vorher stand: „LDPE 50 µ <Zusatz>, glossy + PET 12 µ“.
+        """
         parts = []
         mat = src.get("material")
         if mat:
@@ -840,7 +864,17 @@ class EmailService:
         look = src.get("material_look")
         if look:
             parts.append(self._tr_setting(look, "material_look_options", language, product_settings))
-        return ", ".join(p for p in parts if p)
+        text = ", ".join(p for p in parts if p)
+        for verbund in src.get("compound_materials") or []:
+            if not isinstance(verbund, dict):
+                continue
+            stoff = verbund.get("material")
+            if not stoff or not verbund.get("thickness"):
+                continue
+            label = (self._tr_setting(stoff, "material_types", language, product_settings)
+                     or _e(str(stoff).upper()))
+            text += f" + {label} {self._fmt_dim(verbund.get('thickness'))} µ"
+        return text.strip()
 
     def _format_print_chunk(self, src: dict, language: str, product_settings: dict) -> str:
         """`Two-sided / 4 colors / Motif: Abstract`."""
@@ -879,6 +913,92 @@ class EmailService:
         primary = self._format_material_chunk(item, language, product_settings)
         alts = [self._format_material_chunk(a, language, product_settings) for a in (item.get("material_alternatives") or [])]
         return self._with_alternatives_html(primary, alts, language)
+
+    @staticmethod
+    def _gruppen_zeile(positionen: list, bilden) -> tuple:
+        """Eine Zeile einer Gruppe „Weitere Maße“ (`group_id`):
+        ``(gemeinsam, je_position)``.
+
+        ``bilden(position)`` liefert die fertige Zeile einer Position. Gilt sie
+        fuer alle gleich, steht sie einmal oben (``gemeinsam``, ``je_position``
+        leer) - so sah die Mail schon immer aus. Sonst ist ``gemeinsam`` leer und
+        jede Position traegt ihre eigene Zeile.
+
+        Die Positionen einer Gruppe sind einzeln bearbeitbar. Bis 2026-11-25
+        standen Material, Druck, Template-Werte, Positionsnotiz und Anhaenge
+        der **ersten** Position fuer alle - eine anders bedruckte zweite
+        Position, ein anderer Verbund, ihre Notiz und ihre Druckdaten kamen
+        beim Lieferanten nicht an.
+        """
+        zeilen = [bilden(p) or "" for p in positionen]
+        if len(set(zeilen)) <= 1:
+            return (zeilen[0] if zeilen else ""), [""] * len(zeilen)
+        return "", zeilen
+
+    @staticmethod
+    def _notiz_html(pos: dict) -> str:
+        """Die Positionsnotiz (sonst ``description``) als Text, kein Markup."""
+        notiz = pos.get('notes', '') or pos.get('description', '')
+        return f"<em>{clean_text_block(notiz)}</em>" if notiz else ""
+
+    @staticmethod
+    def _anhaenge_html(pos: dict, visible_file_ids, t: dict) -> str:
+        """„Anhänge: a.pdf, b.pdf“ - nur die mitgeschickten (CLAUDE.md 5.9)."""
+        anhaenge = filter_attachments_by_file_ids(pos.get('attachments', []), visible_file_ids)
+        namen = [attachment_label(a) for a in anhaenge if attachment_label(a)]
+        return f"<em>{t['attachments']}: {', '.join(_e(n) for n in namen)}</em>" if namen else ""
+
+    @staticmethod
+    def _produktname(pos: dict, language: str, article_translations) -> str:
+        name = pos.get('article_name', '')
+        if article_translations and language != "de":
+            uebersetzt = (article_translations.get(pos.get('article_id')) or {}).get('name')
+            if uebersetzt:
+                name = uebersetzt
+        return name or ""
+
+    def _gruppen_produkt(self, positionen: list, language: str, article_translations) -> tuple:
+        """Kopfzeile „<b>Produkt</b> (Artikelnummer)“ einer Gruppe und je
+        Position, was dort zusaetzlich stehen muss: die Artikelnummer, wenn sie
+        sich unterscheidet, Produkt samt Nummer, wenn schon das Produkt
+        verschieden ist. Bis 2026-11-25 stand nur die Nummer der ersten."""
+        namen, name_je = self._gruppen_zeile(
+            positionen, lambda p: _e(self._produktname(p, language, article_translations)))
+        nummer, nummer_je = self._gruppen_zeile(
+            positionen, lambda p: _e(p.get('variant_number') or ''))
+        if namen:
+            kopf = f"<strong>{namen}</strong>" + (f" ({nummer})" if nummer else "")
+            je = [f"({n})" if n else "" for n in nummer_je]
+            return kopf, je
+        je = []
+        for name, n, p in zip(name_je, nummer_je, positionen):
+            eigen_nummer = n or _e(p.get('variant_number') or '')
+            je.append(f"<strong>{name}</strong>" + (f" ({eigen_nummer})" if eigen_nummer else ""))
+        return "", je
+
+    def _gruppen_spezifikation(self, positionen: list, language: str, product_settings: dict):
+        """Material, Druck und Template-Werte einer Gruppe, je
+        ``(gemeinsam, je_position)``, dazu die beschrifteten Template-Werte
+        (``common``, ``per_pos_diff`` aus `template_renderer.split_group_specs`).
+
+        Unterscheiden sich die Template-Werte (auch nur in einer Alternative),
+        steht die kompakte Zeile je Position vollstaendig da und die
+        beschriftete Aufteilung entfaellt - sie kennt keine Alternativen
+        (``show_alternatives=False``) und nannte sonst dieselben Werte doppelt.
+        """
+        ps = product_settings or {}
+        material = self._gruppen_zeile(
+            positionen, lambda p: self._format_material_line(p, language, ps))
+        druck = self._gruppen_zeile(
+            positionen, lambda p: self._format_print_line(p, language, ps))
+        werte = self._gruppen_zeile(
+            positionen, lambda p: self._format_template_values_compact(p, language))
+        if any(werte[1]):
+            common, per_pos_diff = {}, [{} for _ in positionen]
+        else:
+            common, per_pos_diff = template_renderer.split_group_specs(
+                positionen, self._templates_map, language, show_alternatives=False)
+        return material, druck, werte, common, per_pos_diff
 
     def _format_print_line(self, item: dict, language: str, product_settings: dict) -> str:
         primary = self._format_print_chunk(item, language, product_settings)
@@ -944,6 +1064,7 @@ class EmailService:
         *,
         empfaenger=(),
         interne=(),
+        signatur_html: str = "",
     ) -> str:
         """Mail zur Einkaufsanfrage (CLAUDE.md 5.9c).
 
@@ -962,7 +1083,8 @@ class EmailService:
                 der Positionsliste (escaped)
             selected_item_ids: list of item IDs to include (None = all)
             rpt_selections: dict mapping item_id to list of RPT indices to include (None = all)
-            empfaenger, interne: wie bei :meth:`generate_supplier_email_html`
+            empfaenger, interne, signatur_html: wie bei
+                :meth:`generate_supplier_email_html`
         """
 
         # Seit 2026-10-13 nur noch das Wort fuer die Druckdaten-Zeile der
@@ -1014,29 +1136,22 @@ class EmailService:
                 first_pos = group_items[0][1]
                 position_counter += 1
                 
-                # Shared article/variant from first position
-                first_article = first_pos.get('article_name', '')
-                if article_translations and language != "de":
-                    first_art_trans = article_translations.get(first_pos.get('article_id'), {})
-                    if first_art_trans.get('name'):
-                        first_article = first_art_trans['name']
-                first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{_e(first_article)}</strong>"
-                if first_variant:
-                    product_line += f" ({_e(first_variant)})"
+                # Produkt und Artikelnummer oben nur, wenn sie fuer alle gelten;
+                # sonst je Position (jede Groesse hat meist ihren eigenen Artikel).
+                product_line, eigenes_produkt = self._gruppen_produkt(
+                    [g_pos for _, g_pos in group_items], language, article_translations)
                 
-                # Compute dynamic template-specs for each position, then split
-                # into common specs (shown once on top) vs. differing per-pos.
+                # Material, Druck und Template-Werte oben nur, wenn sie fuer alle
+                # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
-                common, per_pos_diff = template_renderer.split_group_specs(
-                    items_only, self._templates_map, language, show_alternatives=False,
-                )
-
-                # Common Material / Print / Template lines (first_pos as reference – grouped
-                # items share the same product so these typically match).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
-                shared_print = self._format_print_line(first_pos, language, product_settings or {})
-                shared_template = self._format_template_values_compact(first_pos, language)
+                ((shared_material, eigenes_material), (shared_print, eigener_druck),
+                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                    self._gruppen_spezifikation(items_only, language, product_settings)
+                # Positionsnotiz und Druckdaten-Namen genauso.
+                shared_notes, eigene_notizen = self._gruppen_zeile(
+                    items_only, lambda p: self._notiz_html(p))
+                shared_attachments, eigene_anhaenge = self._gruppen_zeile(
+                    items_only, lambda p: self._anhaenge_html(p, visible_file_ids, t))
 
                 common_html = "".join(f'<div><b>{lbl}:</b> {val}</div>' for lbl, val in common.items())
 
@@ -1044,7 +1159,7 @@ class EmailService:
                 position_html = f"""
             <div style="margin-bottom: 15px; padding: 8px; border-left: 3px solid #86154B;">
                 <div style="color: #666; margin-bottom: 3px;">Position {position_counter}</div>
-                <div style="margin: 3px 0;">{product_line}</div>
+                {f'<div style="margin: 3px 0;">{product_line}</div>' if product_line else ''}
                 {f'<div>{shared_material}</div>' if shared_material else ''}
                 {f'<div>{shared_print}</div>' if shared_print else ''}
                 {f'<div>{shared_template}</div>' if shared_template else ''}
@@ -1053,11 +1168,12 @@ class EmailService:
 
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Dimensions
-                    g_dims = self._format_dimensions_full(g_pos, language)
-                    if not g_dims:
-                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
+                    # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
+                    g_dims = self._format_dimensions_full(g_pos, language) or "-"
 
-                    diff_parts = [val for lbl, val in per_pos_diff[di].items()]
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
+                                              eigene_werte[di]) if z]
+                    diff_parts += [val for lbl, val in per_pos_diff[di].items()]
                     
                     # Staffed prices
                     g_staffed = self._format_staffed_prices(g_pos, language)
@@ -1065,7 +1181,8 @@ class EmailService:
                     # RPT info
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
                     
-                    dim_line = f"<div style='margin: 2px 0;'><strong>{di + 1}.</strong> {g_dims}"
+                    dim_line = f"<div style='margin: 2px 0;'><strong>{di + 1}.</strong> "
+                    dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
                         dim_line += f" - {' | '.join(diff_parts)}"
                     if g_staffed:
@@ -1073,17 +1190,14 @@ class EmailService:
                     if g_rpt:
                         dim_line += f" <span style='color: #888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    if eigene_notizen[di]:
+                        dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_notizen[di]}</div>"
+                    if eigene_anhaenge[di]:
+                        dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_anhaenge[di]}</div>"
                     position_html += dim_line
                 
-                item_notes = first_pos.get('notes', '') or first_pos.get('description', '')
-                notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
-                attachments = filter_attachments_by_file_ids(
-                    first_pos.get('attachments', []), visible_file_ids)
-                attachments_line = ""
-                if attachments:
-                    att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
-                    if att_names:
-                        attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
+                notes_line = shared_notes
+                attachments_line = shared_attachments
                 
                 position_html += f"""
                 </div>
@@ -1123,32 +1237,7 @@ class EmailService:
                 if rpt_lines:
                     rpt_line = "<br>".join(rpt_lines)
             elif not has_any_rpt_info:
-                # Fallback: Legacy single RPT info fields (only if no rpt_infos array exists)
-                rpt_order = pos.get('order_number', '') or pos.get('rpt_order_number', '')
-                rpt_date_raw = pos.get('date', '') or pos.get('rpt_date', '')
-                rpt_date = ''
-                if rpt_date_raw:
-                    if isinstance(rpt_date_raw, datetime):
-                        rpt_date = rpt_date_raw.strftime('%d.%m.%Y')
-                    elif isinstance(rpt_date_raw, str):
-                        try:
-                            rpt_date = datetime.fromisoformat(rpt_date_raw.replace('Z', '+00:00')).strftime('%d.%m.%Y')
-                        except (ValueError, TypeError):
-                            rpt_date = rpt_date_raw
-                rpt_qty = pos.get('quantity', '') or pos.get('rpt_quantity', '')
-                rpt_price = pos.get('sales_price_per_1000', '') or pos.get('rpt_price_per_1000', '')
-                
-                if rpt_order or rpt_date or rpt_qty or rpt_price:
-                    rpt_parts = []
-                    if rpt_order:
-                        rpt_parts.append(rpt_order)
-                    if rpt_date:
-                        rpt_parts.append(rpt_date)
-                    if rpt_qty:
-                        rpt_parts.append(self._format_number(int(rpt_qty)))
-                    if rpt_price:
-                        rpt_parts.append(f"{float(rpt_price):.2f} €/1000")
-                    rpt_line = " – ".join(_e(p) for p in rpt_parts)
+                rpt_line = _rpt_altfelder(pos)
             
             # Product name (bold) with variant in parentheses
             article_name = pos.get('article_name', '')
@@ -1170,18 +1259,11 @@ class EmailService:
             template_compact = self._format_template_values_compact(pos, language)
 
             # Notes (italic)
-            item_notes = pos.get('notes', '') or pos.get('description', '')
-            notes_line = f"<em>{clean_text_block(item_notes)}</em>" if item_notes else ""
+            notes_line = self._notiz_html(pos)
             
             # Attachments (italic) — nur die tatsächlich mitgesendeten Dateien,
             # sonst nennt die Mail eine Datei, die der Absender abgewählt hat.
-            attachments = filter_attachments_by_file_ids(
-                pos.get('attachments', []), visible_file_ids)
-            attachments_line = ""
-            if attachments:
-                att_names = [attachment_label(att) for att in attachments if attachment_label(att)]
-                if att_names:
-                    attachments_line = f"<em>{t['attachments']}: {', '.join(_e(n) for n in att_names)}</em>"
+            attachments_line = self._anhaenge_html(pos, visible_file_ids, t)
             
             pos_number = pos.get('position_number', idx + 1)
 
@@ -1213,7 +1295,7 @@ class EmailService:
         
         return self.generate_supplier_email_html(
             "inquiry", supplier_data, language, custom_message,
-            empfaenger=empfaenger, interne=interne,
+            empfaenger=empfaenger, interne=interne, signatur_html=signatur_html,
             mitte_html=f"{positions_html}\n{notes_section}",
         )
 
@@ -1257,39 +1339,30 @@ class EmailService:
                 first_pos = group_items[0][1]
                 position_counter += 1
                 
-                # Shared article/variant from first position
-                first_article = first_pos.get('article_name', '')
-                if article_translations and language != "de":
-                    first_art_trans = article_translations.get(first_pos.get('article_id'), {})
-                    if first_art_trans.get('name'):
-                        first_article = first_art_trans['name']
-                first_variant = first_pos.get('variant_number', '')
-                product_line = f"<strong>{_e(first_article)}</strong>"
-                if first_variant:
-                    product_line += f" ({_e(first_variant)})"
+                # Produkt und Artikelnummer oben nur, wenn sie fuer alle gelten;
+                # sonst je Position (jede Groesse hat meist ihren eigenen Artikel).
+                product_line, eigenes_produkt = self._gruppen_produkt(
+                    [g_pos for _, g_pos in group_items], language, article_translations)
                 
-                # Compute dynamic template-specs for each position in the group,
-                # then split into common specs (shown once) vs. differing per-position.
+                # Material, Druck und Template-Werte oben nur, wenn sie fuer alle
+                # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
-                common, per_pos_diff = template_renderer.split_group_specs(
-                    items_only, self._templates_map, language, show_alternatives=False,
-                )
-
-                # Shared Material / Print / Template lines (use first_pos as source).
-                shared_material = self._format_material_line(first_pos, language, product_settings or {})
-                shared_print = self._format_print_line(first_pos, language, product_settings or {})
-                shared_template = self._format_template_values_compact(first_pos, language)
+                ((shared_material, eigenes_material), (shared_print, eigener_druck),
+                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                    self._gruppen_spezifikation(items_only, language, product_settings)
 
                 # Build dimension lines with per-position differing specs
                 dim_lines = ""
                 for di, (g_idx, g_pos) in enumerate(group_items):
-                    g_dims = self._format_dimensions_full(g_pos, language)
-                    if not g_dims:
-                        g_dims = f"{_e(g_pos.get('width','-'))} x {_e(g_pos.get('length','-'))} mm"
-                    diff_parts = [val for _lbl, val in per_pos_diff[di].items()]
+                    # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
+                    g_dims = self._format_dimensions_full(g_pos, language) or "-"
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
+                                              eigene_werte[di]) if z]
+                    diff_parts += [val for _lbl, val in per_pos_diff[di].items()]
                     g_stf = self._format_staffed_prices(g_pos, language)
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
-                    dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> {g_dims}"
+                    dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> "
+                    dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
                         dim_line += f" - {' / '.join(diff_parts)}"
                     if g_stf:
@@ -1302,7 +1375,7 @@ class EmailService:
                 common_html = "".join(f'<div>{val}</div>' for _lbl, val in common.items())
                 positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
-<div style="margin:2px 0;">{product_line}</div>
+{f'<div style="margin:2px 0;">{product_line}</div>' if product_line else ''}
 {f'<div>{shared_material}</div>' if shared_material else ''}
 {f'<div>{shared_print}</div>' if shared_print else ''}
 {f'<div>{shared_template}</div>' if shared_template else ''}
@@ -1342,10 +1415,7 @@ class EmailService:
             variant_number = pos.get('variant_number', '')
             product_line = f"<strong>{_e(article_name)}</strong>"
             if variant_number: product_line += f" ({_e(variant_number)})"
-            w, l = pos.get('width',''), pos.get('length','')
             dims = self._format_dimensions_full(pos, language)
-            if not dims and (w or l):
-                dims = f"{_e(w or '-')} x {_e(l or '-')} mm"
             material_line = self._format_material_line(pos, language, product_settings or {})
             print_line = self._format_print_line(pos, language, product_settings or {})
             template_compact = self._format_template_values_compact(pos, language)

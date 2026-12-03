@@ -12,7 +12,7 @@ import requests
 import os
 import uuid
 
-from _testdaten import Testdaten, sitzung
+from _testdaten import Testdaten, sitzung, api_oder_direkt
 
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', 'http://localhost:8001').rstrip('/')
 
@@ -135,7 +135,7 @@ class TestDimensionRestructure:
         print(f"✓ Created article with additional dimension flags: {article['id']}")
         
         # Cleanup
-        requests.delete(f"{BASE_URL}/api/articles/{article['id']}", headers=auth_headers)
+        api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{article['id']}", headers=auth_headers), "articles", article['id'])
         return article
     
     def test_update_article_dimension_flags(self, auth_headers):
@@ -178,7 +178,7 @@ class TestDimensionRestructure:
         print(f"✓ Updated article dimension flags successfully")
         
         # Cleanup
-        requests.delete(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers)
+        api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers), "articles", article_id)
     
     # =====================
     # VARIANT TESTS
@@ -248,7 +248,7 @@ class TestDimensionRestructure:
         print(f"✓ Variant saved with all additional dimension fields")
         
         # Cleanup
-        requests.delete(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers)
+        api_oder_direkt(requests.delete(f"{BASE_URL}/api/articles/{article_id}", headers=auth_headers), "articles", article_id)
     
     # Entfallen am 2026-10-12: `test_variant_no_height_field` und
     # `test_dimension_flow_article_to_sales_inquiry` lasen die ersten Belege der

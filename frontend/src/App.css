@@ -63,13 +63,16 @@ body {
   flex-direction: column;
 }
 
-/* Professional color scheme */
+/* Eigene Farben dieser Datei. Keine Variable darf so heißen wie eine aus
+   index.css (--primary, --secondary, --accent, --border …): Tailwind liest
+   jene als HSL-Tripel (hsl(var(--primary))), und diese Datei lädt danach.
+   Ein Hex-Wert hier machte jede Klasse wie bg-primary durchsichtig
+   (src/farbvariablen.test.js). Die Markenfarbe für Tailwind steht in
+   index.css als --primary. */
 :root {
-  --primary: #86154B;
-  --primary-dark: #6e1140;
-  --primary-light: #a01d5e;
-  --secondary: #64748b;
-  --accent: #0ea5e9;
+  --brand: #86154B;
+  --brand-dark: #6e1140;
+  --brand-light: #a01d5e;
   --success: #10b981;
   --warning: #f59e0b;
   --error: #ef4444;
@@ -108,12 +111,12 @@ body {
 }
 
 .btn-primary {
-  background-color: var(--primary);
+  background-color: var(--brand);
   color: white;
 }
 
 .btn-primary:hover:not(:disabled) {
-  background-color: var(--primary-dark);
+  background-color: var(--brand-dark);
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(134, 21, 75, 0.15);
 }
@@ -168,7 +171,7 @@ body {
 
 .form-input:focus {
   outline: none;
-  border-color: var(--primary);
+  border-color: var(--brand);
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.1);
 }
 
@@ -345,7 +348,6 @@ body {
 .text-gray-700 { color: var(--gray-700); }
 .text-gray-900 { color: var(--gray-900); }
 
-.text-primary { color: var(--primary); }
 .text-success { color: var(--success); }
 .text-warning { color: var(--warning); }
 .text-error { color: var(--error); }
@@ -383,9 +385,11 @@ body {
 .shadow { box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px 0 rgba(0, 0, 0, 0.06); }
 .shadow-lg { box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05); }
 
-.border { border: 1px solid var(--gray-200); }
-.border-t { border-top: 1px solid var(--gray-200); }
-.border-b { border-bottom: 1px solid var(--gray-200); }
+/* Keine eigenen Regeln fuer .border, .border-t und .border-b: diese Datei steht
+   im fertigen Stylesheet hinter Tailwind. Die drei Regeln setzten bis 2026-11-30
+   jeden Rand auf 1px, durchgezogen, hellgrau und ueberschrieben damit jede
+   Randfarbe (border-amber-200, border-[#86154B]/30 ...), border-dashed und
+   border-l-4. Breite, Stil und Farbe kommen aus Tailwind. */
 
 .bg-white { background-color: white; }
 .bg-gray-50 { background-color: var(--gray-50); }

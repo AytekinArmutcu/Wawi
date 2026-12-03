@@ -39,7 +39,7 @@ from models import (
 )
 from services.sample_service import book_sample_in, build_dimensions  # noqa: F401
 from services.logistics_service import resolve_source_order_item, append_warehouse_note
-from .helpers import get_db, get_current_user, nutzer_label
+from .helpers import get_db, get_current_user, nutzer_label, quelle_der_bestellposition
 
 router = APIRouter()
 
@@ -145,6 +145,9 @@ async def create_sample_from_incoming(
             detail="Die Position wurde inzwischen geändert (Muster, Ist-Menge oder Logistik). Bitte neu laden.",
         )
 
+    # Kunde der Position - in einer Sammelbestellung der ihrer Quelle (seit
+    # 2026-11-26, CLAUDE.md 5.1c), nicht der des Kopfes.
+    herkunft = await quelle_der_bestellposition(db, order, item)
     try:
         result = await book_sample_in(
             db,
@@ -153,8 +156,8 @@ async def create_sample_from_incoming(
             current_user=current_user,
             location=data.location,
             note=data.note,
-            customer_id=order.get("customer_id"),
-            customer_name=order.get("customer_name"),
+            customer_id=herkunft["customer_id"],
+            customer_name=herkunft["customer_name"],
             supplier_id=item.get("supplier_id") or order.get("supplier_id"),
             supplier_name=item.get("supplier_name") or order.get("supplier_name"),
             source_order_id=order.get("id"),
@@ -365,8 +368,11 @@ async def confirm_packing_sample_request(
             current_user=current_user,
             location=request.get("location"),
             note=request.get("note"),
-            customer_id=order.get("customer_id"),
-            customer_name=order.get("customer_name"),
+            # Der Kunde der Verpackungsposition - seit 2026-11-26 auch in einer
+            # Sammelbestellung der richtige (CLAUDE.md 5.1c); der Bestellkopf
+            # traegt dort den der ersten Quelle.
+            customer_id=vorher.get("customer_id") or order.get("customer_id"),
+            customer_name=vorher.get("customer_name") or order.get("customer_name"),
             supplier_id=order_item.get("supplier_id") or order.get("supplier_id"),
             supplier_name=order_item.get("supplier_name") or order.get("supplier_name"),
             source_order_id=order.get("id"),

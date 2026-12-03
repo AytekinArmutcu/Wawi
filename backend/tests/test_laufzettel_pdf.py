@@ -325,8 +325,11 @@ def test_lieferzeit_der_freigegebenen_variante():
 
 
 def test_betreuer_kuerzel():
-    assert lz.betreuer_kuerzel({"first_name": "nora", "last_name": "Fischer"}) == "NF"
-    assert lz.betreuer_kuerzel({"first_name": "Nora"}) == "N"
+    # Dieselbe Regel wie in den Beleguebersichten (`vertreterKuerzel.js`,
+    # seit 2026-11-25; vorher „NF" aus je einem Buchstaben).
+    assert lz.betreuer_kuerzel({"first_name": "nora", "last_name": "Fischer"}) == "NOF"
+    assert lz.betreuer_kuerzel({"first_name": "Nora"}) == "NOR"
+    assert lz.betreuer_kuerzel({"email": "n.fischer@firma.de"}) == "N.F"
     assert lz.betreuer_kuerzel({}) == ""
     assert lz.betreuer_kuerzel(None) == ""
 
@@ -362,7 +365,8 @@ class _Sammlung:
 class _DB:
     def __init__(self, **sammlungen):
         for name in ("sales_quotes", "customers", "users", "order_confirmations",
-                     "purchase_orders", "suppliers", "product_settings", "business_rules"):
+                     "purchase_orders", "suppliers", "product_settings", "business_rules",
+                     "sales_inquiries", "purchase_inquiries"):
             setattr(self, name, _Sammlung(sammlungen.get(name, [])))
 
 
@@ -438,7 +442,7 @@ def test_kontext():
     sheet = {"quote_id": "q1", "created_by": "u1", "created_at": JETZT,
              "articles": [{"article_name": "Beutel (100 x 200 mm)"}, {"article_name": "Tasche"}]}
     k = asyncio.run(lz.laufzettel_pdf_kontext(db, sheet))
-    assert k["betreuer"] == "NF"
+    assert k["betreuer"] == "NOF"
     assert k["neukunde"] is True
     assert k["kunden_nr"] == "K-2026-00001" and k["angebots_nr"] == "ANG-2026-00007"
     assert [p["article_name"] for p in k["positionen"]] == ["Beutel", "Tasche"]
@@ -464,11 +468,59 @@ def test_kontext_ohne_angebot_und_altbestand_mit_email():
                      "last_name": "Fischer"}])
     k = asyncio.run(lz.laufzettel_pdf_kontext(db, {"quote_id": "weg", "created_by": "nora@firma.example",
                                                    "articles": [{"article_name": "X"}]}))
-    assert k["betreuer"] == "NF"
+    assert k["betreuer"] == "NOF"
     assert k["neukunde"] is False
     assert k["positionen"] == [None]
     assert k["klischee_anzahl"] is None and k["fracht"] is None
     assert k["lieferzeit"] == (None, None) and k["bestellungen"] == []
+
+
+# Betreuer ist der Verkaeufer des Angebots (seit 2026-11-26) -------------------
+
+_V = {"id": "u-v", "first_name": "Vera", "last_name": "Verkauf"}      # VEV
+_E = {"id": "u-e", "first_name": "Emil", "last_name": "Einkauf"}      # EME
+_SHEET_E = {"quote_id": "q1", "created_by": "u-e", "articles": []}
+
+
+def _betreuer(angebot, users, **weitere):
+    db = _DB(sales_quotes=[angebot] if angebot else [], users=users, **weitere)
+    return asyncio.run(lz.laufzettel_pdf_kontext(db, _SHEET_E))["betreuer"]
+
+
+def test_betreuer_ist_der_verkaeufer_des_angebots():
+    """Laufzettel von E angelegt, Verkaeufer des Angebots ist V: Kuerzel von V.
+    Bis 2026-11-26 stand dort der Anleger des Laufzettels (EME)."""
+    assert _betreuer({"id": "q1", "seller_id": "u-v", "created_by": "u-e", "items": []},
+                     [_V, _E]) == "VEV"
+
+
+def test_betreuer_altbestand_ohne_seller_id_ueber_die_verkaufsanfrage():
+    """Dieselbe Leseregel wie Liste und Angebots-PDF: ohne Feld der Anleger
+    der Verkaufsanfrage, sonst der des Angebots."""
+    angebot = {"id": "q1", "inquiry_id": "va1", "created_by": "u-e", "items": []}
+    assert _betreuer(angebot, [_V, _E], sales_inquiries=[{"id": "va1", "created_by": "u-v"}]) == "VEV"
+    assert _betreuer({"id": "q1", "created_by": "u-v", "items": []}, [_V, _E]) == "VEV"
+
+
+@pytest.mark.parametrize("angebot,users", [
+    (None, [_V, _E]),                                                     # Angebot fehlt
+    ({"id": "q1", "seller_id": "u-weg", "items": []}, [_V, _E]),           # Zugang fehlt
+    ({"id": "q1", "seller_id": "u-v", "items": []},                       # pseudonymisiert
+     [{**_V, "first_name": "Geloeschter", "last_name": "Nutzer", "geloescht_am": JETZT}, _E]),
+    ({"id": "q1", "seller_id": {"$ne": None}, "items": []}, [_V, _E]),    # kein Text
+])
+def test_ohne_aufloesbaren_verkaeufer_der_anleger(angebot, users):
+    assert _betreuer(angebot, users) == "EME"
+
+
+def test_beide_druckwege_ueber_denselben_kontext():
+    """Verkauf und Pickliste drucken ueber `laufzettel_pdf_html` - also
+    denselben Betreuer."""
+    for datei in ("sales.py", "logistics.py"):
+        quelle = (BACKEND / "routes" / datei).read_text(encoding="utf-8")
+        assert "await laufzettel_pdf_html(db, sheet)" in quelle, datei
+    quelle = (BACKEND / "routes" / "helpers" / "laufzettel_pdf.py").read_text(encoding="utf-8")
+    assert "laufzettel_pdf_kontext(db, sheet)" in quelle.split("async def laufzettel_pdf_html")[1]
 
 
 def test_beide_routen_ueber_einen_helfer():
@@ -606,3 +658,45 @@ def test_api_nk_beim_interessenten(daten):
     assert r.status_code == 200, r.text[:300]
     text = _pdf_text(r)
     assert "NK" in text.replace(_ohne_leer(interessent["company"]), "")
+
+
+# Betreuer = Verkaeufer des Angebots, ueber alle drei Druckwege (seit 2026-11-26)
+
+@pytest.fixture(scope="module")
+def verkaeuferin(daten):
+    """Eine Verkaeuferin mit eigenem Namen - der Laufzettel legt der
+    Testzugang an, ein anderer Mensch."""
+    email = f"lz-verkauf-{uuid.uuid4().hex[:8]}@example.com"
+    r = daten.s.post(f"{BASE_URL}/api/auth/register", timeout=30, json={
+        "email": email, "password": "Laufzettel-" + uuid.uuid4().hex[:10], "role": "employee",
+        "first_name": "Vera", "last_name": f"Verkauf{uuid.uuid4().hex[:4]}",
+        "permissions": {"can_view_sales": True, "can_edit_sales": True}})
+    assert r.status_code in (200, 201), r.text
+    nutzer = r.json()
+    yield nutzer
+    daten.s.delete(f"{BASE_URL}/api/users/{nutzer['id']}", timeout=30)
+
+
+@api
+def test_api_betreuer_ist_der_verkaeufer_auf_allen_druckwegen(daten, verkaeuferin):
+    lieferant = daten.lieferant()
+    position = daten.position(daten.artikel(), purchase_price_per_1000=80.0,
+                              supplier_id=lieferant["id"], supplier_name=lieferant["name"])
+    angebot = daten.angebot(positionen=[position], seller_id=verkaeuferin["id"])
+    angebot = daten.lesen(f"/api/sales-quotes/{angebot.get('id') or angebot.get('quote_id')}")
+    assert angebot["seller_id"] == verkaeuferin["id"]
+    kette = daten.lieferkette(angebot=angebot, laufzettel={"customer_reference": "REF-Betreuer"})
+    sheet = daten.lesen(f"/api/running-sheets/by-quote/{angebot['id']}")
+    anleger = _kuerzel(daten, sheet)
+    assert anleger != "VEV", "der Testzugang darf nicht selbst VEV heissen"
+    wege = (f"/api/running-sheets/by-quote/{angebot['id']}/pdf",
+            f"/api/running-sheets/{sheet['id']}/pdf",
+            f"/api/packing-items/{kette['verpackung'][0]['id']}/running-sheet/pdf")
+    for pfad in wege:
+        r = daten.s.get(f"{BASE_URL}{pfad}", timeout=60)
+        assert r.status_code == 200, f"{pfad}: {r.text[:300]}"
+        text = _pdf_text(r)
+        assert "Betreuer:VEV" in text, (pfad, text[:200])
+    # Nichts am Laufzettel gespeichert (abgeleitet, CLAUDE.md 5.13).
+    nachher = daten.lesen(f"/api/running-sheets/by-quote/{angebot['id']}")
+    assert nachher == sheet

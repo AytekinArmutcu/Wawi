@@ -18,14 +18,20 @@ import Versandprotokoll from '../shared/Versandprotokoll';
 import { BelegStatus } from '../shared/BelegStatusFeld';
 import { useVorgaenge } from '../shared/useVorgaenge';
 import QuoteItemCard from './quote/QuoteItemCard';
+import { artikelWechsel } from '../shared/artikelWechsel';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import DeliveryAddressBlock from '../shared/DeliveryAddressBlock';
-import { recalcTotals as recalcQuoteTotals, frachtbetrag } from './quote/quoteTotals';
+import KundenreferenzFeld from '../shared/KundenreferenzFeld';
+import VerkaeuferFeld, { useMitarbeiter } from '../shared/VerkaeuferFeld';
+import { recalcTotals as recalcQuoteTotals, frachtbetrag, calcItemTotalFromVariants } from './quote/quoteTotals';
+import { positionenAbgleichen } from './quote/zeilenAbgleich';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { ladefehler } from '../../utils/ladefehler';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
+import { klischeeEkMeldung } from '../../utils/klischeeEk';
 const SalesQuoteDetailPage = ({ apiClient }) => {
   const { quoteId } = useParams();
   const confirm = useConfirm();
@@ -43,12 +49,18 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
     items, quoteStatus,
     productSettings?.color_count_options,
     taxFactorFromDocument(quote),
-    frachtbetrag(quote, freiHausSchwelle),
+    // Frei Haus haengt am Warenwert der neuen Positionen (CLAUDE.md §5.6b).
+    frachtbetrag({ ...quote, items }, freiHausSchwelle),
   );
 
   const [quote, setQuote] = useState(null);
   const vorgaenge = useVorgaenge([quote?.project_number], quote?.status);
-  const [articles, setArticles] = useState([]);
+  // Auswahl für den Verkäufer (CLAUDE.md §5.11); leer ohne Admin-Recht.
+  const mitarbeiter = useMitarbeiter(apiClient, toast);
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts; „Position
+  // hinzufügen“ lädt die Artikel des gewählten Produkts über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel, neuLaden: produkteNeuLaden } = useProduktAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [editing, setEditing] = useState(false);
@@ -108,9 +120,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [quoteRes, articlesRes, psRes, brRes] = await Promise.all([
+      const [quoteRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/sales-quotes/${quoteId}`),
-        apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
@@ -121,7 +132,6 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       setSuppliers(suppRes.data || []);
       setQuote(quoteRes.data);
       setEditForm(quoteRes.data);
-      setArticles(articlesRes.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));
         setProductSettings(psRes.data);
@@ -187,8 +197,27 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
 
   const saveQuote = async () => {
     try {
-      await apiClient.put(`/sales-quotes/${quoteId}`, editForm);
-      toast({ title: "Erfolg", description: "Angebot gespeichert" });
+      // Preiszeilen folgen der Position (Preis je Kombination, CLAUDE.md
+      // §5.1b): bekommt eine Position ihre ersten Mengen, wird die Zeile
+      // ohne Menge zur Zeile der Basismenge (`quote/zeilenAbgleich`).
+      const abgleich = positionenAbgleichen(editForm.items, resolveProperty);
+      let zuSpeichern = editForm;
+      if (abgleich.geaendert) {
+        const items = abgleich.items.map((it) => (it.variants?.length
+          ? { ...it, total_price: calcItemTotalFromVariants(it, quote?.status) } : it));
+        zuSpeichern = { ...editForm, items, ...recalcTotals(items, quote?.status) };
+      }
+      const { data } = await apiClient.put(`/sales-quotes/${quoteId}`, zuSpeichern);
+      // Der Artikel folgt einer geänderten Spezifikation (CLAUDE.md §5.1b);
+      // `loadData` übernimmt danach den Stand des Servers samt neuer
+      // `variant_id`, sonst schickte ein zweites Speichern den alten Artikel.
+      const meldungen = artikelWechsel(quote?.items, data?.items);
+      toast({
+        title: "Erfolg",
+        description: meldungen.length
+          ? ["Angebot gespeichert.", ...meldungen].join(' ')
+          : "Angebot gespeichert",
+      });
       setEditing(false);
       loadData();
     } catch (error) {
@@ -298,11 +327,16 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       const skippedNote = skipped.length > 0
         ? ` Nicht bestellt (Lagerware): ${skipped.map(s => s.article_name).join(', ')} — über die Auftragsbestätigung auslagern.`
         : '';
+      // Klischee-Einkauf unbekannt (§5.4). In derselben Meldung, denn es
+      // steht immer nur ein Toast da - ein zweiter verdrängte den ersten.
+      const klischee = klischeeEkMeldung(data);
+      const klischeeNote = klischee ? ` ${klischee}` : '';
+      const duration = (skipped.length || klischee) ? 8000 : undefined;
       if (data.orders && data.orders.length > 1) {
         const details = data.orders.map(o => `${o.order_number} (${o.supplier_name})`).join(', ');
-        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}`, duration: skipped.length ? 8000 : undefined });
+        toast({ title: "Erfolg", description: `${data.orders.length} Bestellungen erstellt: ${details}${skippedNote}${klischeeNote}`, duration });
       } else {
-        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}`, duration: skipped.length ? 8000 : undefined });
+        toast({ title: "Erfolg", description: `Einkaufsbestellung ${data.order_number} erstellt${skippedNote}${klischeeNote}`, duration });
       }
       // Nach der Freigabe einer Kopie bleibt man auf dem neuen Angebot.
       if (zurListe) navigate(`/sales/quotes`);
@@ -408,14 +442,14 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="ghost" size="sm" onClick={() => navigate('/sales/quotes')}>
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">Angebot {quote.quote_number}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex max-md:flex-wrap items-center gap-2">
               <p className="text-sm text-gray-500">Kunde: {quote.customer_name}</p>
               {quote.project_number && (
                 <button onClick={() => setShowProjectModal(true)} className="inline-flex items-center gap-1 text-xs font-medium text-[#86154B] bg-[#86154B]/10 px-2 py-0.5 rounded-full hover:bg-[#86154B]/20 transition-colors" data-testid="project-number-badge">
@@ -476,7 +510,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
             )}
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           {editing ? (
             <>
               <Button variant="ghost" onClick={() => { setEditing(false); setEditForm(quote); }}>Abbrechen</Button>
@@ -564,7 +598,10 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       {/* Status */}
       <div className="card">
         <div className="card-body">
-          <div className="grid grid-cols-5 gap-4">
+          {/* Eine Reihe mit sieben Spalten: Verkäufer und Kundenreferenz stehen mit
+              in der Reihe (seit 2026-11-27, vorher je in einer eigenen Zeile
+              darunter). Auf schmalen Bildschirmen bricht die Reihe um. */}
+          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-4">
             <div>
               <p className="text-sm text-gray-600">Status</p>
               {editing ? (
@@ -575,9 +612,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                   <option value="rejected">Abgelehnt</option>
                 </select>
               ) : (
-                <>
-                  <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" form="detail" />
-                </>
+                <BelegStatus status={quote.status} stufe={vorgaenge[quote.project_number]} projekt={quote.project_number} belegart="Angebot" form="detail" />
               )}
             </div>
             <div>
@@ -603,6 +638,26 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
                 </div>
               ) : (
                 <p className="text-gray-400 mt-1">–</p>
+              )}
+            </div>
+            {/* Verkäufer ≠ Anleger (CLAUDE.md §5.11): steht als Bearbeiter im PDF. */}
+            <div className="min-w-0">
+              <VerkaeuferFeld value={editing ? editForm.seller_id : quote.seller_id}
+                name={quote.seller_name} users={mitarbeiter} editing={editing}
+                onChange={(v) => setEditForm(prev => ({ ...prev, seller_id: v }))}
+                testId="quote-seller" />
+            </div>
+            {/* Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). */}
+            <div className="min-w-0">
+              {editing ? (
+                <KundenreferenzFeld value={editForm.customer_reference}
+                  onChange={(v) => setEditForm(prev => ({ ...prev, customer_reference: v }))}
+                  testId="quote-customer-reference" />
+              ) : (
+                <>
+                  <p className="text-sm text-gray-600">Kundenreferenz</p>
+                  <p className="font-medium mt-1 break-words" data-testid="quote-customer-reference-anzeige">{quote.customer_reference || '–'}</p>
+                </>
               )}
             </div>
           </div>
@@ -748,7 +803,8 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} />
       <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} />
-      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} productSettings={productSettings} weightRules={weightRules} editForm={editForm} onDataRefresh={loadData} />
+      <AddPositionModal show={showAddPositionModal} onClose={() => setShowAddPositionModal(false)} quote={quote} quoteId={quoteId} apiClient={apiClient} toast={toast} articles={articles} mitArtikeln={mitArtikeln} laedtArtikel={laedtArtikel} productSettings={productSettings} weightRules={weightRules} editForm={editForm}
+        onDataRefresh={() => { loadData(); produkteNeuLaden(); }} />
       {showProjectModal && quote.project_number && (
         <ProjectModal projectNumber={quote.project_number} onClose={() => setShowProjectModal(false)} />
       )}

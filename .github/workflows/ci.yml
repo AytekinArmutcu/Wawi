@@ -163,6 +163,12 @@ jobs:
 
       - name: Backend starten
         working-directory: backend
+        # Wegwerfschluessel fuer das eigene Postfach (CLAUDE.md 5.9a), damit die
+        # Endpunkte /auth/smtp auch eingerichtet geprueft werden. Nur fuer den
+        # Backend-Prozess - die Unit-Tests setzen ihn selbst. Es wird nichts
+        # verschickt: kein Test oeffnet eine SMTP-Verbindung.
+        env:
+          SMTP_SECRET_KEY: nur-fuer-die-ci-kein-geheimnis-fedcba9876543210
         run: |
           nohup python -m uvicorn server:app --host 127.0.0.1 --port 8001 > ../uvicorn.log 2>&1 &
           for i in $(seq 1 60); do

@@ -17,7 +17,7 @@ export const FreightBadgeFilters = ({
   const toggleFilter = (f) => setFilter((prev) => (prev === f ? null : f));
   return (
     <div className="flex items-center justify-between flex-wrap gap-3">
-      <div className="flex gap-3">
+      <div className="knopfleiste gap-3">
         <button className={`${badgeClass(filter, 'pending')} bg-amber-50`} onClick={() => toggleFilter('pending')} data-testid="filter-pending">
           <PackageCheck className="h-4 w-4 text-amber-600" />
           <span className="text-amber-700 font-bold">{pendingCount}</span>
@@ -39,7 +39,7 @@ export const FreightBadgeFilters = ({
           </button>
         )}
       </div>
-      <div className="flex items-center gap-2">
+      <div className="knopfleiste items-center">
         <div className="relative w-64">
           <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
           <Input className="pl-9 h-9 text-sm" placeholder="Suchen..." value={search} onChange={(e) => setSearch(e.target.value)} data-testid="freight-search" />

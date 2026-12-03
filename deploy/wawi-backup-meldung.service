@@ -1,0 +1,20 @@
+# E-Mail bei gescheiterter Sicherung (seit 2026-11-24). Wird von
+# `wawi-backup.service` ueber `OnFailure=` gestartet, nie von Hand aktiviert.
+#
+# Einrichtung: deploy/README-Server.md, Abschnitt 10a - dort wird der Pfad
+# eingesetzt, hier steht nur die Vorgabe.
+
+[Unit]
+Description=Wawi: Meldung ueber eine gescheiterte Sicherung
+# Der Server kann gerade erst hochgefahren sein (der Lauf wird nachgeholt).
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/aytekin/wawi
+ExecStart=/home/aytekin/wawi/deploy/backup-meldung.sh
+# root, weil `server.env` nur fuer den Besitzer lesbar ist und das Journal
+# root gehoert.
+User=root
+TimeoutStartSec=180

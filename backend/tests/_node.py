@@ -7,11 +7,15 @@ nicht, wenn die andere abweicht. Dieser Helfer laedt die **echte** JS-Datei
 in Node und ruft eine exportierte Funktion mit denselben Faellen auf, die der
 Test auch der Python-Seite gibt.
 
-Die Datei darf keine eigenen Importe haben (beide Spiegelmodule haben keine).
-Fehlt Node, wird der Test uebersprungen, nicht gruen.
+Die Datei darf nur **relative** Importe haben (``'../../utils/x'``); die
+importierten Dateien kommen mit (rekursiv, seit 2026-11-27 - z. B.
+`verkaufspreis.js` -> `utils/preiszeilen.js`). Ein Paketimport (``'react'``)
+oder eine ``.jsx``-Datei bricht ab. Fehlt Node, wird der Test uebersprungen,
+nicht gruen.
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +24,37 @@ from pathlib import Path
 import pytest
 
 FRONTEND_SRC = Path(__file__).resolve().parents[2] / "frontend" / "src"
+
+#: ``import ... from '<pfad>'``, ``export ... from '<pfad>'``, ``import '<pfad>'``.
+_IMPORT = re.compile(r"""(?:\bfrom\s*|^\s*import\s*)(['"])([^'"\n]+)\1""", re.M)
+#: Jede Zeile, die mit ``import`` beginnt (nicht ``import(``).
+_IMPORTZEILE = re.compile(r"^\s*import\b(?!\s*\()", re.M)
+
+
+def _modul_kopieren(datei: Path, ziel: Path, kopiert: dict, name: str = None) -> str:
+    """`datei` als ``.mjs`` nach `ziel` legen, relative Importe mitnehmen und
+    auf die Kopien umschreiben. Liefert den Dateinamen der Kopie."""
+    datei = datei.resolve()
+    if datei in kopiert:
+        return kopiert[datei]
+    name = name or f"m{len(kopiert)}.mjs"
+    kopiert[datei] = name
+    quelle = datei.read_text(encoding="utf-8")
+    assert len(_IMPORTZEILE.findall(quelle)) <= len(_IMPORT.findall(quelle)), \
+        f"{datei.name}: Import nicht erkannt - der Helfer laedt nur relative Importe"
+
+    def ersetzen(treffer):
+        zeichen, pfad = treffer.group(1), treffer.group(2)
+        assert pfad.startswith("."), \
+            f"{datei.name} importiert {pfad!r} - der Helfer laedt nur relative Importe"
+        basis = datei.parent / pfad
+        kandidat = basis if basis.suffix in (".js", ".mjs") else Path(f"{basis}.js")
+        assert kandidat.is_file(), f"{datei.name}: {pfad!r} nicht gefunden (nur .js)"
+        kopie = _modul_kopieren(kandidat, ziel, kopiert)
+        return treffer.group(0).replace(zeichen + pfad + zeichen, f"{zeichen}./{kopie}{zeichen}")
+
+    (ziel / name).write_text(_IMPORT.sub(ersetzen, quelle), encoding="utf-8")
+    return name
 
 
 def js_aufrufen(modul: str, funktion: str, faelle: list) -> list:
@@ -31,11 +66,8 @@ def js_aufrufen(modul: str, funktion: str, faelle: list) -> list:
     node = shutil.which("node")
     if not node:
         pytest.skip("Node.js fehlt - Spiegeltest nicht moeglich")
-    quelle = (FRONTEND_SRC / modul).read_text(encoding="utf-8")
-    assert "\nimport " not in quelle and not quelle.startswith("import "), \
-        f"{modul} hat eigene Importe - der Helfer laedt nur die eine Datei"
     with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "modul.mjs").write_text(quelle, encoding="utf-8")
+        _modul_kopieren(FRONTEND_SRC / modul, Path(tmp), {}, "modul.mjs")
         (Path(tmp) / "lauf.mjs").write_text(
             "import * as m from './modul.mjs';\n"
             "let roh = '';\n"

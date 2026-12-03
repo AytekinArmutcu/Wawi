@@ -3,7 +3,7 @@ Automatische Transportkalkulation nach "Einkaufsanfrage -> Angebot".
 
 ``routes/purchase._auto_calculate_transport`` schickt seit 2026-10-07 dieselben
 Kombinationen und Felder an den Make-Webhook wie der Transport-Dialog
-(``services/transport_kombinationen``). Vorher:
+(``utils/transport_kombinationen``). Vorher:
 - das Gewicht war 1.000-fach zu klein (``weight_per_1000`` als Gramm gelesen),
 - je Position nur eine Menge,
 - Labels "Pos. 1" / "Alle Positionen", die der Dialog nie wiederfand,
@@ -105,7 +105,7 @@ def _lauf(db, quote):
 
 
 def test_payload_wie_im_dialog():
-    from services.transport_kombinationen import kombinationen
+    from utils.transport_kombinationen import kombinationen
 
     db = _Db()
     aufrufe = _lauf(db, _angebot())

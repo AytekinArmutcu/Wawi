@@ -451,6 +451,14 @@ class InvoiceCreate(BaseModel):
     transport_costs: Optional[Betrag] = None
     transport_provider: Optional[str] = None
 
+    # Das Formular schickt ein leeres "Bestellt am" als "" - das heisst "keins".
+    # Ohne das scheiterte jede neue Rechnung ohne dieses Datum mit 422
+    # (seit 2026-11-10, wie `rechnungsdaten_leeren` am PUT).
+    @field_validator("ordered_date", "due_date", mode="before")
+    @classmethod
+    def _leeres_datum(cls, v):
+        return None if isinstance(v, str) and not v.strip() else v
+
 
 class CreditNote(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -461,6 +469,11 @@ class CreditNote(BaseModel):
     status: InvoiceStatus = InvoiceStatus.DRAFT
 
     customer_id: str
+    #: Nur in der Antwort: `helpers/kunden.mit_kundennamen` legt den Namen aus
+    #: dem Stamm daneben (seit 2026-11-24). Gespeichert wird er nie
+    #: (`create_credit_note` schreibt ohne das Feld); ein Altbeleg, der ihn
+    #: traegt, behaelt ihn.
+    customer_name: Optional[str] = None
 
     credit_date: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -615,6 +628,9 @@ class Commission(BaseModel):
     partner_id: str
     invoice_id: str
     customer_id: str
+    #: Nur in der Antwort (`helpers/kunden.mit_kundennamen`, seit 2026-11-24),
+    #: nie im Dokument.
+    customer_name: Optional[str] = None
     commission_amount: float
     commission_rate: float
     invoice_amount: float

@@ -27,7 +27,7 @@ const DecorateArticleModal = ({
       <div className="modal max-w-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 className="modal-title flex items-center gap-2">
-            <Sparkles className="h-5 w-5 text-purple-600" />
+            <Sparkles className="h-5 w-5 text-[#86154B]" />
             Artikel schmücken – {item.article_name}
           </h3>
         </div>
@@ -43,7 +43,7 @@ const DecorateArticleModal = ({
                     setDecorateForm(pickApplicableDecorations(d.decorations, decorateFields));
                     setDecorationName(d.decoration_name || d.decorated_number || '');
                   }}
-                    className="w-full text-left p-2 hover:bg-purple-50 text-sm flex justify-between items-center">
+                    className="w-full text-left p-2 hover:bg-[#86154B]/5 text-sm flex justify-between items-center">
                     <span><strong>{d.decoration_name || d.decorated_number}</strong> – {d.article_name || 'Artikel'}</span>
                     <span className="text-xs text-gray-500">{Object.keys(d.decorations || {}).length} Ergänzungen</span>
                   </button>
@@ -84,8 +84,8 @@ const DecorateArticleModal = ({
             )}
           </div>
           {Object.keys(decorateForm).length > 0 && (
-            <div className="bg-purple-50 border border-purple-200 rounded-lg p-3">
-              <p className="text-xs font-medium text-purple-700 mb-1">Vorschau:</p>
+            <div className="bg-[#86154B]/5 border border-[#86154B]/30 rounded-lg p-3">
+              <p className="text-xs font-medium text-[#86154B] mb-1">Vorschau:</p>
               {Object.entries(decorateForm).map(([key, val]) => {
                 const field = decorateFields.find(f => f.key === key);
                 return (
@@ -108,8 +108,7 @@ const DecorateArticleModal = ({
           </div>
           <div className="flex gap-2">
             <Button variant="ghost" onClick={onClose}>Abbrechen</Button>
-            <Button onClick={onSaveDecoration} disabled={savingDecoration || Object.keys(decorateForm).length === 0 || !decorationName?.trim()}
-              className="bg-purple-600 hover:bg-purple-700">
+            <Button onClick={onSaveDecoration} disabled={savingDecoration || Object.keys(decorateForm).length === 0 || !decorationName?.trim()}>
               <Sparkles className="h-4 w-4 mr-2" />{savingDecoration ? 'Speichern...' : 'Schmückung speichern'}
             </Button>
           </div>

@@ -142,6 +142,9 @@ OHNE_PERSONENBEZUG = {
     # Die Marke der Demodaten (`services/demo_seed`): Version, Datum, Mengen -
     # bewusst ohne Nutzer oder Adresse.
     "demo_seed",
+    # Die drei Mail-Signaturen (CLAUDE.md 5.9c): Firmenangaben, bewusst ohne
+    # `updated_by` - niemand steht darin.
+    "mail_signaturen",
     # `settings` las bis 2026-10-20 der Lieferschein (`{"type": "company"}`),
     # geschrieben wurde sie nie - die Sammlung gibt es nicht. Seitdem liest
     # niemand mehr daraus; der Eintrag schadet nicht.

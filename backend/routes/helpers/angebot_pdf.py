@@ -12,6 +12,7 @@ from __future__ import annotations
 from .bearbeiter import bearbeiter_des_belegs
 from .business import zahlungsart_text
 from .laufzettel import laufzettel_zu_angebot
+from .verkaeufer import verkaeufer_des_angebots
 
 
 def angesprochene_person(angebot: dict, kunde: dict | None):
@@ -43,9 +44,12 @@ def angesprochene_person(angebot: dict, kunde: dict | None):
 async def angebot_pdf_kontext(db, angebot: dict, kunde: dict | None, sprache: str) -> dict:
     """Kontext fuer `PDFService.generate_sales_quote_html`.
 
-    * ``bearbeiter``: der Anleger ueber `helpers/bearbeiter.bearbeiter_des_belegs`
-      (Name, Durchwahl, E-Mail, Funktion) - derselbe Helfer wie Bestellung
-      und Rechnung;
+    * ``bearbeiter``: der **wirksame Verkaeufer** (seit 2026-11-26,
+      `helpers/verkaeufer`, CLAUDE.md 5.11) ueber
+      `helpers/bearbeiter.bearbeiter_des_belegs` (Name, Durchwahl, E-Mail,
+      Funktion) - derselbe Helfer wie Bestellung und Rechnung, die weiter
+      ihren Anleger zeigen. Vorher stand hier der Anleger, nach
+      "Einkaufsanfrage -> Angebot" also der Einkaeufer;
     * ``angesprochen``: `angesprochene_person`;
     * ``referenz`` ("Ihre Anfrage"): ``customer_reference`` am Angebot, sonst
       die Referenz des Laufzettels zum Angebot (CLAUDE.md 5.13), sonst leer;
@@ -57,7 +61,8 @@ async def angebot_pdf_kontext(db, angebot: dict, kunde: dict | None, sprache: st
         laufzettel = await laufzettel_zu_angebot(db, angebot["id"])
         referenz = str((laufzettel or {}).get("customer_reference") or "").strip()
     return {
-        "bearbeiter": await bearbeiter_des_belegs(db, angebot.get("created_by")),
+        "bearbeiter": await bearbeiter_des_belegs(
+            db, await verkaeufer_des_angebots(db, angebot) or angebot.get("created_by")),
         "angesprochen": angesprochene_person(angebot, kunde),
         "referenz": referenz,
         "zahlungsart": zahlungsart_text(

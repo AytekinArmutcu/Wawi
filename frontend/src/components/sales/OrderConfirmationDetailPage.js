@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 import { ArrowLeft, Save, Trash2, Edit, FileDown, Mail, Send, ChevronDown, Truck, GitBranch, Settings, FileText as Template, Warehouse } from 'lucide-react';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import ProjectModal from '../ProjectModal';
@@ -13,6 +14,7 @@ import QuoteItemCard from './quote/QuoteItemCard';
 import { mitGewicht } from './salesinquiry/InquiryFormHelpers';
 import { taxFactorFromDocument, taxLabelFromDocument } from '../../utils/taxRate';
 import { frachtbetrag } from './quote/quoteTotals';
+import { bestellnummern, bestellnummernText } from './confirmation/bestellnummern';
 import { validierungstext } from '../../utils/apiClient';
 
 /**
@@ -29,7 +31,10 @@ import { validierungstext } from '../../utils/apiClient';
  */
 const summenDerAb = (items, beleg, freiHausSchwelle) => {
   const waren = (items || []).reduce((s, it) => s + (parseFloat(it.total_price) || 0), 0);
-  const subtotal = Math.round((waren + frachtbetrag(beleg, freiHausSchwelle)) * 100) / 100;
+  // Frei Haus nach dem Warenwert der (geaenderten) Positionen mit der
+  // bestaetigten Menge - dieselbe Regel wie der Server (CLAUDE.md §5.6b).
+  const fracht = frachtbetrag({ ...beleg, items }, freiHausSchwelle, { bestaetigt: true });
+  const subtotal = Math.round((waren + fracht) * 100) / 100;
   const tax_amount = Math.round(subtotal * taxFactorFromDocument(beleg) * 100) / 100;
   return { subtotal, tax_amount, total_amount: Math.round((subtotal + tax_amount) * 100) / 100 };
 };
@@ -43,8 +48,12 @@ import StockPickModal from './confirmation/StockPickModal';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
+import { angemeldeterNutzer } from '../../utils/sessionUser';
 const OrderConfirmationDetailPage = ({ apiClient }) => {
   const { confirmationId } = useParams();
+  // Löschen darf nur ein Admin, und nur ohne Folgebelege (CLAUDE.md §5.5e) –
+  // der Server prüft beides, der Knopf steht nur für Admins da.
+  const istAdmin = angemeldeterNutzer()?.role === 'admin';
   const confirm = useConfirm();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -52,7 +61,10 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
 
   const [confirmation, setConfirmation] = useState(null);
   const vorgaenge = useVorgaenge([confirmation?.project_number], confirmation?.status);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts (Material, Druck,
+  // Zusatzmaße), nicht seine Artikel.
+  const { produkte: articles } = useProduktAuswahl(apiClient, toast);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
   const [productSettings, setProductSettings] = useState(null);
@@ -98,9 +110,8 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [confRes, articlesRes, psRes, brRes] = await Promise.all([
+      const [confRes, psRes, brRes] = await Promise.all([
         apiClient.get(`/order-confirmations/${confirmationId}`),
-        apiClient.get('/articles'),
         apiClient.get('/product-settings').catch(() => ({ data: null })),
         apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
       ]);
@@ -115,7 +126,6 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       }
       setConfirmation(data);
       setEditForm(data);
-      setArticles(articlesRes.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));
         setProductSettings(psRes.data);
@@ -166,7 +176,13 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       toast({ title: "Gelöscht", description: `Auftragsbestätigung ${confirmation.confirmation_number} wurde gelöscht.` });
       navigate('/sales/order-confirmations');
     } catch (error) {
-      toast({ title: "Fehler", description: "Auftragsbestätigung konnte nicht gelöscht werden.", variant: "destructive" });
+      // Mit Folgebelegen, Entnahmen oder bestellter Bestellung: der Server sagt, woran es hängt.
+      const grund = error?.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof grund === 'string' ? grund : "Auftragsbestätigung konnte nicht gelöscht werden.",
+        variant: "destructive",
+      });
     }
   };
 
@@ -299,21 +315,24 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="ghost" size="sm" onClick={() => navigate('/sales/order-confirmations')}>
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">Auftragsbestätigung {confirmation.confirmation_number}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex max-md:flex-wrap items-center gap-2">
               <p className="text-sm text-gray-500">
                 Kunde: {confirmation.customer_name}
                 {confirmation.quote_number && (
                   <> | Angebot: <Link to={`/sales/quotes/${confirmation.sales_quote_id}`} className="text-primary hover:underline">{confirmation.quote_number}</Link></>
                 )}
-                {confirmation.order_number && (
-                  <> | Bestellung: {confirmation.order_number}</>
+                {/* Alle Bestellungen der AB (eine AB je Angebot, CLAUDE.md §5.5e). */}
+                {bestellnummern(confirmation).length > 0 && (
+                  <span data-testid="ab-bestellungen">
+                    {' | '}{bestellnummern(confirmation).length > 1 ? 'Bestellungen' : 'Bestellung'}: {bestellnummernText(confirmation)}
+                  </span>
                 )}
               </p>
               {confirmation.project_number && (
@@ -324,7 +343,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
             </div>
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           {editing ? (
             <>
               <Button variant="ghost" onClick={() => { setEditing(false); setEditForm(confirmation); }}>Abbrechen</Button>
@@ -394,10 +413,12 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 <Edit className="h-4 w-4" />
                 <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Bearbeiten</span>
               </Button>
-              <Button variant="outline" onClick={deleteConfirmation} data-testid="delete-confirmation-btn" className="text-red-600 border-red-200 hover:bg-red-50 relative group" title="Löschen">
-                <Trash2 className="h-4 w-4" />
-                <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Löschen</span>
-              </Button>
+              {istAdmin && (
+                <Button variant="outline" onClick={deleteConfirmation} data-testid="delete-confirmation-btn" className="text-red-600 border-red-200 hover:bg-red-50 relative group" title="Löschen">
+                  <Trash2 className="h-4 w-4" />
+                  <span className="absolute -bottom-9 left-1/2 -translate-x-1/2 px-2 py-1 bg-gray-800 text-white text-xs rounded whitespace-nowrap opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50">Löschen</span>
+                </Button>
+              )}
             </>
           )}
         </div>
@@ -417,9 +438,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                   <option value="cancelled">Storniert</option>
                 </select>
               ) : (
-                <>
-                  <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" form="detail" />
-                </>
+                <BelegStatus status={confirmation.status} stufe={vorgaenge[confirmation.project_number]} projekt={confirmation.project_number} belegart="AB" form="detail" />
               )}
             </div>
             <div>
@@ -445,6 +464,11 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
                 <p className="text-gray-400 mt-1">–</p>
               )}
             </div>
+          </div>
+          {/* Verkäufer: folgt dem Angebot, hier nur Anzeige (CLAUDE.md §5.11). */}
+          <div className="mt-4">
+            <p className="text-sm text-gray-600">Verkäufer</p>
+            <p className="font-medium mt-1" data-testid="confirmation-seller">{confirmation.seller_name || '–'}</p>
           </div>
         </div>
       </div>
@@ -570,7 +594,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
       {/* Modals */}
       <NoteTemplateManager show={showTemplateManager} onClose={() => setShowTemplateManager(false)} apiClient={apiClient} toast={toast} onTemplatesChanged={loadNoteTemplates} />
       <EmailModal show={showEmailModal} onClose={() => setShowEmailModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} onDataRefresh={loadData} documentType="confirmation" documentNumber={confirmation.confirmation_number} />
-      <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
+      <TransportCalculatorModal show={showTransportModal} onClose={() => setShowTransportModal(false)} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} editing={editing} editForm={editForm} onDataRefresh={loadData} saveEndpoint={saveEndpoint} bestaetigt />
       <DecorateArticleModal show={showDecorateModal} onClose={() => { setShowDecorateModal(false); setDecorateItemIndex(null); }} quote={confirmation} quoteId={confirmationId} apiClient={apiClient} toast={toast} resolveProperty={resolveProperty} itemIndex={decorateItemIndex} onDataRefresh={loadData} saveEndpoint={saveEndpoint} />
       <StockPickModal
         open={showStockPickModal}

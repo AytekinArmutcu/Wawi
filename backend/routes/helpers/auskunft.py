@@ -42,7 +42,10 @@ from typing import Any
 #: (``helpers/attachments.adopt_inline_attachments`` schreibt sie erst beim
 #: naechsten Speichern in die zentrale Ablage um). Eine Auskunft von hundert
 #: Megabyte ist keine.
-IMMER_OHNE = ("file_data", "password_hash", "password")
+#: ``password_enc``: das verschluesselte Passwort des eigenen Postfachs
+#: (``users.smtp.password_enc``, CLAUDE.md 5.9a) - geht nie mit, auch nicht
+#: verschluesselt. Benutzername und Absenderadresse duerfen mit.
+IMMER_OHNE = ("file_data", "password_hash", "password", "password_enc")
 
 #: Obergrenze je Fundstelle. Hoch genug, dass sie im Alltag nicht greift; wird
 #: sie doch erreicht, steht das in der Auskunft (``unvollstaendig``) - eine
@@ -96,7 +99,11 @@ class Fundstelle:
 #: aus; Art. 15 Abs. 4 nimmt die Rechte anderer ausdruecklich aus.
 INTERN_IM_KUNDENEXPORT = (
     "purchase_price_per_1000", "purchase_price", "calculated_price",
-    "rpt_purchase_prices", "supplier_id", "supplier_name",
+    # RPT-Angaben: fruehere Bestellungen beim Lieferanten samt Einkaufspreis
+    # (CLAUDE.md 5.5g). Bis 2026-11-26 stand ein an der Einkaufsanfrage
+    # geaenderter Preis in `rpt_purchase_prices` (schon hier ausgenommen),
+    # seitdem in `rpt_infos` - deshalb gehen auch die nicht mehr mit.
+    "rpt_purchase_prices", "rpt_infos", "supplier_id", "supplier_name",
     "supplier_delivery_time_min", "supplier_delivery_time_max",
     "internal_notes",
 )
@@ -109,8 +116,10 @@ INTERN_IM_KUNDENEXPORT = (
 #: Fundstelle der beiden Tabellen (siehe `_ohne_mitarbeiter` unten).
 #: `created_by_name` steht nur noch in Alt-Eintraegen der Schmueckungen
 #: (`decorated_articles`, AUDIT.md #117) - der Klarname des Anlegenden.
+#: `reply_to`/`sender_address` am Versandprotokoll (seit 2026-11-26, CLAUDE.md
+#: 5.9a): Antwort- und ggf. Absenderadresse des versendenden Mitarbeiters.
 MITARBEITERANGABEN = ("user_email", "sales_representative", "sales_representative_name",
-                      "created_by_name")
+                      "created_by_name", "reply_to", "sender_address")
 
 #: Was an einer Provision nicht in die **Kunden**auskunft gehoert (AUDIT.md
 #: #115): Satz und Betrag sind eine Angabe ueber den Handelsvertreter und
@@ -128,7 +137,10 @@ KUNDE: tuple = (
     Fundstelle("customer_files", ("customer_id",), "Hinterlegte Dateien",
                ohne=("file_data",)),
 
-    Fundstelle("sales_inquiries", ("customer_id",), "Verkaufsanfragen"),
+    # Seit 2026-11-25 hat auch die Anfrage interne Notizen (CLAUDE.md 5.1d);
+    # die gehoeren dem Betreiber wie bei jedem anderen Beleg.
+    Fundstelle("sales_inquiries", ("customer_id",), "Verkaufsanfragen",
+               intern=("internal_notes",)),
     Fundstelle("order_confirmations", ("customer_id",), "Auftragsbestaetigungen",
                intern=INTERN_IM_KUNDENEXPORT),
     Fundstelle("purchase_inquiries", ("customer_id",), "Einkaufsanfragen zum Auftrag",
@@ -146,6 +158,10 @@ KUNDE: tuple = (
     # Belegfunktion - sie gehen beim Loeschen ganz (`loeschen.GANZ_WEG`); die
     # Belege tragen ihre Schmueckung selbst (`item.decorations`).
     Fundstelle("decorated_articles", ("customer_id",), "Kundenspezifische Schmueckungen"),
+    # Die zuletzt verwendete Kunden-Artikelnummer je Artikel (seit 2026-11-11,
+    # `helpers/kundenartikel`). Ohne Belegfunktion - geht beim Loeschen ganz.
+    Fundstelle("customer_article_numbers", ("customer_id",),
+               "Gemerkte Kunden-Artikelnummern", sortierung="updated_at"),
     # Altbestand: der Produktionsplan wird heute aus den Bestellungen
     # berechnet, die alte Sammlung aber noch gelesen - mit Kundenname und
     # -nummer je Eintrag (AUDIT.md #117).
@@ -257,6 +273,8 @@ NUR_BELEGKOPF = (
     "id", "created_at", "updated_at", "status",
     "created_by", "updated_by", "approved_by", "approved_at",
     "uploaded_by", "picked_by", "created_by_email",
+    # Verkaeufer an Angebot und AB (seit 2026-11-26, CLAUDE.md 5.11).
+    "seller_id",
     # die fachliche Nummer, je nach Beleg anders benannt
     "inquiry_number", "quote_number", "confirmation_number", "order_number",
     "invoice_number", "credit_note_number", "dunning_number",
@@ -264,20 +282,23 @@ NUR_BELEGKOPF = (
 )
 
 MITARBEITER: tuple = (
-    Fundstelle("users", ("id",), "Zugang", ohne=("password_hash", "password")),
+    Fundstelle("users", ("id",), "Zugang",
+               ohne=("password_hash", "password", "smtp.password_enc")),
 
     Fundstelle("sales_inquiries", ("created_by",), "Von dieser Person angelegt: Verkaufsanfragen",
                nur=NUR_BELEGKOPF),
-    Fundstelle("sales_quotes", ("created_by", "approved_by"),
-               "Von dieser Person angelegt oder freigegeben: Angebote",
+    # `seller_id`: Verkaeufer, seit 2026-11-26 (CLAUDE.md 5.11).
+    Fundstelle("sales_quotes", ("created_by", "approved_by", "seller_id"),
+               "Von dieser Person angelegt, freigegeben oder verkauft: Angebote",
                nur=NUR_BELEGKOPF),
     # `audit_log.user_id` schreibt der Code seit AUDIT.md #35, `user_email`
     # steht nur noch in Altbelegen (#90). Beide gehoeren gesucht.
     # `items.stock_picks.picked_by`: wer ausgelagert hat, seit AUDIT.md #141
     # als ID (vorher der Klarname, den niemand fand).
     Fundstelle("order_confirmations", ("created_by", "audit_log.user_email",
-                                       "audit_log.user_id", "items.stock_picks.picked_by"),
-               "Von dieser Person angelegt oder geaendert: Auftragsbestaetigungen",
+                                       "audit_log.user_id", "items.stock_picks.picked_by",
+                                       "seller_id"),
+               "Von dieser Person angelegt, geaendert oder verkauft: Auftragsbestaetigungen",
                nur=NUR_BELEGKOPF),
     Fundstelle("purchase_inquiries", ("created_by",), "Von dieser Person angelegt: Einkaufsanfragen",
                nur=NUR_BELEGKOPF),
@@ -324,13 +345,21 @@ MITARBEITER: tuple = (
                nur=NUR_BELEGKOPF),
     Fundstelle("decorated_articles", ("created_by",), "Von dieser Person angelegt: Schmueckungen",
                nur=NUR_BELEGKOPF),
+    Fundstelle("customer_article_numbers", ("updated_by",),
+               "Von dieser Person zuletzt gespeichert: Kunden-Artikelnummern",
+               nur=NUR_BELEGKOPF, sortierung="updated_at"),
 
     # Derselbe Gedanke wie bei NUR_BELEGKOPF, eine Stufe schaerfer: die Angabe
     # ueber den Mitarbeiter ist „hat Beleg X am Tag Y verschickt". **Wer** ihn
     # bekommen hat, ist die Angabe ueber eine andere Person und gehoert in
     # deren Auskunft, nicht in diese - `recipient` bleibt deshalb draussen.
-    Fundstelle("sent_emails", ("sent_by",), "Von dieser Person versendet: E-Mails",
-               nur=("id", "sent_at", "sent_by", "document_type", "document_number"),
+    # Seit 2026-11-26 steht seine Adresse auch als Antwortadresse (und bei
+    # Weg B als Absender) im Protokoll (CLAUDE.md 5.9a) - gesucht und beim
+    # Loeschen durch die Kennung ersetzt wie `sent_by`.
+    Fundstelle("sent_emails", ("sent_by", "reply_to", "sender_address"),
+               "Von dieser Person versendet: E-Mails",
+               nur=("id", "sent_at", "sent_by", "document_type", "document_number",
+                    "reply_to", "sender_address"),
                sortierung="sent_at"),
 )
 

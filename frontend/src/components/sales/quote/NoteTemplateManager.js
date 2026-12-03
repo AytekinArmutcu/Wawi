@@ -78,9 +78,10 @@ const NoteTemplateManager = ({ show, onClose, apiClient, toast, onTemplatesChang
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{maxWidth: '700px'}} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
+        {/* Schließen-Knopf rechts oben: `modal-header` allein setzt ihn unter den Titel. */}
+        <div className="modal-header flex justify-between items-center">
           <h3 className="modal-title">Notizvorlagen verwalten</h3>
-          <Button variant="ghost" size="sm" onClick={onClose}>
+          <Button variant="ghost" size="sm" onClick={onClose} aria-label="Schließen" data-testid="note-template-manager-close">
             <X className="h-4 w-4" />
           </Button>
         </div>

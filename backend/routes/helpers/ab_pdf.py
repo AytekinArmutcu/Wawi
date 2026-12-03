@@ -11,7 +11,7 @@ from __future__ import annotations
 from utils.kalenderwoche import liefer_kw
 
 from .business import zahlungsart_text
-from .laufzettel import laufzettel_zu_beleg, rechnungsangaben
+from .laufzettel import kundenreferenz, laufzettel_zu_beleg, rechnungsangaben
 
 #: Sprachen, in denen es die AB gibt (`services/templates/order_confirmation.LANG`).
 AB_SPRACHEN = ("de", "en", "tr")
@@ -102,7 +102,9 @@ async def ab_pdf_kontext(db, ab: dict, kunde: dict | None, sprache: str) -> dict
 
     return {
         "bestellt_von": angaben["ordered_by"],
-        "referenz": (laufzettel or {}).get("customer_reference") or "",
+        # Laufzettel vor Angebot (seit 2026-11-26): die AB entsteht oft vor
+        # dem Laufzettel, die Kundenreferenz steht dann nur am Angebot.
+        "referenz": await kundenreferenz(db, laufzettel, ab),
         "lieferanschrift": lieferanschrift_der_ab(ab, kunde),
         "lieferung": angaben["delivery_terms"],
         "liefer_kw": versand_kw(laufzettel, bestellung),

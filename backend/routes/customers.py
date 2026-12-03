@@ -6,14 +6,17 @@ Pure CRUD + history + analytics endpoints. Heavy data-shaping helpers live in
 ``services.customer_analytics`` so this module stays focused on HTTP wiring.
 """
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Literal, Optional
+
+from pydantic import BaseModel
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi.responses import JSONResponse
 
 from models import (
-    Address, Customer, CustomerCreate, CustomerHistory, CustomerHistoryCreate,
-    DeliveryAddressCreate, User, UserRole,
+    Address, ContactPerson, ContactPersonCreate, Customer, CustomerCreate, CustomerHistory,
+    CustomerHistoryCreate, DeliveryAddressCreate, User, UserRole,
 )
 from services.customer_analytics import (
     aggregate_products_from_invoices,
@@ -26,6 +29,7 @@ from .helpers import (
     load_cliche_multipliers,
     user_has_permission,
     auskunft,
+    kunden as kundenhilfe,
     loeschen,
     generate_customer_number,
     generate_interessent_number,
@@ -152,30 +156,73 @@ async def create_customer(customer_data: CustomerCreate, current_user: User = De
     return Customer(**(await mit_vertreternamen(db, [customer.dict()]))[0])
 
 
+class InteressentSchnellanlage(BaseModel):
+    """Rumpf von `POST /customers/quick-create` (seit 2026-11-26).
+
+    Pflicht ist nur der Firmenname (fehlt er, wie bisher 400). Die
+    Rechnungsanschrift ist optional; kommt sie, laeuft sie durch
+    `DeliveryAddressCreate` (Strasse, PLZ, Ort Pflicht, nicht leer) und wird
+    als `Address` gespeichert - dasselbe Modell, mit dem der Kunde gelesen wird
+    (CLAUDE.md 7). Vorher nahm der Endpunkt ein freies ``dict`` und kannte nur
+    den Namen; auf dem Angebot stand dann keine Anschrift.
+
+    Ebenso optional ein **Ansprechpartner** (`contact`, seit 2026-11-26):
+    geprueft ueber `ContactPersonCreate` (Funktion Pflicht, E-Mail ueber
+    `EmailStr` - die Eingangspruefung des Kundenformulars), mindestens ein
+    Name. Sein Name steht zusaetzlich als Vor-/Nachname am Kunden - daraus
+    druckt das Angebot „z.Hd.“ (`pdf_service._format_customer`), wie bei
+    einem im Kundenformular erfassten Namen.
+    """
+    company: Optional[str] = None
+    billing_address: Optional[DeliveryAddressCreate] = None
+    contact: Optional[ContactPersonCreate] = None
+
+
 @router.post("/customers/quick-create")
-async def quick_create_customer(data: dict, current_user: User = Depends(get_current_user)):
-    """Quick-create a customer as Interessent (lead) with just a name"""
+async def quick_create_customer(data: InteressentSchnellanlage, current_user: User = Depends(get_current_user)):
+    """Quick-create a customer as Interessent (lead): Name, optional die
+    Rechnungsanschrift (CLAUDE.md 5.1b)."""
     db = get_db()
 
-    company = data.get("company", "").strip()
+    company = (data.company or "").strip()
     if not company:
         raise HTTPException(status_code=400, detail="Firmenname erforderlich")
+    billing_address = (Address(address_type="billing", is_default=True,
+                               **data.billing_address.model_dump()).model_dump()
+                       if data.billing_address else None)
+    kontakte, vorname, nachname = [], "", ""
+    if data.contact is not None:
+        vorname = (data.contact.first_name or "").strip()
+        nachname = (data.contact.last_name or "").strip()
+        if not (vorname or nachname):
+            raise HTTPException(status_code=422,
+                                detail="contact: der Ansprechpartner braucht einen Namen")
+        felder = data.contact.model_dump()
+        felder.update(first_name=vorname, last_name=nachname, is_primary=True,
+                      email=str(data.contact.email) if data.contact.email else None)
+        kontakte = [ContactPerson(**felder).model_dump()]
 
     interessent_number = await generate_interessent_number()
-    now = datetime.now(timezone.utc).isoformat()
+    # Ein Datum, kein ISO-Text (seit 2026-11-24, CLAUDE.md 5.10): die Liste
+    # sortiert `created_at` absteigend, und MongoDB stellt jedes Datum vor
+    # jeden Text - der neue Interessent stand hinter allen anderen Kunden und
+    # fiel ab 2.000 Kunden aus der Liste. In der Antwort macht FastAPI daraus
+    # wieder ISO-Text.
+    now = datetime.now(timezone.utc)
 
     customer = {
         "id": str(uuid.uuid4()),
         "customer_number": interessent_number,
         "customer_type": "interessent",
         "company": company,
-        "first_name": "",
-        "last_name": "",
-        "billing_address": None,
+        # Der Name des Ansprechpartners: „z.Hd.“ auf dem Angebot.
+        "first_name": vorname,
+        "last_name": nachname,
+        "billing_address": billing_address,
         "delivery_addresses": [],
         "email_order_confirmation": None,
         "email_invoices": None,
-        "contacts": [],
+        "contacts": kontakte,
         "payment_terms": "net_30",
         "payment_method": "bank_transfer",
         "vat_id": None,
@@ -199,31 +246,122 @@ async def quick_create_customer(data: dict, current_user: User = Depends(get_cur
 
 
 @router.get("/customers/lookup")
-async def lookup_customers(q: str = "", limit: int = 500,
+async def lookup_customers(q: str = "", limit: int = MAX_LISTE,
                            current_user: User = Depends(get_current_user)):
-    """Schlanke Liste fuer Auswahlfelder: nur was ein Dropdown braucht.
+    """Die Kundenauswahl: **alle** waehlbaren Kunden, je Kunde nur die Felder
+    eines Auswahlfelds (seit 2026-11-24, CLAUDE.md §5.10).
 
-    Der volle Kundensatz traegt Adressen, Ansprechpartner und Notizen; fuer die
-    Auswahl reichen Nummer und Name. Damit laesst sich serverseitig suchen,
-    statt den ganzen Stamm zu laden und im Browser zu filtern (AUDIT.md #20).
+    Vorher luden zehn Stellen im Frontend `GET /customers` - hoechstens 2.000
+    volle Saetze, neueste zuerst. Ab dem 2.001. Kunden fehlten die aeltesten
+    in jeder Auswahl. Hier geht der ganze Stamm hinaus, aber schlank
+    (`helpers/kunden.auswahl_zeile`): ohne Adressen, Ansprechpartner und Notizen; ob
+    eine Mailadresse da ist, sagt `has_email`. Den vollen Satz laedt eine
+    Seite erst fuer den gewaehlten Kunden (`GET /customers/{id}`).
+
+    * Pseudonymisierte fehlen (wie in `get_customers`), **inaktive bleiben
+      drin** und tragen `is_active: false` - das Frontend blendet sie ueber
+      `waehlbareKunden` aus, ein schon gewaehlter bleibt sichtbar. Der
+      Lager-Kunde steht drin (`is_internal_warehouse`).
+    * Sortiert nach Anzeigename, deutsch und ohne Gross-/Kleinschreibung
+      (`helpers/kunden.sortierschluessel`) - in Python, weil MongoDB den Namen aus
+      Firma oder Person erst bilden muesste und eine Kollation am Server
+      Umlaute anders stellt als die Suche im Browser.
+    * Ohne Pydantic-Modell je Zeile: bei 10.000 Kunden zaehlt jede Millisekunde.
+    * `limit` hat `MAX_LISTE` als Vorgabe und Deckel; eine Kappung meldet
+      `X-Truncated`, `apiClient.meldeKappung` zeigt sie an.
     """
     db = get_db()
-    filter_ = {}
+    filter_ = {"geloescht_am": None}
     if q.strip():
         muster = suchmuster(q)
-        filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
-                           {"first_name": muster}, {"last_name": muster}]}
-    treffer = await db.customers.find(
-        filter_, {"_id": 0, "id": 1, "customer_number": 1, "company": 1,
-                  "first_name": 1, "last_name": 1, "is_internal_warehouse": 1,
-                  "customer_type": 1},
-    ).sort("company", 1).limit(max(1, min(limit, MAX_LISTE))).to_list(MAX_LISTE)
-    return treffer
+        filter_ = {"$and": [filter_, {"$or": [
+            {"company": muster}, {"customer_number": muster},
+            {"first_name": muster}, {"last_name": muster},
+            {"billing_address.city": muster}, {"billing_address.postal_code": muster}]}]}
+    limit = max(1, min(limit, MAX_LISTE))
+    zeilen = [kundenhilfe.auswahl_zeile(k) async for k in
+              db.customers.find(filter_, kundenhilfe.AUSWAHL_PROJEKTION)]
+    kopf = {"X-Total-Count": str(len(zeilen))}
+    if len(zeilen) > limit:
+        kopf["X-Truncated"] = "true"
+    # Direkt als JSON: die Zeilen tragen nur Text, Wahrheitswerte und `None`.
+    # `jsonable_encoder` ginge sonst jedes der 14 Felder jeder Zeile einzeln
+    # durch - bei 10.000 Kunden etwa die Haelfte der Antwortzeit.
+    return JSONResponse(kundenhilfe.auswahl_sortiert(zeilen)[:limit], headers=kopf)
+
+
+#: Wo die Kundenliste sucht (seit 2026-11-24): neben Nummer und Namen auch
+#: Ort und PLZ der Rechnungsanschrift und die Mailadressen - Stammfelder und
+#: Ansprechpartner. Ein Kunde hat kein Feld `email`/`city` (CLAUDE.md §5.1a).
+KUNDENSUCHE_FELDER = (
+    "customer_number", "company", "first_name", "last_name",
+    "billing_address.city", "billing_address.postal_code",
+    "email_order_confirmation", "email_invoices", "contacts.email",
+)
+
+#: Deutsch, ohne Ruecksicht auf Gross-/Kleinschreibung und Umlaute:
+#: "Ärmel" steht bei "A", "bäcker" vor "Clausen". Eine Kollation braucht kein
+#: Recht ueber `find` hinaus - `wawi_app` (nur `readWrite`, §8) darf sie.
+NAMENS_KOLLATION = {"locale": "de", "strength": 1}
+
+
+def _kundensuche(q: str) -> dict:
+    """Jedes Wort muss in einem der Felder vorkommen ("müller dortmund").
+
+    Die Laengengrenze prueft `suchmuster` am ganzen Begriff; jedes Wort geht
+    danach einzeln durch denselben Helfer (maskiert, ohne Gross-/Klein).
+    """
+    if not (q or "").strip():
+        return {}
+    suchmuster(q)
+    woerter = q.split()
+    bedingungen = [{"$or": [{feld: suchmuster(wort)} for feld in KUNDENSUCHE_FELDER]}
+                   for wort in woerter]
+    return bedingungen[0] if len(bedingungen) == 1 else {"$and": bedingungen}
+
+
+def _als_text(feld: str) -> dict:
+    """Ein Feld als getrimmter Text - kein Text (fehlt, `None`) wird leer."""
+    return {"$trim": {"input": {"$cond": [
+        {"$eq": [{"$type": f"${feld}"}, "string"]}, f"${feld}", ""]}}}
+
+
+#: Der Anzeigename als Sortierfeld: Firma, sonst "Nachname Vorname". Eine
+#: Firma aus Leerzeichen zaehlt als leer.
+_ANZEIGENAME = {"$let": {
+    "vars": {"firma": _als_text("company"),
+             "person": {"$trim": {"input": {"$concat": [
+                 _als_text("last_name"), " ", _als_text("first_name")]}}}},
+    "in": {"$cond": [{"$gt": [{"$strLenCP": "$$firma"}, 0]}, "$$firma", "$$person"]},
+}}
+
+
+async def _kunden_nach_name(db, filter_: dict, skip: int, limit: int) -> list:
+    """Eine Seite, sortiert nach Anzeigename - in MongoDB, damit `skip` und
+    `limit` zur Sortierung passen.
+
+    Ohne Namen ganz unten (§5.1a: leere Werte stehen unten). Kundennummer und
+    `id` brechen Gleichstand, sonst stuende bei zwei gleichnamigen Kunden einer
+    auf zwei Seiten und der andere auf keiner.
+    """
+    pipeline = [
+        {"$match": filter_},
+        {"$addFields": {"_sortname": _ANZEIGENAME}},
+        {"$addFields": {"_ohne_namen": {"$cond": [
+            {"$gt": [{"$strLenCP": "$_sortname"}, 0]}, 0, 1]}}},
+        {"$sort": {"_ohne_namen": 1, "_sortname": 1, "customer_number": 1, "id": 1}},
+        {"$skip": skip},
+        {"$limit": limit},
+        {"$project": {"_id": 0, "_sortname": 0, "_ohne_namen": 0}},
+    ]
+    return await db.customers.aggregate(
+        pipeline, collation=NAMENS_KOLLATION).to_list(limit)
 
 
 @router.get("/customers", response_model=List[Customer])
 async def get_customers(antwort: Response, q: str = "", skip: int = 0,
                         limit: int = STANDARD_LISTE, geloescht: bool = False,
+                        sortierung: Literal["neueste", "name"] = "neueste",
                         current_user: User = Depends(get_current_user)):
     """Kundenliste.
 
@@ -232,15 +370,17 @@ async def get_customers(antwort: Response, q: str = "", skip: int = 0,
     die **aeltesten** in jeder Auswahlliste - fuer einen Altkunden liess sich
     kein Beleg mehr anlegen, und niemand sah, warum. Jetzt sagt der Header
     `X-Truncated`, dass etwas fehlt, und `q`/`skip` kommen an den Rest.
+
+    **Seitenweise** (seit 2026-11-24): die Kundenliste blaettert in Seiten zu
+    50 mit `sortierung=name` (Anzeigename A-Z, deutsch). Die Vorgabe bleibt
+    `neueste` (`created_at` absteigend) - andere Aufrufer haengen daran. `q`
+    sucht in `KUNDENSUCHE_FELDER`, jedes Wort muss vorkommen.
     """
     db = get_db()
+    skip = max(0, skip)
     limit = max(1, min(limit, MAX_LISTE))
 
-    filter_ = {}
-    if q.strip():
-        muster = suchmuster(q)
-        filter_ = {"$or": [{"company": muster}, {"customer_number": muster},
-                           {"first_name": muster}, {"last_name": muster}]}
+    filter_ = _kundensuche(q)
 
     # Pseudonymisierte Kunden stehen nicht mehr zur Wahl (AUDIT.md #18): der
     # Satz ist gesperrt, ein neuer Beleg darf nicht auf ihn laufen. Ueber
@@ -259,9 +399,14 @@ async def get_customers(antwort: Response, q: str = "", skip: int = 0,
     if gesamt > skip + limit:
         antwort.headers["X-Truncated"] = "true"
 
-    customers = await (db.customers.find(filter_, {"_id": 0})
-                       .sort("created_at", -1).skip(max(0, skip)).limit(limit)
-                       .to_list(limit))
+    if sortierung == "name":
+        customers = await _kunden_nach_name(db, filter_, skip, limit)
+    else:
+        # `id` bricht Gleichstand: importierte Kunden tragen oft dasselbe
+        # `created_at`, und ohne feste Reihenfolge ueberlappten die Seiten.
+        customers = await (db.customers.find(filter_, {"_id": 0})
+                           .sort([("created_at", -1), ("id", 1)])
+                           .skip(skip).limit(limit).to_list(limit))
     await mit_vertreternamen(db, customers)
     result = []
     for customer in customers:

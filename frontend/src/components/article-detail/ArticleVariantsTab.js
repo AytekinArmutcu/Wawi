@@ -217,7 +217,7 @@ const ArticleVariantsTab = ({
           </thead>
           <tbody>
             {treffer.map((t) => {
-              const { variant, index } = t;
+              const { variant } = t;
               const schluessel = zeilenSchluessel(t);
               const istOffen = offen.has(schluessel);
               const kurz = merkmaleKurz(variant, schemaFuer(variant));
@@ -246,7 +246,7 @@ const ArticleVariantsTab = ({
                     </td>
                     <td className="text-right whitespace-nowrap tabular-nums">{gewicht ? `${gewicht} kg` : '—'}</td>
                     <td onClick={(e) => e.stopPropagation()} className="cursor-auto">
-                      <Button size="sm" variant="ghost" onClick={() => onDeleteVariant(index)}
+                      <Button size="sm" variant="ghost" onClick={() => onDeleteVariant(variant.id)}
                         title="Artikel löschen" data-testid={`artikel-loeschen-${variant.id}`}>
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </Button>

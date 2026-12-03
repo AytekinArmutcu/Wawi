@@ -68,13 +68,20 @@ def test_keine_zahl_mit_punkt_mehr():
 
 
 def test_varianten_zweig_im_dialog():
-    """AllCalcModal ueberschreibt Staerken, Menge und EK je Variante - dort
-    ebenfalls als Text mit Komma, nicht wieder ueber parseFloat."""
+    """AllCalcModal schickt je Preiszeile deren Kalkulationswerte (seit
+    2026-11-27 ueber `calcUtils.zeilenPayload`, CLAUDE.md 5.4) - Staerken,
+    Menge und Quotation ebenfalls als Text mit Komma."""
+    eingaben = {"material": "HDPE", "material_staerke": "12.5", "menge": "20000",
+                "quotation": "77.25", "verbund_materialien": [{"material": "PET", "staerke": "8.5"}]}
+    p = js_aufrufen("components/purchase/inquiry/calcUtils.js", "zeilenPayload",
+                    [[{**CALC, "position_number": 1, "article_name": "TEST"}, eingaben]])[0]
+    assert {k: p[k] for k in ("material", "material_staerke", "menge", "quotation")} == {
+        "material": "HDPE", "material_staerke": "12,5", "menge": "20000", "quotation": "77,25"}
+    assert p["verbund_materialien"] == [{"material": "PET", "staerke": "8,5"}]
+    assert p["masse_laenge"] == "250,5"          # der Rest wie die Position
     quelle = (Path(__file__).resolve().parents[2] / "frontend" / "src" / "components"
               / "purchase" / "inquiry" / "AllCalcModal.js").read_text(encoding="utf-8")
-    block = quelle[quelle.index("...buildCalcPayload(form, form, extraBeutelThresholds),"):]
-    block = block[:block.index("};")]
-    assert "parseFloat" not in block and "kommaText(overrides.material_staerke)" in block
+    assert "zeilenPayload(form," in quelle
 
 
 def test_komma_text():

@@ -1,13 +1,13 @@
 """
 Supplier Routes für das ERP-System
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Response
 from typing import List
 from datetime import datetime, timezone
 
 from models import User, UserRole, Supplier, SupplierCreate
-from .helpers import (auskunft, loeschen, get_db, get_current_user,
-                      generate_supplier_number)
+from .helpers import (STANDARD_LISTE, auskunft, lesbare, loeschen, get_db,
+                      get_current_user, generate_supplier_number, uebersicht)
 
 import logging
 
@@ -67,32 +67,28 @@ async def create_supplier(supplier_data: SupplierCreate, current_user: User = De
 
 
 @router.get("/suppliers", response_model=List[Supplier])
-async def get_suppliers(geloescht: bool = False,
+async def get_suppliers(antwort: Response, skip: int = 0, limit: int = STANDARD_LISTE,
+                        geloescht: bool = False,
                         current_user: User = Depends(get_current_user)):
-    """Get all suppliers"""
+    """Lieferantenliste, neueste zuerst.
+
+    **Die Kappung ist nicht mehr still** (seit 2026-11-24, CLAUDE.md 5.10):
+    vorher `to_list(1000)` ohne Hinweis, ab dem 1.001. Lieferanten fehlten die
+    aeltesten in jeder Auswahl. Jetzt wie die Kundenliste: `skip`/`limit`
+    (Vorgabe `STANDARD_LISTE`, hoechstens `MAX_LISTE`), `X-Total-Count`
+    immer, `X-Truncated` bei Kappung.
+    """
     db = get_db()
 
     # Pseudonymisierte Lieferanten stehen nicht mehr zur Wahl (AUDIT.md #18).
     # `None` statt `$exists: False` - siehe `customers.py::get_customers`.
     filter_ = {} if geloescht else {"geloescht_am": None}
-    suppliers = await db.suppliers.find(filter_, {"_id": 0}).sort("created_at", -1).to_list(1000)
-    result = []
-    for supplier in suppliers:
-        try:
-            supplier = parse_supplier_from_mongo(supplier)
-            result.append(Supplier(**supplier))
-        except Exception as e:
-            # Ein Dokument mit Legacy-Wert verschwand hier **stumm** aus der Liste
-            # (AUDIT.md #33) - waehrend z. B. der DATEV-Export es roh liest und
-            # weiter exportiert. Jetzt steht es wenigstens im Log.
-            #
-            # Einen Platzhalter mitzuliefern, wie der Befund vorschlaegt, geht
-            # hier **nicht**: der Endpunkt haengt an einem `response_model`, und
-            # ein unvollstaendiges Objekt liesse die *ganze* Liste mit 500
-            # scheitern - schlimmer als der stille Ausfall eines Eintrags.
-            logger.warning("supplier %s laesst sich nicht lesen: %s", supplier.get("id"), e)
-            continue
-    return result
+    suppliers = await uebersicht(db, "suppliers", filter_, antwort=antwort,
+                                 skip=skip, limit=limit)
+    # Ein Dokument mit Legacy-Wert faellt heraus, statt die ganze Liste mit 500
+    # zu reissen (AUDIT.md #33, #76) - und steht in `X-Unreadable-Count`,
+    # vorher nur im Log.
+    return lesbare(suppliers, Supplier, antwort=antwort, nummernfeld="supplier_number")
 
 
 @router.get("/suppliers/{supplier_id}", response_model=Supplier)

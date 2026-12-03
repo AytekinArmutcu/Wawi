@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToast } from '../../hooks/use-toast';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 import { createPropertyResolver } from '../../utils/propertyResolver';
 import { checkConversionWarning } from '../../utils/conversionCheck';
 import ProjectModal from '../ProjectModal';
@@ -11,12 +12,16 @@ import PurchaseInquiryEmailModal from './inquiry/PurchaseInquiryEmailModal';
 import PriceCalculationModal from './inquiry/PriceCalculationModal';
 import AllCalcModal from './inquiry/AllCalcModal';
 import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
-import { generateVariants } from './inquiry/VariantsTable';
+import { preiszeilenDerPosition } from '../shared/preiszeilenErzeugen';
+import { fehlendeAngaben, keineAngeboten, mehrereDrucke, zeilenText } from '../shared/preiszeilenGruppen';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
+import { meldungOhneVerkaufspreis, zielNachUmwandlung } from './inquiry/ohneVerkaufspreis';
+import { angemeldeterNutzer } from '../../utils/sessionUser';
 import { variantenZuStaffeln } from './inquiry/variantenZuStaffeln';
 import Versandprotokoll from '../shared/Versandprotokoll';
 
 import { useConfirm } from '../../hooks/useConfirm';
+import { verbundBereinigt } from './purchase-inquiries/positionenZumSpeichern';
 const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const { inquiryId } = useParams();
   const confirm = useConfirm();
@@ -31,8 +36,11 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [warehouseId, setWarehouseId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
-  const [editForm, setEditForm] = useState({ salesItems: [], notes: '', status: '' });
-  const [articles, setArticles] = useState([]);
+  const [editForm, setEditForm] = useState({ salesItems: [], notes: '', internal_notes: '', status: '' });
+  // Schlanke Produktauswahl (seit 2026-11-24, CLAUDE.md §5.10): die
+  // Positionen brauchen nur die Kennzeichen des Produkts (Material, Druck,
+  // Zusatzmaße), nicht seine Artikel.
+  const { produkte: articles } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
 
@@ -54,6 +62,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const [extraBeutelThresholds, setExtraBeutelThresholds] = useState([]);
   const [calcMappings, setCalcMappings] = useState({ materialMappings: [], dieCutMappings: [], druckMappings: [], klebverschlussMappings: [], folientypMappings: [] });
   const [allCalcForms, setAllCalcForms] = useState([]);
+  const [allCalcPositionen, setAllCalcPositionen] = useState([]);
   const [selectedItemVariants, setSelectedItemVariants] = useState([]);
 
   // Close forward menu on outside click
@@ -69,18 +78,15 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [piRes, suppRes, artRes, whRes] = await Promise.all([
+      const [piRes, suppRes, whRes] = await Promise.all([
         apiClient.get(`/purchase-inquiries/${inquiryId}`),
         apiClient.get('/suppliers'),
-        apiClient.get('/articles'),
         apiClient.get('/customers/internal-warehouse').catch(() => ({ data: null })),
       ]);
       setPurchaseInquiry(piRes.data);
       setWarehouseId(whRes.data?.id || null);
       const suppData = suppRes.data;
       setSuppliers(Array.isArray(suppData) ? suppData : suppData?.suppliers || []);
-      const artData = artRes.data;
-      setArticles(Array.isArray(artData) ? artData : artData?.articles || []);
 
       // Load linked sales inquiry
       if (piRes.data.sales_inquiry_id) {
@@ -119,7 +125,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     // ergänzt nur (`bearbeitungsPositionen`). Vorher entstand die Liste aus der
     // Verkaufsanfrage und war ohne sie leer.
     const salesItems = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
-    setEditForm({ salesItems, notes: purchaseInquiry.notes || '', status: purchaseInquiry.status || 'pending' });
+    setEditForm({
+      salesItems, notes: purchaseInquiry.notes || '',
+      internal_notes: purchaseInquiry.internal_notes || '', status: purchaseInquiry.status || 'pending',
+    });
   }, [purchaseInquiry, salesInquiry]);
 
   useEffect(() => { if (editing) initializeEditForm(); }, [editing, initializeEditForm]);
@@ -166,8 +175,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         position_number: item.position_number, order_number: item.order_number, date: item.date,
         // `price_per_1000` ist hier der VK (`bearbeitungsPositionen`): der der
         // Verkaufsanfrage, ohne sie der der Einkaufsanfrage. Vorher las das nur
-        // die Verkaufsanfrage, ohne sie ging 0 an den Server.
-        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || item.sales_price_per_1000 || 0,
+        // die Verkaufsanfrage, ohne sie ging 0 an den Server. Kein Rückfall
+        // auf `sales_price_per_1000`: `bearbeitungsPositionen` hat es schon
+        // geprüft, roh kann es der RPT-Preis sein (seit 2026-11-25).
+        quantity: item.quantity || 0, sales_price_per_1000: item.price_per_1000 || 0,
         purchase_price_per_1000: item.purchase_price_per_1000 ? parseFloat(item.purchase_price_per_1000) : null,
         article_id: item.article_id || "unknown", article_name: item.article_name || "Unbekannt",
         variant_id: item.variant_id, variant_number: item.variant_number,
@@ -186,7 +197,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         bottom_width: item.bottom_width, bottom_fold: item.bottom_fold,
         header_size: item.header_size, side_pocket: item.side_pocket,
         folds: item.folds, flap: item.flap,
-        compound_materials: item.compound_materials || [], material_alternatives: item.material_alternatives || [],
+        // Stärke als Zahl, nur vollständige Einträge (`verbundBereinigt`).
+        compound_materials: verbundBereinigt(item.compound_materials), material_alternatives: item.material_alternatives || [],
         print_alternatives: item.print_alternatives || [],
         staffed_prices: item.staffed_prices || [],
         group_id: item.group_id ?? null,
@@ -196,7 +208,8 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         template_version: item.template_version || null,
         template_values: item.template_values || {},
         attachments: item.attachments || [], notes: item.notes,
-        rpt_infos: item.rpt_infos || [], rpt_purchase_prices: item.rpt_purchase_prices || [],
+        // Die eigene Kopie der RPT-Angaben samt geändertem Preis (§5.5g).
+        rpt_infos: item.rpt_infos || [],
         variants: item.variants || [],
         // Die gespeicherte Preiskalkulation (Häkchen am Knopf „Kalkulation")
         // fehlte in der Liste und ging mit jedem Speichern verloren.
@@ -205,7 +218,11 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
         // Die Varianten folgen den Staffeln: gestrichene Mengen fallen weg,
         // neue bekommen Varianten ohne Preise (`variantenZuStaffeln`).
         .map((p) => variantenZuStaffeln(p, resolveProperty));
-      await apiClient.put(`/purchase-inquiries/${inquiryId}`, { items: purchaseItems, notes: editForm.notes, status: editForm.status });
+      await apiClient.put(`/purchase-inquiries/${inquiryId}`, {
+        items: purchaseItems, notes: editForm.notes,
+        // Nur intern, nie in der Mail an den Lieferanten (CLAUDE.md §5.1d).
+        internal_notes: editForm.internal_notes || null, status: editForm.status,
+      });
       toast({ title: "Erfolg", description: "Änderungen gespeichert" });
       setEditing(false);
       loadData();
@@ -261,24 +278,32 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     }
   };
 
+  /** Die Preiszeilen einer Einkaufsposition, wie die Karte sie zeigt: die
+   *  gespeicherten samt fehlender Kombinationen (Material × Druck × Menge). */
+  const abgeglicheneZeilen = (position) => preiszeilenDerPosition(
+    position, position?.variants || [], resolveProperty);
+
   const createQuote = async () => {
     const items = purchaseInquiry?.items || [];
+    // Geprüft wird der abgeglichene Satz (CLAUDE.md §5.4): eine neue
+    // Alternative ohne gespeicherte Zeile rutscht so nicht ungeprüft durch.
+    // Nicht angebotene Zeilen brauchen nichts; eine Position mit Zeilen
+    // braucht mindestens eine angebotene. Gespiegelt im Server
+    // (`utils/preiszeilen_pflicht`).
+    const positionen = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
     const missing = [];
     items.forEach((item, i) => {
       const pos = item.position_number || (i + 1);
-      const itemVariants = item.variants || [];
+      const position = positionen[i] || item;
+      const itemVariants = abgeglicheneZeilen(position);
       const fields = [];
       if (itemVariants.length > 0) {
-        // Artikel vorhanden: Artikel-Felder prüfen
-        itemVariants.forEach((v, vi) => {
-          const vf = [];
-          if (!v.purchase_price_per_1000) vf.push('EK/1.000');
-          if (!v.supplier_id) vf.push('Lieferant');
-          if (!v.delivery_time_min && !v.delivery_time_max) vf.push('Lieferzeit');
-          if (vf.length > 0) {
-            const label = v.label || `Artikel ${vi + 1}`;
-            fields.push(`${label}: ${vf.join(', ')}`);
-          }
+        const mitZeilen = { ...position, variants: itemVariants };
+        if (keineAngeboten(mitZeilen)) fields.push('keine Zeile angeboten');
+        const mitDruck = mehrereDrucke(position);
+        fehlendeAngaben(mitZeilen).forEach(({ zeile, felder }) => {
+          const vf = felder.map((f) => (f === 'EK' ? 'EK/1.000' : f));
+          fields.push(`${zeilenText(zeile, { mitDruck }, resolveProperty)}: ${vf.join(', ')}`);
         });
       } else {
         // Keine Artikel: Item-Level-Felder prüfen
@@ -296,7 +321,16 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     try {
       const response = await apiClient.post(`/purchase-inquiries/${inquiryId}/convert-to-quote`);
       toast({ title: "Erfolg", description: `Angebot ${response.data.quote_number} erstellt` });
-      navigate('/purchase/inquiries');
+      // Ohne Verkaufspreis steht die Position im Angebot auf 0 (nie der EK);
+      // freigeben und versenden geht erst, wenn er eingetragen ist.
+      const ohneVk = meldungOhneVerkaufspreis(response.data);
+      if (ohneVk) toast(ohneVk);
+      // Ins neue Angebot (seit 2026-11-26) - dort wird der Verkaufspreis
+      // eingetragen; der Toast bleibt beim Seitenwechsel stehen. Ohne
+      // Leserecht auf den Verkauf bleibt man hier.
+      const ziel = zielNachUmwandlung(response.data, angemeldeterNutzer());
+      if (ziel) navigate(ziel);
+      else loadData();
     } catch (error) {
       toast({ title: "Fehler", description: error.response?.data?.detail || "Angebot konnte nicht erstellt werden", variant: "destructive" });
     }
@@ -317,13 +351,9 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     setPriceCalcForm(defaults);
     setSelectedItemForCalc({ ...item, index });
 
-    // Collect variants for this item
-    const purchaseItem = purchaseInquiry.items?.find(p => p.position_number === item.position_number) || {};
-    const savedVariants = purchaseItem.variants || [];
-    const itemVariants = savedVariants.length > 0
-      ? savedVariants
-      : generateVariants(salesItem || item, resolveProperty, []);
-    setSelectedItemVariants(itemVariants);
+    // Die Preiszeilen der Position, wie die Karte sie zeigt (`item` ist die
+    // Position der Karte: Einkaufsanfrage, ergänzt um die Verkaufsanfrage).
+    setSelectedItemVariants(abgeglicheneZeilen(item));
 
     setShowPriceCalcModal(true);
   };
@@ -335,19 +365,19 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     setCalcMappings(mappings);
     const items = purchaseInquiry.items || [];
     const salesItems = salesInquiry?.items || [];
-    const forms = items.map(item => {
+    const positionen = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
+    const forms = items.map((item, i) => {
       const salesItem = salesItems.find(si => si.position_number === item.position_number);
       const existingCalc = item.price_calculation || null;
       const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
       const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplier?.fob_to_dap ?? false, templatesMap);
-      // Attach variants to each form
-      const savedVariants = item.variants || [];
-      defaults._variants = savedVariants.length > 0
-        ? savedVariants
-        : generateVariants(salesItem || item, resolveProperty, []);
-      defaults._itemIndex = items.indexOf(item);
+      // Die Preiszeilen wie auf der Karte (abgeglichen). Der Dialog speichert
+      // den ganzen Satz zurück, auch die nicht angebotenen Zeilen.
+      defaults._variants = abgeglicheneZeilen(positionen[i] || item);
+      defaults._itemIndex = i;
       return defaults;
     });
+    setAllCalcPositionen(positionen);
     setAllCalcForms(forms);
     setShowAllCalcModal(true);
   };
@@ -429,12 +459,27 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
 
       {/* Notizen */}
       <div className="card">
-        <div className="card-header"><h3 className="card-title">Notizen</h3></div>
+        <div className="card-header"><h3 className="card-title">Notizen (gehen an Lieferant und Angebot)</h3></div>
         <div className="card-body">
           {editing ? (
             <textarea className="form-input w-full" rows="4" value={editForm.notes || ''} onChange={(e) => setEditForm({ ...editForm, notes: e.target.value })} placeholder="Notizen zur Einkaufsanfrage..." data-testid="notes-textarea" />
           ) : (
             <p className="text-gray-900 whitespace-pre-wrap">{purchaseInquiry.notes || 'Keine Notizen'}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Interne Notizen – laufen intern weiter, nie nach außen (CLAUDE.md §5.1d) */}
+      <div className="card border-l-4 border-l-amber-400">
+        <div className="card-header">
+          <h3 className="card-title text-sm font-semibold text-amber-700">Interne Notizen</h3>
+          <span className="text-xs text-amber-600 bg-amber-50 px-2 py-0.5 rounded-full">Nur intern – steht in keiner Mail und auf keinem Beleg.</span>
+        </div>
+        <div className="card-body">
+          {editing ? (
+            <textarea className="form-input w-full" rows="3" value={editForm.internal_notes || ''} onChange={(e) => setEditForm({ ...editForm, internal_notes: e.target.value })} placeholder="Interne Anmerkungen zur Einkaufsanfrage..." data-testid="internal-notes-textarea" />
+          ) : (
+            <p className="whitespace-pre-wrap text-sm text-gray-600">{purchaseInquiry.internal_notes || 'Keine internen Notizen'}</p>
           )}
         </div>
       </div>
@@ -457,6 +502,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           initialForm={priceCalcForm}
           initialResult={priceCalcResult}
           variants={selectedItemVariants}
+          resolveProperty={resolveProperty}
           onClose={() => setShowPriceCalcModal(false)}
         />
       )}
@@ -466,6 +512,10 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
           apiClient={apiClient}
           inquiryId={inquiryId}
           initialForms={allCalcForms}
+          materialMappings={calcMappings.materialMappings}
+          druckMappings={calcMappings.druckMappings}
+          printCosts={printCostDefaults}
+          positionen={allCalcPositionen}
           onClose={() => setShowAllCalcModal(false)}
           onSaved={loadData}
         />

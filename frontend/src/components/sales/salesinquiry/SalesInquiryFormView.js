@@ -3,6 +3,9 @@ import { Plus, Save, X } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { InquiryPositionForm } from './InquiryPositionForm';
+import { kundenName } from '../../../utils/kundenAuswahl';
+import KundenreferenzFeld from '../../shared/KundenreferenzFeld';
+import InteressentSchnellanlage from '../../shared/InteressentSchnellanlage';
 
 const SalesInquiryFormView = ({ si }) => (
   <form onSubmit={si.handleSubmit} className="space-y-6">
@@ -34,7 +37,7 @@ const SalesInquiryFormView = ({ si }) => (
           <Input type="text" className="form-input w-full"
             value={si.customerSearchTerm}
             onChange={(e) => { si.setCustomerSearchTerm(e.target.value); si.setShowCustomerDropdown(true); if (!e.target.value) si.selectCustomer({ id: '' }); }}
-            onFocus={() => si.setShowCustomerDropdown(true)}
+            onFocus={() => { si.schliesseAlleListen(); si.setShowCustomerDropdown(true); }}
             placeholder="Kunde suchen (Name, Firma, Nummer)..." required data-testid="customer-search-input" />
           {si.showCustomerDropdown && (
             <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
@@ -42,20 +45,20 @@ const SalesInquiryFormView = ({ si }) => (
                 <div key={customer.id} className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
                   onClick={() => si.selectCustomer(customer)}>
                   <div className="flex items-center gap-2">
-                    <p className="font-medium text-sm">{customer.company || `${customer.first_name} ${customer.last_name}`}</p>
+                    <p className="font-medium text-sm">{kundenName(customer)}</p>
                     {customer.customer_type === 'interessent' && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">#{customer.customer_number} {customer.email && `• ${customer.email}`}</p>
+                  <p className="text-xs text-gray-500">#{customer.customer_number}</p>
                 </div>
               ))}
               {si.customerSearchTerm.trim() && !si.customers.some(c =>
-                (c.company || `${c.first_name} ${c.last_name}`).toLowerCase() === si.customerSearchTerm.trim().toLowerCase()
+                kundenName(c).toLowerCase() === si.customerSearchTerm.trim().toLowerCase()
               ) && (
                 <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={si.quickCreateCustomer}>
                   <p className="font-medium text-sm text-amber-800">+ "{si.customerSearchTerm.trim()}" als Interessent anlegen</p>
-                  <p className="text-xs text-amber-600">Wird ohne weitere Daten im Kundenstamm erstellt</p>
+                  <p className="text-xs text-amber-600">Anschrift optional – im nächsten Schritt</p>
                 </div>
               )}
             </div>
@@ -68,14 +71,20 @@ const SalesInquiryFormView = ({ si }) => (
             {si.folders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
+        <KundenreferenzFeld value={si.customerReference} onChange={si.setCustomerReference}
+          testId="inquiry-customer-reference" />
       </div>
     </div>
+    <InteressentSchnellanlage open={si.schnellanlageOffen} firma={si.customerSearchTerm.trim()}
+      apiClient={si.apiClient} toast={si.toast}
+      onClose={() => si.setSchnellanlageOffen(false)} onCreated={si.interessentAngelegt} />
 
     {/* Positions */}
     {si.positions.map((position, posIndex) => (
       <InquiryPositionForm key={posIndex}
         position={position} posIndex={posIndex} canRemove={si.positions.length > 1}
-        articles={si.articles} suppliers={si.suppliers}
+        articles={si.articles} mitArtikeln={si.mitArtikeln} laedtArtikel={si.laedtArtikel}
+        suppliers={si.suppliers}
         productSettings={si.productSettings} weightRules={si.weightRules} productTemplates={si.productTemplates}
         articleSearchTerm={si.articleSearchTerms[posIndex] || ''}
         onArticleSearchTermChange={(val) => si.setArticleSearchTerms(prev => ({ ...prev, [posIndex]: val }))}
@@ -90,6 +99,7 @@ const SalesInquiryFormView = ({ si }) => (
           loading: si.loadingPoSearch, onSearch: si.searchPurchaseOrders,
           onSelect: si.selectPurchaseOrderForImport, onShowDropdown: si.setShowPoSearchDropdown
         }}
+        onSearchFocus={si.schliesseAlleListen}
         customerId={si.selectedCustomer}
         apiClient={si.apiClient}
         toast={si.toast}
@@ -114,9 +124,20 @@ const SalesInquiryFormView = ({ si }) => (
     {/* Notes */}
     <div className="card">
       <div className="card-header"><h3 className="card-title">Notizen</h3></div>
-      <div className="card-body">
-        <textarea className="form-input w-full" rows="4" value={si.notes}
-          onChange={(e) => si.setNotes(e.target.value)} placeholder="Optionale Notizen zur Anfrage..." data-testid="inquiry-notes" />
+      <div className="card-body space-y-4">
+        {/* Geht weiter an die Einkaufsanfrage (Mail an jeden Lieferanten) und
+            ins Angebot (PDF für den Kunden) – CLAUDE.md §5.1d. */}
+        <div>
+          <label className="form-label">Notizen (gehen an Lieferant und Angebot)</label>
+          <textarea className="form-input w-full" rows="4" value={si.notes}
+            onChange={(e) => si.setNotes(e.target.value)} placeholder="Optionale Notizen zur Anfrage..." data-testid="inquiry-notes" />
+        </div>
+        <div className="border-l-4 border-l-amber-400 pl-3">
+          <label className="form-label text-amber-700">Interne Notizen</label>
+          <p className="text-xs text-amber-600 mb-1">Nur intern – steht in keiner Mail und auf keinem Beleg.</p>
+          <textarea className="form-input w-full" rows="3" value={si.internalNotes}
+            onChange={(e) => si.setInternalNotes(e.target.value)} placeholder="Interne Anmerkungen zur Anfrage..." data-testid="inquiry-internal-notes" />
+        </div>
       </div>
     </div>
 

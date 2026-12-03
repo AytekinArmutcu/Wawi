@@ -28,14 +28,17 @@ from models import (
 )
 from .helpers import (
     loeschen,
+    kunden as kundenhilfe,
     as_ids, optional_id,
     get_db, get_current_user, get_transport_webhook_url,
-    find_confirmation_for_order, nutzer_label, mit_namen,
+    find_confirmation_for_order, ab_zur_bestellposition, nutzer_label, mit_namen,
+    quelle_der_bestellposition,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
     ab_position_zur_verpackung, ab_zur_verpackung, belegfracht, inline_pdf,
     lade_abs_zur_verpackung, lade_bestellpositionen, laufzettel_zu_beleg,
-    load_templates_for_items, rechnungsangaben,
+    laufzettel_der_position, laufzettel_der_positionen,
+    load_templates_for_items, rechnungsangaben, kundenreferenz,
 )
 from services.logistics_service import (
     ALWAYS_INHERITED,  # noqa: F401 -- kept for backwards-compat imports
@@ -175,6 +178,10 @@ async def get_packing_items(
     Je Position additiv `boxes` und `box_count`: die Box-Zeilen der
     Lieferungen aus dem Produktionsplan, nur an der ursprünglichen Position
     (`logistics_service.boxen_der_positionen`, CLAUDE.md 5.5).
+
+    Dazu `has_running_sheet`: ob es zur Position einen Laufzettel gibt, beim
+    Lesen abgeleitet (`helpers.laufzettel_der_positionen`, CLAUDE.md 5.13) -
+    die Pickliste graut ihren Laufzettel-Knopf sonst aus.
     """
     db = get_db()
     query = {}
@@ -190,8 +197,10 @@ async def get_packing_items(
                              skip=skip, limit=limit)
     items = await _enrich_packing_items_with_shipping_info(items, db)
     boxen = await boxen_der_positionen(db, items)
+    laufzettel = await laufzettel_der_positionen(db, items)
     for item in items:
         item.update(boxen.get(item.get("id")) or {"boxes": [], "box_count": 0})
+        item["has_running_sheet"] = laufzettel.get(item.get("id"), False)
     return items
 
 
@@ -252,6 +261,34 @@ async def export_packing_list_pdf(current_user: User = Depends(get_current_user)
     # `inline` - der Browser zeigt das PDF im neuen Tab an, statt es in den
     # Download-Ordner zu legen (Frontend: `utils/downloadFile.openPdfInNewTab`).
     return inline_pdf(pdf, f"Pickliste_{kontext['datum'].strftime('%Y%m%d')}.pdf")
+
+
+@router.get("/packing-items/{item_id}/running-sheet/pdf")
+async def get_packing_item_running_sheet_pdf(item_id: str,
+                                             current_user: User = Depends(get_current_user)):
+    """Der Laufzettel einer Picklisten-Position als PDF (seit 2026-11-11).
+
+    Ein eigener Abruf im Logistik-Router, nicht `/running-sheets/…/pdf` aus
+    `sales.py`: der haengt am Modul `sales`, und wer nur Logistik darf, bekam
+    im neuen Tab ein 403 (CLAUDE.md 5.13, je Fachrouter ein Endpunkt).
+    Gefunden wird der Laufzettel mit derselben Regel wie das Kennzeichen
+    `has_running_sheet` (`helpers.laufzettel_der_position`), gebaut ueber
+    denselben Weg wie dort (`laufzettel_pdf_html`), ausgeliefert `inline`.
+    """
+    from services import pdf_service
+    from .helpers.laufzettel_pdf import laufzettel_dateiname, laufzettel_pdf_html
+
+    db = get_db()
+    position = await db.packing_items.find_one(
+        {"id": item_id}, {"_id": 0, "id": 1, "quote_id": 1, "running_sheet_id": 1})
+    if not position:
+        raise HTTPException(status_code=404, detail="Position nicht gefunden")
+    sheet = await laufzettel_der_position(db, position)
+    if not sheet:
+        raise HTTPException(status_code=404, detail="Zu dieser Position gibt es keinen Laufzettel.")
+
+    pdf = pdf_service.generate_pdf_bytes(await laufzettel_pdf_html(db, sheet))
+    return inline_pdf(pdf, laufzettel_dateiname(sheet))
 
 
 @router.get("/packing-items/ready-for-freight")
@@ -364,18 +401,17 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
 
-    # Get running sheet for customer wish KW
-    running_sheet = None
-    if order.get("sales_quote_id"):
-        running_sheet = await db.running_sheets.find_one({"quote_id": order["sales_quote_id"]}, {"_id": 0})
-
     # Get order confirmation — über die Bestellung, sonst über das Angebot:
     # eine direkt aus dem Angebot erzeugte AB trägt keine `purchase_order_id`
-    # und bliebe sonst unsichtbar (`helpers/confirmations.py`).
-    confirmation = await find_confirmation_for_order(db, order)
-
-    # Get customer info
-    customer = await db.customers.find_one({"id": order.get("customer_id")}, {"_id": 0})
+    # und bliebe sonst unsichtbar (`helpers/confirmations.py`). Je Position
+    # (unten): in einer Sammelbestellung hat jedes Angebot seine eigene AB
+    # (seit 2026-11-26, `ab_zur_bestellposition`).
+    ab_cache: dict = {}
+    # Kunde, Angebot und Laufzettel **je Position** - in einer
+    # Sammelbestellung die ihrer Quelle (seit 2026-11-26, CLAUDE.md 5.1c).
+    quellen_cache: dict = {}
+    laufzettel: dict = {}
+    kunden: dict = {}
 
     created = []
     for item in order.get("items", []):
@@ -387,16 +423,28 @@ async def create_packing_items_from_order(order_id: str, current_user: User = De
         if existing:
             continue
 
+        confirmation = await ab_zur_bestellposition(db, order, item, ab_cache)
+        herkunft = await quelle_der_bestellposition(db, order, item, quellen_cache)
+        quote_id = herkunft["quote_id"]
+        if quote_id not in laufzettel:
+            laufzettel[quote_id] = (await db.running_sheets.find_one(
+                {"quote_id": quote_id}, {"_id": 0}) if quote_id else None)
+        running_sheet = laufzettel[quote_id]
+        kunde_id = herkunft["customer_id"]
+        if kunde_id not in kunden:
+            kunden[kunde_id] = (await db.customers.find_one({"id": kunde_id}, {"_id": 0})
+                                if kunde_id else None)
+        customer = kunden[kunde_id]
         packing = PackingItem(
             purchase_order_id=order_id,
             order_number=order.get("order_number"),
             order_confirmation_id=confirmation.get("id") if confirmation else None,
             confirmation_number=confirmation.get("confirmation_number") if confirmation else None,
             running_sheet_id=running_sheet.get("id") if running_sheet else None,
-            quote_id=order.get("sales_quote_id"),
-            customer_id=order.get("customer_id"),
+            quote_id=quote_id,
+            customer_id=kunde_id,
             customer_number=customer.get("customer_number") if customer else None,
-            customer_name=order.get("customer_name"),
+            customer_name=herkunft["customer_name"],
             article_id=item.get("article_id"),
             article_name=item.get("article_name"),
             variant_id=item.get("variant_id"),
@@ -845,6 +893,10 @@ async def _positionen_zuruecksetzen(db, vorher: dict) -> None:
 async def create_registered_freight(data: RegisteredFreightCreate, current_user: User = Depends(get_current_user)):
     db = get_db()
     freight = RegisteredFreight(**data.dict(), created_by=current_user.id)
+    # Ware mehrerer Kunden: keine Sperre, ein Hinweis (Entscheidung des
+    # Betreibers, 2026-11-26, CLAUDE.md 5.1c).
+    freight.mixed_customers = await _gemischte_kunden(
+        db, data.packing_item_ids or [], data.customer_id)
 
     # Erst die Positionen bedingt reservieren (AUDIT.md #64). Scheitert danach
     # Lieferschein oder Fracht, geht alles zurueck - vorher standen die
@@ -885,6 +937,25 @@ async def create_registered_freight(data: RegisteredFreightCreate, current_user:
 
     return freight
 
+
+
+async def _gemischte_kunden(db, packing_item_ids, fracht_kunde) -> list | None:
+    """Die Kunden einer Fracht, wenn es mehr als einer ist: alle Kunden ihrer
+    Positionen und der Kunde der Fracht, als Klartextnamen
+    (`utils/format.kunden_anzeige`; der Lager-Kunde zaehlt mit). Ein Kunde -
+    ``None``."""
+    ids = [i for i in packing_item_ids if isinstance(i, str) and i]
+    kunden = {p.get("customer_id") for p in await db.packing_items.find(
+        {"id": {"$in": ids}}, {"_id": 0, "customer_id": 1}).to_list(len(ids) or 1)
+        if p.get("customer_id")} if ids else set()
+    if isinstance(fracht_kunde, str) and fracht_kunde:
+        kunden.add(fracht_kunde)
+    if len(kunden) <= 1:
+        return None
+    namen = {k["id"]: kunden_anzeige(k, k["id"]) for k in await db.customers.find(
+        {"id": {"$in": sorted(kunden)}},
+        {"_id": 0, "id": 1, "company": 1, "first_name": 1, "last_name": 1}).to_list(len(kunden))}
+    return sorted(namen.get(k, k) for k in kunden)
 
 
 @router.put("/registered-freight/{freight_id}", response_model=RegisteredFreight)
@@ -1098,6 +1169,9 @@ async def get_delivery_notes(antwort: Response, status: Optional[str] = None,
     )
     notes = await uebersicht(db, "delivery_notes", query, antwort=antwort,
                              skip=skip, limit=limit)
+    # Die Auswahl „Aus Lieferschein“ im Rechnungsformular zeigt den Namen vom
+    # Beleg; Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    await kundenhilfe.mit_kundennamen(db, notes)
     return [DeliveryNote(**n) for n in notes]
 
 
@@ -1306,7 +1380,7 @@ async def _lieferschein_kontext(db, note: dict, company: dict | None = None) -> 
     # vereinbart ist, Frei-Haus-Grenze eingerechnet (CLAUDE.md 5.6b).
     fracht = 0.0
     for ab in beteiligte_abs:
-        fracht = await belegfracht(db, ab)
+        fracht = await belegfracht(db, ab, bestaetigt=True)
         if fracht > 0:
             break
 
@@ -1318,7 +1392,8 @@ async def _lieferschein_kontext(db, note: dict, company: dict | None = None) -> 
             "ust_nr": angaben["customer_vat_id"],
             "bestellt_von": angaben["ordered_by"],
             "bestellt_am": (kopf_ab or {}).get("confirmation_date") or (kopf_ab or {}).get("created_at"),
-            "referenz": (laufzettel or {}).get("customer_reference"),
+            # Laufzettel, sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+            "referenz": await kundenreferenz(db, laufzettel, kopf_ab, erste),
         },
         "positionen": positionen,
         "verpackung": verpackung,

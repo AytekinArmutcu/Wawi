@@ -145,7 +145,7 @@ const DunningTab = ({ apiClient, toast: toastProp }) => {
 
       {/* Overdue Invoices Table, nach Kunde gruppiert */}
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table" data-testid="dunning-table">
             <thead>
               <tr>

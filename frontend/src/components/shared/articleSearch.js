@@ -14,21 +14,48 @@
  * Namenstreffer bleibt `variants` leer — dort wählt man den Artikel wie gehabt
  * im zweiten Feld.
  *
- * Ohne Suchbegriff kommen alle Produkte ohne Varianten-Zeilen zurück.
+ * Bis 2026-11-25 stand hier daneben `matchArticles`, das dieselbe Suche im
+ * Browser über alle geladenen Artikel rechnete. Seit auch die Produktliste
+ * seitenweise lädt (CLAUDE.md §5.10), lädt keine Seite mehr alle Artikel;
+ * die Nummernsuche ist Sache des Servers (`shared/useArtikelSuche`).
  */
-export const matchArticles = (articles, term) => {
-  const q = (term || '').trim().toLowerCase();
-  if (!q) return (articles || []).map((article) => ({ article, variants: [] }));
-  return (articles || [])
-    .map((article) => {
-      const nameHit = (article.name || '').toLowerCase().includes(q);
-      const variants = (article.variants || []).filter((v) =>
-        (v.article_number_7 || '').toLowerCase().includes(q)
-        || (v.name || '').toLowerCase().includes(q));
-      if (!nameHit && variants.length === 0) return null;
-      return { article, variants };
-    })
-    .filter(Boolean);
+
+/**
+ * Produktsuche ohne die Artikel aller Produkte (seit 2026-11-24, CLAUDE.md
+ * §5.10) – Form `[{ article, variants }]` wie oben beschrieben.
+ *
+ * - `produkte`: die schlanke Produktauswahl (`shared/useProduktAuswahl`),
+ *   vorher durch `waehlbareProdukte` gefiltert. Ein Treffer im **Namen**
+ *   kommt von hier.
+ * - `artikelTreffer`: die Antwort der Artikelsuche am Server
+ *   (`shared/useArtikelSuche`). Ihr Produkt wird über die ID in `produkte`
+ *   nachgeschlagen; steht es dort nicht (stillgelegt und nicht gewählt),
+ *   erscheint der Treffer nicht.
+ *
+ * Gezeigt werden nur Artikel, die zum **aktuellen** Begriff passen. Die
+ * Serverantwort kann zu einem kürzeren Begriff gehören (entprellt), dann
+ * fallen nicht mehr passende Zeilen hier heraus. Die Artikel eines schon
+ * geladenen Produkts durchsucht die Funktion nicht – die Nummernsuche ist
+ * Sache des Servers. Ohne Begriff kommen alle Produkte ohne Artikelzeilen
+ * zurück. Reihenfolge wie `produkte` (nach Name).
+ */
+export const sucheProdukte = (produkte, begriff, artikelTreffer = []) => {
+  const q = (begriff || '').trim().toLowerCase();
+  const liste = produkte || [];
+  if (!q) return liste.map((article) => ({ article, variants: [] }));
+  const bekannt = new Set(liste.map((p) => p.id));
+  const passt = (v) => (v?.article_number_7 || '').toLowerCase().includes(q)
+    || (v?.name || '').toLowerCase().includes(q);
+  const artikelJeProdukt = new Map();
+  (artikelTreffer || []).forEach((t) => {
+    const id = t?.article?.id;
+    if (!bekannt.has(id)) return;
+    const variants = (t.variants || []).filter(passt);
+    if (variants.length) artikelJeProdukt.set(id, [...(artikelJeProdukt.get(id) || []), ...variants]);
+  });
+  return liste
+    .filter((p) => (p.name || '').toLowerCase().includes(q) || artikelJeProdukt.has(p.id))
+    .map((article) => ({ article, variants: artikelJeProdukt.get(article.id) || [] }));
 };
 
-export default matchArticles;
+export default sucheProdukte;

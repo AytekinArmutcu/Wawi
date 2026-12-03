@@ -33,7 +33,7 @@ const calculateTotal = (items) => {
   return { netTotal, taxTotal, grossTotal: netTotal + taxTotal };
 };
 
-const CreditNotesTab = ({ apiClient, toast, customers }) => {
+const CreditNotesTab = ({ apiClient, toast }) => {
   const [creditNotes, setCreditNotes] = useState([]);
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [selectedCreditNote, setSelectedCreditNote] = useState(null);
@@ -50,10 +50,10 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
 
   useEffect(() => { fetchCreditNotes(); }, [fetchCreditNotes]);
 
-  const getCustomerName = (customerId) => {
-    const c = customers.find(c => c.id === customerId);
-    return c ? (c.company_name || `${c.first_name} ${c.last_name}`) : 'Unbekannt';
-  };
+  // Der Name kommt vom Server (`helpers/kunden.mit_kundennamen`, seit
+  // 2026-11-24). Vorher aus der Kundenliste, mit `company_name`, das es am
+  // Kunden nicht gibt: ein Firmenkunde erschien als Person.
+  const getCustomerName = (cn) => cn.customer_name || 'Unbekannt';
 
   // Beleg-PDFs werden im neuen Tab **angezeigt** statt heruntergeladen
   // (`utils/downloadFile.openPdfInNewTab`). Speichern geht aus dem PDF-Viewer.
@@ -114,7 +114,7 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
   const sort = useTableSort(creditNotes, {
     credit_note_number: (cn) => cn.credit_note_number,
     original_invoice: (cn) => cn.original_invoice_number,
-    customer: (cn) => getCustomerName(cn.customer_id),
+    customer: (cn) => getCustomerName(cn),
     credit_date: (cn) => cn.credit_date,
     reason: (cn) => reasonLabels[cn.reason] || cn.reason,
     // Betragshöhe, nicht das Vorzeichen: angezeigt wird durchweg negativ.
@@ -144,7 +144,7 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
       )}
 
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table" data-testid="credit-notes-table">
             <thead>
               <tr>
@@ -168,7 +168,7 @@ const CreditNotesTab = ({ apiClient, toast, customers }) => {
                     className={cn.settlement_status !== 'offen' ? 'opacity-60' : ''}>
                     <td className="font-mono text-sm font-semibold">{cn.credit_note_number}</td>
                     <td className="text-sm text-gray-600">{cn.original_invoice_number || '-'}</td>
-                    <td>{getCustomerName(cn.customer_id)}</td>
+                    <td>{getCustomerName(cn)}</td>
                     <td>{new Date(cn.credit_date).toLocaleDateString('de-DE')}</td>
                     <td className="text-sm">{reasonLabels[cn.reason] || cn.reason}</td>
                     <td className="font-semibold text-red-600">-{total.grossTotal.toFixed(2)}</td>

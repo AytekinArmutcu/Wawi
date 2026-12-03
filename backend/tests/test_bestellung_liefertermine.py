@@ -374,7 +374,9 @@ def test_shift_item_zieht_das_versanddatum_mit(daten):
     assert _datum(b["delivery_date"]) == montag + timedelta(days=11)
     assert b["delivery_date_auto"] is True
     assert liefer_kw(b) == (kw, jahr)
-    assert "Verschoben von KW" in b["notes"]
+    # Seit 2026-11-25 intern - `notes` steht auf Bestell-PDF und -Mail.
+    assert "Verschoben von KW" in b["internal_notes"]
+    assert "Verschoben von KW" not in (b.get("notes") or "")
 
 
 def test_shift_item_laesst_einen_liefertermin_von_hand_stehen(daten):

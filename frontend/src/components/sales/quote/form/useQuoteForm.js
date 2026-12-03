@@ -2,11 +2,21 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { createEmptyPosition, calculateWeight } from '../../salesinquiry/InquiryFormHelpers';
 import { generateVariants } from '../../../purchase/inquiry/VariantsTable';
+import {
+  angeboteneSpezifikation, kombiDerZeile, kombiSchluessel, kombinationen, volleIdentitaet,
+  zeilenSchluessel,
+} from '../../../../utils/preiszeilen';
 import { createPropertyResolver } from '../../../../utils/propertyResolver';
 import { recalcTotals, calcItemTotalFromVariants } from '../quoteTotals';
 import { taxFactorForCustomer, taxLabelForCustomer } from '../../../../utils/taxRate';
-import { waehlbareKunden } from '../../../../utils/kundenAuswahl';
+import { kundenName, kundeTrifft, ladeKunde, waehlbareKunden } from '../../../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../../../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../../../shared/useProduktAuswahl';
+import { ladeArtikel } from '../../../../utils/produktAuswahl';
 import { ladefehler } from '../../../../utils/ladefehler';
+import { mitVorlagenNummer, ohneVorlagenNummern } from './kundenArtikelnummer';
+import { useMitarbeiter } from '../../../shared/VerkaeuferFeld';
+import { angemeldeterNutzer } from '../../../../utils/sessionUser';
 
 /**
  * Angebot direkt anlegen — ohne vorherige Verkaufs- oder Einkaufsanfrage.
@@ -20,22 +30,44 @@ import { ladefehler } from '../../../../utils/ladefehler';
  * bearbeitet.
  */
 
-// Felder, aus denen sich die Varianten ergeben (Material × Menge). Nur ihre
-// Änderung darf die Tabelle neu bauen — sonst zerstörte jeder Tastendruck im
-// EK-Feld die bereits eingegebenen Preise.
-const variantSignature = (pos) => JSON.stringify({
-  m: pos.material || '',
-  t: pos.material_thickness || '',
-  cm: (pos.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
-  alts: (pos.material_alternatives || []).map((a) => [
-    a.material || '', a.material_thickness || '',
-    (a.compound_materials || []).map((c) => [c.material || '', c.thickness || '']),
-  ]),
+// Felder, aus denen sich die Varianten ergeben (Material × Druck × Menge).
+// Nur ihre Änderung darf die Tabelle neu bauen — sonst zerstörte jeder
+// Tastendruck im EK-Feld die bereits eingegebenen Preise. Seit 2026-11-27
+// (Preis je Kombination, Schritt C) aus den Kombinationen der Position
+// (`utils/preiszeilen.kombinationen` + `kombiSchluessel`): Material, Stärke,
+// Optik, Verbund, Druck **und** Druck-Alternativen. Vorher kannte die
+// Signatur weder Optik noch Druck – ein geänderter Druck baute nichts neu.
+export const variantSignature = (pos) => JSON.stringify({
+  k: kombinationen(pos).map(kombiSchluessel),
   q: Number(pos.quantity) || 0,
   st: (pos.staffed_prices || []).map((s) => Number(s.quantity) || 0),
 });
 
-const variantKey = (v) => `${v.material}_${v.material_thickness}_${v.quantity}`;
+// Schlüssel des Orphan-Caches: Material × Optik × Druck × Menge
+// (`utils/preiszeilen.zeilenSchluessel`) und Lieferant. Seit 2026-11-27
+// erzeugt `generateVariants` auch Zeilen je Druck; mit dem alten Schlüssel aus
+// Material, Stärke und Menge verdrängte die Zeile des einen Drucks die des
+// anderen im Cache, und deren Preise gingen beim nächsten Neuaufbau verloren.
+// Der Lieferant gehört dazu, weil eine Kombination und Menge mehrere
+// Lieferanten haben kann (Duplizieren eines solchen Angebots).
+const variantKey = (v) => JSON.stringify([zeilenSchluessel(v), v.supplier_id || null]);
+
+/**
+ * Den Orphan-Cache nach einem Neuaufbau nachführen: die neuen Zeilen rein,
+ * und Altzeilen (Joker, `key_version` 1), die dabei zu einer Kombination der
+ * Position gehoben wurden, raus – sie stehen jetzt mit voller Identität in
+ * `next`. Blieben sie, ordnete der nächste Abgleich beide derselben
+ * Kombination und Menge zu, und die Zeile stünde doppelt da.
+ */
+export const cacheNachfuehren = (cache, pos, next) => {
+  if (!next.length) return cache;
+  const kombis = kombinationen(pos);
+  Object.keys(cache).forEach((k) => {
+    if (!volleIdentitaet(cache[k]) && kombiDerZeile(cache[k], kombis) >= 0) delete cache[k];
+  });
+  next.forEach((v) => { cache[variantKey(v)] = v; });
+  return cache;
+};
 
 // generateVariants vergleicht Mengen mit `===`. `staffed_prices[].quantity` ist
 // eine Zahl, `position.quantity` startet als String — ohne Normalisierung
@@ -96,15 +128,15 @@ const newPosition = (positionNumber) => ({
  *
  * Lieferant und Lieferzeit bleiben leer: Lagerware wird nicht bestellt.
  */
-const stockVariantNumber = (stockArticle, articles) => {
-  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
-  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
-  return stockArticle.variant_number || variant?.article_number_7 || '';
-};
+// `artikel` ist die Antwort von `ladeArtikel` (`{ article, variant }`) oder
+// `null` – seit 2026-11-24 wird der eine Artikel geladen statt in der Liste
+// aller Produkte gesucht (CLAUDE.md §5.10).
+const stockVariantNumber = (stockArticle, artikel) =>
+  stockArticle.variant_number || artikel?.variant?.article_number_7 || '';
 
-const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
-  const article = (articles || []).find((a) => a.id === stockArticle.article_id);
-  const variant = (article?.variants || []).find((v) => v.id === stockArticle.variant_id);
+const positionFromStockArticle = (stockArticle, artikel, positionNumber) => {
+  const article = artikel?.article || null;
+  const variant = artikel?.variant || null;
 
   const spec = {};
   STOCK_SPEC_FIELDS.forEach((field) => {
@@ -117,7 +149,7 @@ const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
     article_id: stockArticle.article_id,
     article_name: stockArticle.article_name || article?.name || '',
     variant_id: stockArticle.variant_id || '',
-    variant_number: stockVariantNumber(stockArticle, articles),
+    variant_number: stockVariantNumber(stockArticle, artikel),
     price_per_1000: stockArticle.price_per_1000 ?? '',
     purchase_price_per_1000: stockArticle.purchase_price_per_1000 ?? '',
     is_stock_item: true,
@@ -125,8 +157,14 @@ const positionFromStockArticle = (stockArticle, articles, positionNumber) => {
   };
 };
 
-const positionFromQuoteItem = (item, index) => {
+export const positionFromQuoteItem = (item, index) => {
   const base = createEmptyPosition(index + 1);
+  // Die Kopie startet vom **Angebotenen** (seit 2026-11-27, CLAUDE.md §5.1b):
+  // nach einer Freigabe tragen die Hauptfelder die gewählte Alternative, die
+  // angebotene Hauptauswahl steht in `offered_spec`. Sie kommt zurück in die
+  // Hauptfelder; `offered_spec` und die `selected_*`-Auswahl gehen nicht mit.
+  const angeboten = item.offered_spec && typeof item.offered_spec === 'object'
+    ? angeboteneSpezifikation(item) : null;
   // Die Mengen: Basismenge zuerst, danach die weiteren Staffelmengen. Erste
   // Staffelmenge = Menge der Position (siehe positionQuantity).
   const quantities = [];
@@ -137,12 +175,16 @@ const positionFromQuoteItem = (item, index) => {
   // Der geschmückte Artikel bleibt dagegen erhalten — gleiches Produkt, gleicher Text.
   const {
     id: _id, approved: _approved, selected_quantity: _sq, deliveries: _deliveries,
-    unit_price: _up, total_price: _tp, ...rest
+    unit_price: _up, total_price: _tp, offered_spec: _os,
+    selected_material_alt: _sma, selected_print_alt: _spa, ...rest
   } = item;
 
-  return {
+  // Die übernommene Kunden-Artikelnummer gehört dem Kunden der Vorlage –
+  // beim Kundenwechsel geht sie wieder (`ohneVorlagenNummern`).
+  return mitVorlagenNummer({
     ...base,
     ...rest,
+    ...(angeboten ? { ...angeboten, compound_materials: angeboten.compound_materials || [] } : {}),
     _uid: crypto.randomUUID(),
     position_number: index + 1,
     quantity: quantities[0] || 0,
@@ -150,14 +192,20 @@ const positionFromQuoteItem = (item, index) => {
     variants: (item.variants || []).map(({ id: _vid, ...variant }) => ({ ...variant })),
     attachments: item.attachments || [],
     template_values: item.template_values || {},
-  };
+  });
 };
 
 export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom, stockArticleId }) {
   const navigate = useNavigate();
 
-  const [customers, setCustomers] = useState([]);
-  const [articles, setArticles] = useState([]);
+  // Schlanke, vollständige Kundenauswahl (seit 2026-11-24, CLAUDE.md §5.10).
+  // Sie trägt `is_vat_free` – mehr braucht die Steuervorschau nicht.
+  const { kunden: customers, hinzufuegen: kundeAufnehmen } = useKundenAuswahl(apiClient, toast);
+  // Schlanke Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10).
+  // Die Artikel eines gewählten Produkts lädt die Position über `mitArtikeln`;
+  // das ändert `articles`, nie eine Position – der Varianten-Effekt unten
+  // hängt nur an den Positionen und bleibt still.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast);
   const [suppliers, setSuppliers] = useState([]);
   const [folders, setFolders] = useState([]);
   // Lagerware: Stammsätze (Festpreis) + freier Bestand je Artikel/Variante.
@@ -178,6 +226,14 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const [selectedFolder, setSelectedFolder] = useState('');
   const [notes, setNotes] = useState('');
   const [internalNotes, setInternalNotes] = useState('');
+  // Steht im PDF bei „Ihre Anfrage“ (CLAUDE.md §5.13). Beim Duplizieren
+  // bewusst leer: die Kopie ist ein neuer Vorgang mit eigener Referenz.
+  const [customerReference, setCustomerReference] = useState('');
+  // Verkäufer (CLAUDE.md §5.11): vorbelegt mit dem angemeldeten Nutzer, auch
+  // beim Duplizieren – der Kopierende verkauft die Kopie.
+  const [sellerId, setSellerId] = useState(() => angemeldeterNutzer()?.id || '');
+  const mitarbeiter = useMitarbeiter(apiClient, toast);
+  const [schnellanlageOffen, setSchnellanlageOffen] = useState(false);
   // Beim Duplizieren: das Angebot, aus dem vorbefüllt wurde
   const [sourceQuote, setSourceQuote] = useState(null);
 
@@ -191,21 +247,26 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const colorCountOptions = productSettings?.color_count_options || [];
   const resolveProperty = useMemo(() => createPropertyResolver(productSettings), [productSettings]);
 
+  // Schließt alle Suchlisten (Kunde, Produkt, Artikel). Aufgerufen beim Klick
+  // ins Leere und beim Betreten eines Suchfelds (`onFocus`, auch per Tab) –
+  // das Feld öffnet danach nur seine eigene Liste. Die Listen-Hüllen stoppen
+  // den Klick, deshalb reichte der Dokument-Handler allein nicht.
+  const schliesseAlleListen = () => {
+    setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false);
+  };
+
   useEffect(() => {
     fetchData();
-    const handleClickOutside = () => {
-      setShowArticleDropdown({}); setShowVariantDropdown({}); setShowCustomerDropdown(false);
-    };
+    const handleClickOutside = () => schliesseAlleListen();
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
   }, [duplicateFrom, stockArticleId]);
 
   const fetchData = async () => {
     try {
-      const [customersRes, articlesRes, suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
+      const [suppliersRes, foldersRes, settingsRes, rulesRes, templatesRes,
         stockArticlesRes, stockRes] =
         await Promise.all([
-          apiClient.get('/customers'), apiClient.get('/articles'),
           apiClient.get('/suppliers'), apiClient.get('/quote-folders'),
           apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
           apiClient.get('/business-rules/forms').catch(() => ({ data: null })),
@@ -213,7 +274,6 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
           apiClient.get('/stock-articles?active_only=true').catch(() => ({ data: [] })),
           apiClient.get('/internal-warehouse-stock').catch(() => ({ data: null })),
         ]);
-      setCustomers(customersRes.data); setArticles(articlesRes.data);
       setSuppliers(suppliersRes.data); setFolders(foldersRes.data);
       setProductSettings(settingsRes.data);
       setProductTemplates(templatesRes.data || []);
@@ -228,10 +288,9 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       setStockLevels(levels);
       if (rulesRes.data?.weight_calculation) setWeightRules(rulesRes.data.weight_calculation);
       if (duplicateFrom) {
-        await loadTemplateQuote(duplicateFrom, customersRes.data,
-          settingsRes.data?.color_count_options || []);
+        await loadTemplateQuote(duplicateFrom, settingsRes.data?.color_count_options || []);
       } else if (stockArticleId) {
-        loadStockArticlePosition(stockArticleId, loadedStockArticles, articlesRes.data,
+        await loadStockArticlePosition(stockArticleId, loadedStockArticles,
           settingsRes.data?.color_count_options || []);
       }
     } catch (error) {
@@ -243,7 +302,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   };
 
   /** Formular aus einem bestehenden Angebot vorbefüllen („Duplizieren"). */
-  const loadTemplateQuote = async (quoteId, loadedCustomers, loadedColorOptions) => {
+  const loadTemplateQuote = async (quoteId, loadedColorOptions) => {
     try {
       const { data: source } = await apiClient.get(`/sales-quotes/${quoteId}`);
       const items = (source.items || []).map(positionFromQuoteItem);
@@ -268,9 +327,12 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       setInternalNotes(source.internal_notes || '');
       setSourceQuote({ id: source.id, quote_number: source.quote_number, customer_id: source.customer_id });
 
-      const customer = (loadedCustomers || []).find((c) => c.id === source.customer_id);
-      setCustomerSearchTerm(source.customer_name
-        || (customer ? (customer.company || `${customer.first_name} ${customer.last_name}`) : ''));
+      // Der Name steht am Angebot; nur ein Altbeleg ohne ihn lädt den einen
+      // Kunden nach (die Auswahl ist hier womöglich noch nicht geladen).
+      const kunde = source.customer_name ? null
+        : await ladeKunde(apiClient, source.customer_id)
+          .catch(ladefehler(toast, 'Kunde der Vorlage', null));
+      setCustomerSearchTerm(source.customer_name || kundenName(kunde));
       const terms = {};
       const variantTerms = {};
       positions.forEach((pos, index) => {
@@ -308,11 +370,19 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
    * verschwände das VK-Feld mit dem Festpreis (dieselbe Falle wie beim
    * Duplizieren).
    */
-  const applyStockArticle = (index, stockArticle) => {
+  /** Den Artikel einer Lagerware laden (`ladeArtikel`); ohne Variante,
+   *  gelöscht oder bei einem Fehler `null` – dann trägt die Position nur, was
+   *  im Stammsatz steht, wie früher ohne gefundene Variante. */
+  const artikelDerLagerware = (stockArticle) =>
+    ladeArtikel(apiClient, stockArticle.variant_id)
+      .catch(ladefehler(toast, 'Artikel der Lagerware', null));
+
+  const applyStockArticle = async (index, stockArticle) => {
+    const artikel = await artikelDerLagerware(stockArticle);
     patchItems((items) => items.map((pos, i) => {
       if (i !== index) return pos;
       const next = {
-        ...positionFromStockArticle(stockArticle, articles, pos.position_number),
+        ...positionFromStockArticle(stockArticle, artikel, pos.position_number),
         _uid: pos._uid,
         // Eine bereits eingetragene Menge bleibt stehen.
         staffed_prices: pos.staffed_prices?.[0]?.quantity ? pos.staffed_prices : [{ quantity: '' }],
@@ -324,7 +394,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     // Die Suchfelder von Produkt **und** Artikel sind eigener State — ohne das
     // stand die Artikelnummer zwar in der Position, das Feld „Artikel" blieb
     // aber leer und sah aus wie „kein Artikel gewählt".
-    setVariantSearchTerms((prev) => ({ ...prev, [index]: stockVariantNumber(stockArticle, articles) }));
+    setVariantSearchTerms((prev) => ({ ...prev, [index]: stockVariantNumber(stockArticle, artikel) }));
   };
 
   /** Eine Position von Lagerware zurück auf eine normale Position stellen. */
@@ -333,7 +403,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   )));
 
   /** Formular mit einer Lagerware vorbefüllen (Button „Angebot erstellen"). */
-  const loadStockArticlePosition = (id, loadedStockArticles, loadedArticles, loadedColorOptions) => {
+  const loadStockArticlePosition = async (id, loadedStockArticles, loadedColorOptions) => {
     const stockArticle = (loadedStockArticles || []).find((sa) => sa.id === id);
     if (!stockArticle) {
       toast({
@@ -343,7 +413,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       });
       return;
     }
-    const position = positionFromStockArticle(stockArticle, loadedArticles, 1);
+    const artikel = await artikelDerLagerware(stockArticle);
+    const position = positionFromStockArticle(stockArticle, artikel, 1);
     variantSigRef.current[position._uid] = variantSignature(position);
     setForm((prev) => ({ ...prev, ...applyTotals([position], loadedColorOptions) }));
     setArticleSearchTerms({ 0: position.article_name || '' });
@@ -441,7 +512,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   const setAttachments = (index, next) => patchItems((items) =>
     items.map((pos, i) => (i === index ? { ...pos, attachments: next } : pos)));
 
-  // ─── Varianten (Material × Staffelmenge) ──────────────────────
+  // ─── Varianten (Material × Druck × Staffelmenge) ──────────────
   // Ein Orphan-Cache je Position hält EK/VK/Lieferant zu bereits gesehenen
   // Kombinationen fest: beim Tippen einer Menge durchläuft `quantity` die
   // Zwischenwerte 2, 25, 250 … und ohne Cache wären die Eingaben danach weg.
@@ -466,7 +537,9 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
           const cache = orphanRef.current[pos._uid] || (orphanRef.current[pos._uid] = {});
           (pos.variants || []).forEach((v) => { cache[variantKey(v)] = v; });
 
-          const next = generateVariants(normalizeForVariants(pos), resolveProperty, Object.values(cache));
+          const normal = normalizeForVariants(pos);
+          const next = generateVariants(normal, resolveProperty, Object.values(cache));
+          cacheNachfuehren(cache, normal, next);
           if (JSON.stringify(next) === JSON.stringify(pos.variants || [])) return pos;
           changed = true;
           return { ...pos, variants: next };
@@ -482,32 +555,39 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
 
   const getFilteredCustomers = () => {
     const auswahl = waehlbareKunden(customers, selectedCustomer);
-    if (!customerSearchTerm) return auswahl;
-    const term = customerSearchTerm.toLowerCase();
-    return auswahl.filter((c) =>
-      c.company?.toLowerCase().includes(term) || c.first_name?.toLowerCase().includes(term)
-      || c.last_name?.toLowerCase().includes(term) || c.customer_number?.toLowerCase().includes(term)
-      || c.email?.toLowerCase().includes(term));
+    // Name, Nummer, Ort und PLZ (`kundeTrifft`); ein Feld `email` hatte die
+    // Liste nie.
+    return auswahl.filter((c) => kundeTrifft(c, customerSearchTerm));
+  };
+
+  /**
+   * Beim Duplizieren auf einen anderen Kunden die aus der Vorlage übernommenen
+   * Kunden-Artikelnummern leeren – sonst merkte der Server die Nummer des
+   * alten Kunden für den neuen. Selbst eingetippte bleiben.
+   */
+  const kundenArtikelnummernFuer = (customerId) => {
+    if (sourceQuote && customerId !== sourceQuote.customer_id) patchItems(ohneVorlagenNummern);
   };
 
   const selectCustomer = (customer) => {
+    kundenArtikelnummernFuer(customer.id);
     setSelectedCustomer(customer.id);
-    setCustomerSearchTerm(customer.id ? (customer.company || `${customer.first_name} ${customer.last_name}`) : '');
+    setCustomerSearchTerm(customer.id ? kundenName(customer) : '');
     setShowCustomerDropdown(false);
   };
 
-  const quickCreateCustomer = async () => {
-    try {
-      const res = await apiClient.post('/customers/quick-create', { company: customerSearchTerm.trim() });
-      const newCustomer = res.data;
-      setCustomers((prev) => [newCustomer, ...prev]);
-      setSelectedCustomer(newCustomer.id);
-      setCustomerSearchTerm(newCustomer.company);
-      setShowCustomerDropdown(false);
-      toast({ title: `Interessent "${newCustomer.company}" angelegt`, description: newCustomer.customer_number });
-    } catch (err) {
-      toast({ title: 'Fehler beim Anlegen', description: err.response?.data?.detail || err.message, variant: 'destructive' });
-    }
+  // Öffnet den Dialog (`shared/InteressentSchnellanlage`); angelegt wird dort.
+  const quickCreateCustomer = () => {
+    setShowCustomerDropdown(false);
+    setSchnellanlageOffen(true);
+  };
+
+  const interessentAngelegt = (newCustomer) => {
+    kundeAufnehmen(newCustomer);
+    kundenArtikelnummernFuer(newCustomer.id);
+    setSelectedCustomer(newCustomer.id);
+    setCustomerSearchTerm(newCustomer.company);
+    setSchnellanlageOffen(false);
   };
 
   // ─── Speichern ────────────────────────────────────────────────
@@ -552,7 +632,11 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       toast({ title: 'Kunde fehlt', description: 'Bitte wählen Sie einen Kunden aus', variant: 'destructive' });
       return;
     }
-    const validPositions = form.items.filter((pos) => pos.article_id);
+    // Netz hinter `kundenArtikelnummernFuer`: weicht der Kunde von dem der
+    // Vorlage ab, geht keine übernommene Nummer mit.
+    const kundeGewechselt = sourceQuote && sourceQuote.customer_id !== selectedCustomer;
+    const validPositions = (kundeGewechselt ? ohneVorlagenNummern(form.items) : form.items)
+      .filter((pos) => pos.article_id);
     if (validPositions.length === 0) {
       toast({ title: 'Keine Position', description: 'Bitte wählen Sie mindestens ein Produkt aus', variant: 'destructive' });
       return;
@@ -582,6 +666,8 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
       folder_id: selectedFolder || null,
       notes: notes || null,
       internal_notes: internalNotes || null,
+      customer_reference: customerReference.trim() || null,
+      seller_id: sellerId || null,
       copied_from_quote_id: sourceQuote?.id || null,
       items: positionsForSave.map((pos, index) => ({
         position_number: index + 1,
@@ -678,7 +764,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     variantSigRef.current = {}; orphanRef.current = {};
     setForm({ items: [newPosition(1)], subtotal: 0, tax_amount: 0, total_amount: 0 });
     setSelectedCustomer(''); setCustomerSearchTerm(''); setSelectedFolder('');
-    setNotes(''); setInternalNotes(''); setSourceQuote(null);
+    setNotes(''); setInternalNotes(''); setCustomerReference(''); setSourceQuote(null);
     setArticleSearchTerms({}); setVariantSearchTerms({});
     if (onClose) onClose();
   };
@@ -687,21 +773,28 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
   // Mehrwertsteuer des vorigen Kunden stehen, bis jemand eine Position anfasst.
   useEffect(() => {
     setForm((prev) => ({ ...prev, ...applyTotals(prev.items || []) }));
-    // Absichtlich nur `selectedCustomer`: `applyTotals` haengt am gesamten
+    // Absichtlich nur der Kunde: `applyTotals` haengt am gesamten
     // Formular-State und wuerde als Abhaengigkeit eine Schleife bauen.
-  }, [selectedCustomer]);
+    // `steuerFaktor` dazu, weil die Kundenauswahl seit 2026-11-24 neben dem
+    // Formular laedt: beim Duplizieren steht der Kunde womoeglich fest, bevor
+    // die Liste da ist, und der Satz stuende sonst auf 19 %.
+  }, [selectedCustomer, steuerFaktor]);
 
   return {
     // Daten
-    customers, articles, suppliers, folders, productSettings, weightRules,
+    customers, articles, mitArtikeln, laedtArtikel, suppliers, folders, productSettings, weightRules,
     productTemplates, colorCountOptions, loading, saving,
     stockArticles, availableStock,
     // Formular-State
     form, setForm, selectedCustomer, selectedFolder, setSelectedFolder,
     notes, setNotes, internalNotes, setInternalNotes, sourceQuote,
+    customerReference, setCustomerReference,
+    sellerId, setSellerId, mitarbeiter,
+    schnellanlageOffen, setSchnellanlageOffen, interessentAngelegt,
     customerSearchTerm, setCustomerSearchTerm, showCustomerDropdown, setShowCustomerDropdown,
     articleSearchTerms, setArticleSearchTerms, variantSearchTerms, setVariantSearchTerms,
     showArticleDropdown, setShowArticleDropdown, showVariantDropdown, setShowVariantDropdown,
+    schliesseAlleListen,
     // Aktionen
     addPosition, removePosition, updatePosition, updatePositionFields,
     duplicatePositionForDimensions, setAttachments,
@@ -710,7 +803,7 @@ export default function useQuoteForm({ apiClient, toast, onClose, duplicateFrom,
     handleSubmit, resetForm,
     // Steuerfall des ausgewaehlten Kunden (AUDIT.md #17)
     steuerFaktor, steuerLabel,
-    // für Anhang-Upload und Varianten-Tabelle
-    apiClient, toast,
+    // für Anhang-Upload und Varianten-Tabelle (Beschriftung der Maske)
+    apiClient, toast, resolveProperty,
   };
 }

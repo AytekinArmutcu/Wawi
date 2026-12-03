@@ -61,12 +61,12 @@ describe('ArticleVariantsTab', () => {
     expect(screen.getByTestId('artikel-suche-count')).toHaveTextContent('Kein Artikel passt zu dieser Suche');
   });
 
-  it('löscht über die Stelle im Produkt, nicht über die in der Trefferliste', async () => {
+  it('löscht über die ID des Artikels, auch in der gefilterten Liste', async () => {
     const { onDeleteVariant } = zeigen();
     await screen.findByText('Stanzung: Euroloch rund');
     fireEvent.change(screen.getByTestId('artikel-suche'), { target: { value: '2222' } });
     fireEvent.click(screen.getByTestId('artikel-loeschen-b'));
-    expect(onDeleteVariant).toHaveBeenCalledWith(1);
+    expect(onDeleteVariant).toHaveBeenCalledWith('b');
   });
 
   it('klappt eine Zeile auf und zeigt dort die Template-Werte', async () => {

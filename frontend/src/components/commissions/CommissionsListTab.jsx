@@ -79,7 +79,7 @@ export const CommissionsListTab = ({
       )}
 
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table">
             <thead>
               <tr>
@@ -94,7 +94,7 @@ export const CommissionsListTab = ({
                   <tr key={commission.id}>
                     <td>{partner ? partner.name : 'Unbekannt'}{partner?.geloescht_am && <span className="text-xs text-gray-500"> (gelöscht)</span>}</td>
                     <td className="font-mono text-sm">{getInvoiceNumber(commission.invoice_id)}</td>
-                    <td>{getCustomerName(commission.customer_id)}</td>
+                    <td>{getCustomerName(commission)}</td>
                     <td className="font-semibold">{(commission.invoice_amount || 0).toFixed(2)} &euro;</td>
                     <td>{commission.commission_rate}%</td>
                     <td className="font-semibold text-green-600">{commission.commission_amount.toFixed(2)} &euro;</td>

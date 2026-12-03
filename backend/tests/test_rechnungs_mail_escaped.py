@@ -26,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault("JWT_SECRET", "test-secret")
 os.environ.setdefault("MONGO_URL", "mongodb://localhost:27017")
 
-from services.email_service import EmailService, firmensignatur, rechnungsfelder  # noqa: E402
+from services import mail_signatur  # noqa: E402
+from services.email_service import EmailService, rechnungsfelder  # noqa: E402
 
 BACKEND = Path(__file__).resolve().parents[1]
 LINK = '<a href="https://boese.example/zahlung">Neue Bankverbindung</a>'
@@ -34,12 +35,17 @@ LINK = '<a href="https://boese.example/zahlung">Neue Bankverbindung</a>'
 
 def rechnungs_mail(firma: dict = None, kunde: dict = None, nachricht=None,
                    rechnungsnummer: str = "AR-1", empfaenger=()) -> str:
-    """Die Rechnungs-Mail wie `routes/invoices.render_invoice_email`, ohne DB."""
+    """Die Rechnungs-Mail wie `routes/invoices.render_invoice_email`, ohne DB:
+    mit der Signatur „Buchhaltung“ in ihren Vorgaben (CLAUDE.md 5.9c,
+    „Mail-Signaturen“)."""
     firma = {"company_name": "Firma", **(firma or {})}
     rechnung = {"invoice_number": rechnungsnummer, "invoice_date": "2026-10-13T00:00:00"}
+    signatur_html, _ = mail_signatur.signatur_html(
+        "buchhaltung", eintrag=mail_signatur.eintrag("buchhaltung"), firma=firma,
+        nutzer=None, sprache="de")
     return EmailService().generate_customer_email_html(
         "invoice", kunde, custom_message=nachricht, empfaenger=empfaenger,
-        felder=rechnungsfelder(rechnung, firma), signatur_html=firmensignatur(firma))
+        felder=rechnungsfelder(rechnung, firma), signatur_html=signatur_html)
 
 
 def test_markup_im_freitext_wird_text():
@@ -87,7 +93,8 @@ def test_normale_werte_bleiben_lesbar():
     assert "Bestellung bei Müller &amp; Söhne!" in mail
     assert "<p>Danke!</p>" in mail
     assert "Rechnung AR-2026-00042 vom 13.10.2026." in mail
-    assert "<p>Müller &amp; Söhne</p>" in mail, "die Firma unterschreibt"
+    assert ">Müller &amp; Söhne</td>" in mail, "die Firma unterschreibt"
+
 
 
 # ---------------------------------------------------------------------------

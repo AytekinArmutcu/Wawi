@@ -225,6 +225,18 @@ async def startup_event():
     except Exception as exc:
         logger.warning(f"Index sample_article_key nicht angelegt: {exc}")
 
+    # Je Kunde und Artikel eine gemerkte Kunden-Artikelnummer (seit
+    # 2026-11-11, `helpers/kundenartikel`). Eintraege gibt es nur mit
+    # Variante - ohne sie wird nichts gemerkt. Wie oben: bestehende Dubletten
+    # verhindern den Start nicht.
+    try:
+        await db.customer_article_numbers.create_index(
+            [("customer_id", 1), ("article_id", 1), ("variant_id", 1)],
+            unique=True, name="customer_article_number_key",
+        )
+    except Exception as exc:
+        logger.warning(f"Index customer_article_number_key nicht angelegt: {exc}")
+
     # Je E-Mail-Adresse genau ein Zugang, ohne Gross-/Kleinschreibung
     # (AUDIT.md #101). Die Pruefung in `helpers.nutzer.assert_email_frei`
     # sieht zwei gleichzeitige Anlagen nicht - der Index schon. Bestehende
@@ -272,6 +284,15 @@ async def startup_event():
             "bereits Dubletten in der Sammlung - erst bereinigen, dann neu starten."
         ) from exc
 
+    # Je Mail-Signatur (einkauf, verkauf, buchhaltung) genau ein Dokument
+    # (CLAUDE.md 5.9c, „Mail-Signaturen“). Das erste Speichern legt es per
+    # Upsert an; zwei gleichzeitige erste Speichern legten ohne den Index zwei
+    # an. Bestehende Dubletten verhindern den Start nicht.
+    try:
+        await db.mail_signaturen.create_index("key", unique=True, name="mail_signatur_key")
+    except Exception as exc:
+        logger.warning(f"Index mail_signatur_key nicht angelegt: {exc}")
+
     # Versandprotokoll (AUDIT.md #7): gelesen wird es immer je Beleg, gesucht
     # wird darin nach Kunde, Lieferant und Absender. Kein Unique-Index - ein
     # Beleg darf mehrfach an dieselbe Adresse gehen, das ist keine Dublette,
@@ -285,6 +306,15 @@ async def startup_event():
         await db.sent_emails.create_index("sent_by", name="sent_email_user")
     except Exception as exc:  # ein fehlender Index bremst, er verfaelscht nichts
         logger.warning(f"Indizes auf sent_emails nicht angelegt: {exc}")
+
+    # Index auf `id` fuer Stammdaten, Belege und Logistik (seit 2026-11-24):
+    # gelesen wird fast ueberall ueber `id`, und ohne Index las jeder Zugriff
+    # die ganze Sammlung. Nicht eindeutig, Fehler nur als Warnung
+    # (`routes/helpers/indizes.py`).
+    from routes.helpers.indizes import feld_indizes_anlegen, id_indizes_anlegen
+    await id_indizes_anlegen(db, logger)
+    # Artikel-ID und Artikelnummer in den Produkten (seit 2026-11-24, §5.10).
+    await feld_indizes_anlegen(db, logger)
 
     # Aufbewahrungsfrist des Versandprotokolls (AUDIT.md #120). Die Zahl legt
     # der Betreiber in SENT_EMAILS_AUFBEWAHRUNG_TAGE fest; leer heisst, es

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Loader2 } from 'lucide-react';
+import { gewaehlteZeile } from '../../../utils/preiszeilen';
 
 /**
  * Die Anschrift, an die geliefert wird.
@@ -130,11 +131,12 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
 
   const getApprovedPrice = (item) => {
     const qty = getApprovedQuantity(item);
-    // 1. Check variants for selected_vk_per_1000 matching selected quantity
+    // 1. Der VK der gewählten Preiszeile – dieselbe Zeile wie AB und Rechnung
+    //    (`utils/preiszeilen.gewaehlteZeile`, seit 2026-11-27). Ohne VK kein
+    //    Preis aus der Zeile: bis dahin stand hier ersatzweise der **EK**.
     if (item.variants?.length > 0) {
-      const match = item.variants.find(v => v.quantity === qty);
-      if (match?.selected_vk_per_1000 != null) return parseFloat(match.selected_vk_per_1000);
-      if (match?.purchase_price_per_1000 != null) return parseFloat(match.purchase_price_per_1000);
+      const zeile = gewaehlteZeile(item);
+      if (zeile?.selected_vk_per_1000 != null) return parseFloat(zeile.selected_vk_per_1000);
     }
     // 2. Check staffed_prices
     if (item.staffed_prices?.length > 0) {
@@ -211,7 +213,8 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         country: sheet.country || custCountry,
         contact_person: sheet.contact_person || custContact,
         customer_number: sheet.customer_number || customerData?.customer_number || '',
-        customer_reference: sheet.customer_reference || '',
+        // Vorbelegung aus dem Angebot, nur in ein leeres Feld (CLAUDE.md §5.13).
+        customer_reference: sheet.customer_reference || quote.customer_reference || '',
         articles: sheetArticles,
         print_approval: sheet.print_approval || '',
         delivery_address: sheet.delivery_address || custAddr,
@@ -260,7 +263,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
         country: customerData.billing_address?.country || 'Deutschland',
         contact_person: customerData.contacts?.[0] ? `${customerData.contacts[0].first_name} ${customerData.contacts[0].last_name}` : '',
         customer_number: customerData.customer_number || '',
-        customer_reference: '',
+        customer_reference: quote.customer_reference || '',
         articles: approvedItems.map(item => ({
           article_name: formatArticleWithDimensions(item),
           material: formatItemMaterial(item),
@@ -347,7 +350,7 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
           </div>
         ) : (
         <div className="modal-body p-5" style={{maxHeight: 'calc(100vh - 160px)', overflowY: 'auto'}}>
-          <div className="grid grid-cols-3 gap-4 text-sm">
+          <div className="grid grid-cols-3 max-md:grid-cols-1 gap-4 text-sm">
             {/* Spalte 1: Kunde */}
             <div className="border rounded-lg p-4 bg-gray-50">
               <h4 className="font-bold text-sm text-gray-700 uppercase mb-3 border-b pb-2">Kunde</h4>
@@ -467,58 +470,60 @@ const RunningSheetModal = ({ show, onClose, quote, quoteId, apiClient, toast, re
           {/* Produkt Tabelle */}
           <div className="border rounded-lg p-4 mt-4">
             <h4 className="font-bold text-sm text-gray-700 uppercase mb-3 border-b pb-2">Produkte</h4>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-gray-600 border-b-2">
-                  <th className="text-left py-2 px-2 font-semibold">Produktname / Format</th>
-                  <th className="text-left py-2 px-2 font-semibold">Material</th>
-                  <th className="text-left py-2 px-2 font-semibold">Info</th>
-                  <th className="text-right py-2 px-2 font-semibold w-32">Menge</th>
-                  <th className="text-right py-2 px-2 font-semibold w-32">Preis/1000 €</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runningSheetForm.articles.map((article, i) => (
-                  <tr key={i} className="border-b">
-                    <td className="py-2 px-2">
-                      <Input className="h-9 text-sm" value={article.article_name} onChange={(e) => {
-                        const articles = [...runningSheetForm.articles];
-                        articles[i] = {...articles[i], article_name: e.target.value};
-                        setRunningSheetForm({...runningSheetForm, articles});
-                      }} />
-                    </td>
-                    <td className="py-2 px-2">
-                      <Input className="h-9 text-sm" value={article.material} onChange={(e) => {
-                        const articles = [...runningSheetForm.articles];
-                        articles[i] = {...articles[i], material: e.target.value};
-                        setRunningSheetForm({...runningSheetForm, articles});
-                      }} />
-                    </td>
-                    <td className="py-2 px-2">
-                      <Input className="h-9 text-sm" value={article.info} onChange={(e) => {
-                        const articles = [...runningSheetForm.articles];
-                        articles[i] = {...articles[i], info: e.target.value};
-                        setRunningSheetForm({...runningSheetForm, articles});
-                      }} placeholder="Info eingeben..." />
-                    </td>
-                    <td className="py-2 px-2">
-                      <Input className="h-9 text-sm text-right" type="number" value={article.quantity} onChange={(e) => {
-                        const articles = [...runningSheetForm.articles];
-                        articles[i] = {...articles[i], quantity: parseInt(e.target.value) || 0};
-                        setRunningSheetForm({...runningSheetForm, articles});
-                      }} />
-                    </td>
-                    <td className="py-2 px-2">
-                      <Input className="h-9 text-sm text-right" type="number" step="0.01" value={article.price} onChange={(e) => {
-                        const articles = [...runningSheetForm.articles];
-                        articles[i] = {...articles[i], price: parseFloat(e.target.value) || 0};
-                        setRunningSheetForm({...runningSheetForm, articles});
-                      }} />
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm max-md:min-w-[44rem]">
+                <thead>
+                  <tr className="text-gray-600 border-b-2">
+                    <th className="text-left py-2 px-2 font-semibold">Produktname / Format</th>
+                    <th className="text-left py-2 px-2 font-semibold">Material</th>
+                    <th className="text-left py-2 px-2 font-semibold">Info</th>
+                    <th className="text-right py-2 px-2 font-semibold w-32">Menge</th>
+                    <th className="text-right py-2 px-2 font-semibold w-32">Preis/1000 €</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {runningSheetForm.articles.map((article, i) => (
+                    <tr key={i} className="border-b">
+                      <td className="py-2 px-2">
+                        <Input className="h-9 text-sm" value={article.article_name} onChange={(e) => {
+                          const articles = [...runningSheetForm.articles];
+                          articles[i] = {...articles[i], article_name: e.target.value};
+                          setRunningSheetForm({...runningSheetForm, articles});
+                        }} />
+                      </td>
+                      <td className="py-2 px-2">
+                        <Input className="h-9 text-sm" value={article.material} onChange={(e) => {
+                          const articles = [...runningSheetForm.articles];
+                          articles[i] = {...articles[i], material: e.target.value};
+                          setRunningSheetForm({...runningSheetForm, articles});
+                        }} />
+                      </td>
+                      <td className="py-2 px-2">
+                        <Input className="h-9 text-sm" value={article.info} onChange={(e) => {
+                          const articles = [...runningSheetForm.articles];
+                          articles[i] = {...articles[i], info: e.target.value};
+                          setRunningSheetForm({...runningSheetForm, articles});
+                        }} placeholder="Info eingeben..." />
+                      </td>
+                      <td className="py-2 px-2">
+                        <Input className="h-9 text-sm text-right" type="number" value={article.quantity} onChange={(e) => {
+                          const articles = [...runningSheetForm.articles];
+                          articles[i] = {...articles[i], quantity: parseInt(e.target.value) || 0};
+                          setRunningSheetForm({...runningSheetForm, articles});
+                        }} />
+                      </td>
+                      <td className="py-2 px-2">
+                        <Input className="h-9 text-sm text-right" type="number" step="0.01" value={article.price} onChange={(e) => {
+                          const articles = [...runningSheetForm.articles];
+                          articles[i] = {...articles[i], price: parseFloat(e.target.value) || 0};
+                          setRunningSheetForm({...runningSheetForm, articles});
+                        }} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
 
           {/* Sonstiges */}

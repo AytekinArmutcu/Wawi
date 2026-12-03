@@ -1,3 +1,4 @@
+import { masseText } from '../shared/masse';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
@@ -72,22 +73,34 @@ const formatScheduled = (value) => {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-const LaufzettelButton = ({ item, toast }) => {
-  // Kein Ladezustand mehr: der Laufzettel wird als Server-URL im neuen Tab
-  // geöffnet (`utils/downloadFile.openPdfInNewTab`) — es gibt keinen
-  // Zwischenschritt, auf den zu warten wäre. Bewusst kein Blob: Chrome
-  // blockiert `blob:`-URLs im Iframe.
+/**
+ * Laufzettel einer Picklisten-Position (CLAUDE.md 5.13).
+ *
+ * Geöffnet über den Logistik-Router (`/packing-items/{id}/running-sheet/pdf`),
+ * nicht über `/running-sheets/…/pdf` aus dem Verkauf: dort bekam, wer nur
+ * Logistik darf, ein 403 im neuen Tab. Ob es einen Laufzettel gibt, sagt der
+ * Server je Position in `has_running_sheet`; ohne Laufzettel steht der Knopf
+ * ausgegraut da, statt im neuen Tab eine Fehlermeldung zu öffnen. Fehlt das
+ * Feld (ältere Antwort), gilt der Knopf als aktiv.
+ *
+ * Kein Ladezustand und kein Blob: der Laufzettel wird als Server-URL im neuen
+ * Tab geöffnet (`utils/downloadFile.openPdfInNewTab`), Chrome blockiert
+ * `blob:`-URLs im Iframe.
+ */
+export const LaufzettelButton = ({ item, toast }) => {
+  if (item.has_running_sheet === false) {
+    return (
+      <Button size="sm" variant="outline" className="text-xs h-7" disabled
+        title="Zu diesem Vorgang wurde noch kein Laufzettel angelegt"
+        data-testid={`laufzettel-fehlt-${item.id}`}>
+        <FileText className="h-3 w-3 mr-1" />
+        Kein Laufzettel
+      </Button>
+    );
+  }
+
   const openLaufzettel = async () => {
-    let url;
-    if (item.running_sheet_id) {
-      url = `/running-sheets/${item.running_sheet_id}/pdf`;
-    } else if (item.quote_id) {
-      url = `/running-sheets/by-quote/${item.quote_id}/pdf`;
-    } else {
-      toast({ title: "Hinweis", description: "Kein Laufzettel vorhanden", variant: "destructive" });
-      return;
-    }
-    if (!(await openPdfInNewTab(url))) {
+    if (!(await openPdfInNewTab(`/packing-items/${item.id}/running-sheet/pdf`))) {
       toast({ title: "Fehler", description: "Laufzettel konnte nicht geöffnet werden — bitte Popup-Blocker prüfen", variant: "destructive" });
     }
   };
@@ -168,7 +181,7 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
         </div>
         <div>
           <label className="text-xs text-gray-500">Maße (B x L)</label>
-          <p className="text-sm font-medium mt-1">{item.width ? `${item.width} x ${item.length || '-'} mm` : '-'}</p>
+          <p className="text-sm font-medium mt-1">{masseText(item.width, item.length) || '-'}</p>
         </div>
         <div>
           <label className="text-xs text-gray-500">Interne Notizen</label>
@@ -837,137 +850,144 @@ const PacklistTab = ({ toast }) => {
         </div>
       </div>
 
-      {/* Table header */}
-      <div className="grid grid-cols-8 gap-2 px-12 text-xs font-medium text-gray-500 uppercase tracking-wider">
-        <SortHeader label="Kd-Nr." sortKey="customer_number" sortConfig={sortConfig} onSort={requestSort} />
-        <SortHeader label="Kunde" sortKey="customer_name" sortConfig={sortConfig} onSort={requestSort} />
-        <SortHeader label="Artikel" sortKey="article_name" sortConfig={sortConfig} onSort={requestSort} />
-        <SortHeader label="Bestellung" sortKey="order_number" sortConfig={sortConfig} onSort={requestSort} align="center" />
-        <SortHeader label="Liefer-KW" sortKey="delivery_week" sortConfig={sortConfig} onSort={requestSort} align="center" />
-        <SortHeader label="Verpackt/Prod." sortKey="quantity" sortConfig={sortConfig} onSort={requestSort} align="right" />
-        <SortHeader label="Status" sortKey="status" sortConfig={sortConfig} onSort={requestSort} align="center" />
-        <span></span>
+      {/* Kopf und Zeilen teilen sich feste Spalten: schmal wird die Liste als
+          Ganzes gewischt, statt zusammengedrueckt zu werden. Ohne Zeilen keine
+          Mindestbreite, sonst stuende der Leerhinweis ausserhalb des Bildes. */}
+      <div className="max-md:overflow-x-auto">
+        <div className={`${filtered.length > 0 ? 'max-md:min-w-[60rem] ' : ''}space-y-4`}>
+          {/* Table header */}
+          <div className="grid grid-cols-8 gap-2 px-12 text-xs font-medium text-gray-500 uppercase tracking-wider">
+            <SortHeader label="Kd-Nr." sortKey="customer_number" sortConfig={sortConfig} onSort={requestSort} />
+            <SortHeader label="Kunde" sortKey="customer_name" sortConfig={sortConfig} onSort={requestSort} />
+            <SortHeader label="Artikel" sortKey="article_name" sortConfig={sortConfig} onSort={requestSort} />
+            <SortHeader label="Bestellung" sortKey="order_number" sortConfig={sortConfig} onSort={requestSort} align="center" />
+            <SortHeader label="Liefer-KW" sortKey="delivery_week" sortConfig={sortConfig} onSort={requestSort} align="center" />
+            <SortHeader label="Verpackt/Prod." sortKey="quantity" sortConfig={sortConfig} onSort={requestSort} align="right" />
+            <SortHeader label="Status" sortKey="status" sortConfig={sortConfig} onSort={requestSort} align="center" />
+            <span></span>
+          </div>
+
+          {/* Items */}
+          {loading ? (
+            <div className="text-center py-8 text-gray-500">Laden...</div>
+          ) : filtered.length === 0 ? (
+            <div className="text-center py-12 text-gray-400">
+              <Package className="h-10 w-10 mx-auto mb-2 opacity-50" />
+              <p className="text-sm">Keine Positionen in der Pickliste</p>
+              <p className="text-xs mt-1">Importieren Sie Positionen aus einer Bestellung</p>
+            </div>
+          ) : (
+            <div>
+              {/* Palette groups */}
+              {Object.entries(groups).map(([gid, gItems]) => {
+                const totalHeight = gItems.reduce((s, i) => s + (parseFloat(i.palette_height) || 0), 0);
+                const hasEuro = gItems.some(i => i.palette_type === 'euro');
+                const allOffen = gItems.every(i => i.status === 'offen');
+                const anyUrgent = gItems.some(i => i.is_urgent);
+                const anyAnonymous = gItems.some(i => i.is_anonymous);
+                const anyPackNow = gItems.some(i => isPackNow(i));
+                const anyPastDue = gItems.some(i => isPastDue(i));
+                const effectiveGroupUrgent = anyUrgent || anyPastDue;
+                const groupScheduledAt = gItems.find(i => i.scheduled_send_at)?.scheduled_send_at;
+                const isGroupScheduled = Boolean(groupScheduledAt);
+
+                // Gruppen-Rahmenfarbe: eilig (rot) > geplant (amber) > jetzt verpacken (grün) > anonym (indigo) > standard (lila)
+                let groupStyle = 'border-purple-200 bg-purple-50/30';
+                if (effectiveGroupUrgent) {
+                  groupStyle = 'border-red-200 bg-red-50/20';
+                } else if (isGroupScheduled) {
+                  groupStyle = 'border-amber-300 bg-amber-50/30';
+                } else if (anyPackNow) {
+                  groupStyle = 'border-green-300 bg-green-50/30';
+                } else if (anyAnonymous) {
+                  groupStyle = 'border-indigo-200 bg-indigo-50/20';
+                }
+
+                return (
+                  <div key={gid} className={`mb-3 border-2 rounded-lg p-2 ${groupStyle}`} data-testid={`freight-group-${gid}`}>
+                    <div className="flex items-center justify-between mb-2 px-2">
+                      <div className="flex items-center gap-2">
+                        <Combine className="h-4 w-4 text-purple-500" />
+                        <span className="text-xs font-medium text-purple-700">Frachtgruppe ({gItems.length} Positionen)</span>
+                        {totalHeight > 0 && (
+                          <span className="text-xs text-gray-500">
+                            Gesamthöhe: {totalHeight.toFixed(1)} cm
+                            {hasEuro && <span className="text-gray-400"> +{EURO_PALLET.height}</span>}
+                          </span>
+                        )}
+                        {anyAnonymous && (
+                          <span className="text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded">ANONYM</span>
+                        )}
+                        {effectiveGroupUrgent && (
+                          <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1.5 py-0.5 rounded">{anyPastDue && !anyUrgent ? 'ÜBERFÄLLIG' : 'EILIG'}</span>
+                        )}
+                        {anyPackNow && !effectiveGroupUrgent && (
+                          <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded" data-testid={`pack-now-group-badge-${gid}`}>JETZT VERPACKEN</span>
+                        )}
+                        {isGroupScheduled && (
+                          <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded inline-flex items-center gap-1"
+                            data-testid={`scheduled-group-badge-${gid}`}>
+                            <CalendarClock className="h-3 w-3" /> GEPLANT: {formatScheduled(groupScheduledAt)}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        {allOffen && (
+                          <button
+                            className="h-7 px-2 rounded text-xs flex items-center gap-1 bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
+                            onClick={() => ungroupPalette(gid)}
+                            data-testid={`ungroup-freight-btn-${gid}`}
+                          >
+                            <Unlink className="h-3.5 w-3.5" /> Entgruppieren
+                          </button>
+                        )}
+                        <button
+                          className={`h-7 px-2 rounded text-xs flex items-center gap-1 transition-colors ${anyAnonymous ? 'bg-indigo-100 text-indigo-600 hover:bg-indigo-200' : 'bg-gray-100 text-gray-500 hover:bg-indigo-100 hover:text-indigo-600'}`}
+                          onClick={() => toggleGroupAnonymous(gid, anyAnonymous)}
+                          data-testid={`anonymous-group-btn-${gid}`}
+                        >
+                          <EyeOff className="h-3.5 w-3.5" /> {anyAnonymous ? 'Anonym entfernen' : 'Anonym'}
+                        </button>
+                        <button
+                          className={`h-7 px-2 rounded text-xs flex items-center gap-1 transition-colors ${anyUrgent ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'bg-gray-100 text-gray-500 hover:bg-amber-100 hover:text-amber-600'}`}
+                          onClick={() => toggleGroupUrgent(gid, anyUrgent)}
+                          data-testid={`urgent-group-btn-${gid}`}
+                        >
+                          <Flame className="h-3.5 w-3.5" /> {anyUrgent ? 'Eilig entfernen' : 'Eilig'}
+                        </button>
+                        {allOffen && !isGroupScheduled && (
+                          <Button size="sm" className="text-xs h-7 bg-[#86154B] hover:bg-[#6e1140]"
+                            data-testid={`send-to-warehouse-group-${gid}`}
+                            disabled={sendingToWarehouse}
+                            onClick={() => sendToWarehouse(gItems.map(i => i.id))}>
+                            <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
+                          </Button>
+                        )}
+                        {allOffen && !isGroupScheduled && (
+                          <Button size="sm" variant="outline" className="text-xs h-7"
+                            data-testid={`schedule-send-group-${gid}`}
+                            onClick={() => openScheduleModal(gItems.map(i => i.id))}>
+                            <CalendarClock className="h-3 w-3 mr-1" /> Geplant senden...
+                          </Button>
+                        )}
+                        {allOffen && isGroupScheduled && (
+                          <Button size="sm" variant="outline" className="text-xs h-7"
+                            data-testid={`cancel-schedule-group-${gid}`}
+                            onClick={() => cancelSchedule(gItems.map(i => i.id))}>
+                            <X className="h-3 w-3 mr-1" /> Planung aufheben
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    {gItems.map(renderItem)}
+                  </div>
+                );
+              })}
+              {ungrouped.map(renderItem)}
+            </div>
+          )}
+        </div>
       </div>
-
-      {/* Items */}
-      {loading ? (
-        <div className="text-center py-8 text-gray-500">Laden...</div>
-      ) : filtered.length === 0 ? (
-        <div className="text-center py-12 text-gray-400">
-          <Package className="h-10 w-10 mx-auto mb-2 opacity-50" />
-          <p className="text-sm">Keine Positionen in der Pickliste</p>
-          <p className="text-xs mt-1">Importieren Sie Positionen aus einer Bestellung</p>
-        </div>
-      ) : (
-        <div>
-          {/* Palette groups */}
-          {Object.entries(groups).map(([gid, gItems]) => {
-            const totalHeight = gItems.reduce((s, i) => s + (parseFloat(i.palette_height) || 0), 0);
-            const hasEuro = gItems.some(i => i.palette_type === 'euro');
-            const allOffen = gItems.every(i => i.status === 'offen');
-            const anyUrgent = gItems.some(i => i.is_urgent);
-            const anyAnonymous = gItems.some(i => i.is_anonymous);
-            const anyPackNow = gItems.some(i => isPackNow(i));
-            const anyPastDue = gItems.some(i => isPastDue(i));
-            const effectiveGroupUrgent = anyUrgent || anyPastDue;
-            const groupScheduledAt = gItems.find(i => i.scheduled_send_at)?.scheduled_send_at;
-            const isGroupScheduled = Boolean(groupScheduledAt);
-
-            // Gruppen-Rahmenfarbe: eilig (rot) > geplant (amber) > jetzt verpacken (grün) > anonym (indigo) > standard (lila)
-            let groupStyle = 'border-purple-200 bg-purple-50/30';
-            if (effectiveGroupUrgent) {
-              groupStyle = 'border-red-200 bg-red-50/20';
-            } else if (isGroupScheduled) {
-              groupStyle = 'border-amber-300 bg-amber-50/30';
-            } else if (anyPackNow) {
-              groupStyle = 'border-green-300 bg-green-50/30';
-            } else if (anyAnonymous) {
-              groupStyle = 'border-indigo-200 bg-indigo-50/20';
-            }
-
-            return (
-              <div key={gid} className={`mb-3 border-2 rounded-lg p-2 ${groupStyle}`} data-testid={`freight-group-${gid}`}>
-                <div className="flex items-center justify-between mb-2 px-2">
-                  <div className="flex items-center gap-2">
-                    <Combine className="h-4 w-4 text-purple-500" />
-                    <span className="text-xs font-medium text-purple-700">Frachtgruppe ({gItems.length} Positionen)</span>
-                    {totalHeight > 0 && (
-                      <span className="text-xs text-gray-500">
-                        Gesamthöhe: {totalHeight.toFixed(1)} cm
-                        {hasEuro && <span className="text-gray-400"> +{EURO_PALLET.height}</span>}
-                      </span>
-                    )}
-                    {anyAnonymous && (
-                      <span className="text-[10px] font-bold text-indigo-600 bg-indigo-100 px-1.5 py-0.5 rounded">ANONYM</span>
-                    )}
-                    {effectiveGroupUrgent && (
-                      <span className="text-[10px] font-bold text-red-600 bg-red-100 px-1.5 py-0.5 rounded">{anyPastDue && !anyUrgent ? 'ÜBERFÄLLIG' : 'EILIG'}</span>
-                    )}
-                    {anyPackNow && !effectiveGroupUrgent && (
-                      <span className="text-[10px] font-bold text-green-700 bg-green-100 px-1.5 py-0.5 rounded" data-testid={`pack-now-group-badge-${gid}`}>JETZT VERPACKEN</span>
-                    )}
-                    {isGroupScheduled && (
-                      <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1.5 py-0.5 rounded inline-flex items-center gap-1"
-                        data-testid={`scheduled-group-badge-${gid}`}>
-                        <CalendarClock className="h-3 w-3" /> GEPLANT: {formatScheduled(groupScheduledAt)}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex gap-2">
-                    {allOffen && (
-                      <button
-                        className="h-7 px-2 rounded text-xs flex items-center gap-1 bg-gray-100 text-gray-500 hover:bg-gray-200 transition-colors"
-                        onClick={() => ungroupPalette(gid)}
-                        data-testid={`ungroup-freight-btn-${gid}`}
-                      >
-                        <Unlink className="h-3.5 w-3.5" /> Entgruppieren
-                      </button>
-                    )}
-                    <button
-                      className={`h-7 px-2 rounded text-xs flex items-center gap-1 transition-colors ${anyAnonymous ? 'bg-indigo-100 text-indigo-600 hover:bg-indigo-200' : 'bg-gray-100 text-gray-500 hover:bg-indigo-100 hover:text-indigo-600'}`}
-                      onClick={() => toggleGroupAnonymous(gid, anyAnonymous)}
-                      data-testid={`anonymous-group-btn-${gid}`}
-                    >
-                      <EyeOff className="h-3.5 w-3.5" /> {anyAnonymous ? 'Anonym entfernen' : 'Anonym'}
-                    </button>
-                    <button
-                      className={`h-7 px-2 rounded text-xs flex items-center gap-1 transition-colors ${anyUrgent ? 'bg-red-100 text-red-600 hover:bg-red-200' : 'bg-gray-100 text-gray-500 hover:bg-amber-100 hover:text-amber-600'}`}
-                      onClick={() => toggleGroupUrgent(gid, anyUrgent)}
-                      data-testid={`urgent-group-btn-${gid}`}
-                    >
-                      <Flame className="h-3.5 w-3.5" /> {anyUrgent ? 'Eilig entfernen' : 'Eilig'}
-                    </button>
-                    {allOffen && !isGroupScheduled && (
-                      <Button size="sm" className="text-xs h-7 bg-[#86154B] hover:bg-[#6e1140]"
-                        data-testid={`send-to-warehouse-group-${gid}`}
-                        disabled={sendingToWarehouse}
-                        onClick={() => sendToWarehouse(gItems.map(i => i.id))}>
-                        <PackageCheck className="h-3 w-3 mr-1" /> An Kommissionierung senden
-                      </Button>
-                    )}
-                    {allOffen && !isGroupScheduled && (
-                      <Button size="sm" variant="outline" className="text-xs h-7"
-                        data-testid={`schedule-send-group-${gid}`}
-                        onClick={() => openScheduleModal(gItems.map(i => i.id))}>
-                        <CalendarClock className="h-3 w-3 mr-1" /> Geplant senden...
-                      </Button>
-                    )}
-                    {allOffen && isGroupScheduled && (
-                      <Button size="sm" variant="outline" className="text-xs h-7"
-                        data-testid={`cancel-schedule-group-${gid}`}
-                        onClick={() => cancelSchedule(gItems.map(i => i.id))}>
-                        <X className="h-3 w-3 mr-1" /> Planung aufheben
-                      </Button>
-                    )}
-                  </div>
-                </div>
-                {gItems.map(renderItem)}
-              </div>
-            );
-          })}
-          {ungrouped.map(renderItem)}
-        </div>
-      )}
 
       <ScheduledSendModal
         open={scheduleModal.open}

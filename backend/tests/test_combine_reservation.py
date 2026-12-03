@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 import requests
-from _testdaten import bestellungen_direkt_entfernen
+from _testdaten import bestellungen_direkt_entfernen, nach_409_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -55,7 +55,7 @@ def aufraeumen(session):
         # Rueckwaerts: die Sammelbestellung vor ihren Quellen - sie gibt sie
         # beim Loeschen frei, vorher ist eine Quelle nicht loeschbar.
         for oid in reversed(ids[pfad]):
-            session.delete(f"{BASE_URL}/api/{pfad}/{oid}", timeout=TIMEOUT)
+            nach_409_direkt(session.delete(f"{BASE_URL}/api/{pfad}/{oid}", timeout=TIMEOUT), f"/api/{pfad}/{oid}")
         if pfad == "purchase-orders":
             bestellungen_direkt_entfernen(ids[pfad])
 

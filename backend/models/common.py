@@ -84,7 +84,11 @@ class ContactPerson(BaseModel):
     first_name: str
     last_name: str
     function: ContactFunction
-    email: Optional[EmailStr] = None
+    #: Lesemodell: ohne Pruefung (seit 2026-11-24, CLAUDE.md 5.10). Geprueft
+    #: wird am Eingang, `ContactPersonCreate`; beim Lesen kostete email-validator
+    #: den Grossteil der Kundenliste, und eine kaputte Altadresse muss sich
+    #: anzeigen lassen, damit man sie korrigieren kann.
+    email: Optional[str] = None
     phone: Optional[str] = None
     mobile: Optional[str] = None
     notes: Optional[str] = None
@@ -207,6 +211,16 @@ class CustomerFileMeta(BaseModel):
 # von hier. Verwaltet werden sie in `routes/helpers/folders.ordner_routen`.
 # Bewusst ohne Docstring: Pydantic uebernaehme ihn sonst als Beschreibung in
 # die Schemas der Unterklassen.
+#
+# Regel und Ausblenden (seit 2026-12-02): `regel_art` + `regel_werte` sagen,
+# welche Belege der Ordner von selbst zeigt (nach Belegstatus oder nach
+# Vorgangsstand), `ausblenden` nimmt seine Belege aus der Hauptliste. Beides
+# wertet das Frontend beim Anzeigen aus; hier wird nur gespeichert. Geprueft
+# wird in `folders.regel_normalisieren`. Altbestand ohne die Felder liest sich
+# ueber die Vorgaben als "keine Regel, nicht ausgeblendet".
+
+OrdnerRegelArt = Literal["status", "vorgang"]
+
 
 class OrdnerBasis(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -214,6 +228,9 @@ class OrdnerBasis(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: bool = False
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: List[str] = []
+    ausblenden: bool = False
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -223,6 +240,9 @@ class OrdnerAnlegen(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: bool = False
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: List[str] = []
+    ausblenden: bool = False
 
 
 class OrdnerAendern(BaseModel):
@@ -230,6 +250,17 @@ class OrdnerAendern(BaseModel):
     description: Optional[str] = None
     color: Optional[str] = None
     is_public: Optional[bool] = None
+    # Fuer diese drei zaehlt "mitgeschickt", nicht "nicht None": `null` nimmt
+    # die Regel weg (`folders.ordner_routen.aendern`).
+    regel_art: Optional[OrdnerRegelArt] = None
+    regel_werte: Optional[List[str]] = None
+    ausblenden: Optional[bool] = None
+
+
+class OrdnerZuordnung(BaseModel):
+    beleg_ids: List[str] = Field(..., min_length=1, max_length=500)
+    # `None` nimmt die Belege aus ihrem Ordner.
+    folder_id: Optional[str] = None
 
 
 # ============================================================================
@@ -237,18 +268,31 @@ class OrdnerAendern(BaseModel):
 # ============================================================================
 
 class ItemVariant(BaseModel):
-    """Eine kalkulierbare Variante einer Position (Material x Staffelmenge x Verarbeitung x Druck x Verpackung)"""
+    """Eine Preiszeile einer Position: Material x Druck x Menge mit EK,
+    Lieferant, Lieferzeit, Kalkulation und VK (CLAUDE.md 5.4,
+    ``utils/preiszeilen``)."""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     material: Optional[str] = None
     material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
     compound_materials: List[Dict[str, Any]] = []
-    quantity: int = 0
+    # ``None`` und ``0`` heissen „ohne Menge“ (Preis je Kombination, seit
+    # 2026-11-27); bis dahin Pflicht mit Vorgabe 0.
+    quantity: Optional[int] = None
     is_base: bool = False
     label: Optional[str] = None
 
     # Druck
     print_sides: Optional[str] = None
     color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+
+    # Nur ausdruecklich False: die Kombination wird nicht angeboten (keine
+    # Pflichtfelder, nicht im Angebot, nicht waehlbar).
+    is_offered: bool = True
+    # 2 = Optik und Druck der Zeile sind verbindlich (auch leer = keine Optik /
+    # unbedruckt); 1 = Altbestand, Optik und Druck sind Joker.
+    key_version: int = 1
 
     # Einkaufsdaten pro Variante
     supplier_id: Optional[str] = None

@@ -16,6 +16,8 @@ import { openPdfInNewTab } from '../../utils/downloadFile';
 import { useTableSort, SortableTh } from '../shared/useTableSort';
 import JahrFilter from '../shared/JahrFilter';
 import { statusKlasse, statusLabel } from '../shared/belegStatus';
+import { ladeKunde } from '../../utils/kundenAuswahl';
+import { ladefehler } from '../../utils/ladefehler';
 // Der Server liefert `gross_total` inklusive Klischeekosten und mit dem
 // tatsächlichen Steuerfall (steuerfreie Ausfuhr/EU). Die Clientformel in
 // InvoiceFormModal kennt beides nicht und dient nur noch dem Formular.
@@ -123,7 +125,7 @@ const MAILSPRACHE = {
   'German': 'de', de: 'de', en: 'en', tr: 'tr',
 };
 
-const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles, productSettings, deliveryNotes, orderConfirmations }) => {
+const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSettings, deliveryNotes, orderConfirmations }) => {
   const [invoices, setInvoices] = useState([]);
   const confirm = useConfirm();
   const [formData, setFormData] = useState({ ...EMPTY_FORM });
@@ -184,10 +186,10 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     fetchInvoices();
   }, [fetchInvoices, apiClient]);
 
-  const getCustomerName = (customerId) => {
-    const c = customers.find(c => c.id === customerId);
-    return c ? (c.company_name || `${c.first_name} ${c.last_name}`) : 'Unbekannt';
-  };
+  // Der Name kommt vom Server: gespeichert am Beleg, sonst aus dem Stamm
+  // (`helpers/kunden.mit_kundennamen`, seit 2026-11-24). Vorher aus der
+  // Kundenliste, mit `company_name`, das es am Kunden nicht gibt.
+  const getCustomerName = (i) => i.customer_name || 'Unbekannt';
 
   const getStatusBadge = (status) => statusOptions.find(s => s.value === status) || { label: statusLabel(status), color: statusKlasse(status) };
 
@@ -195,7 +197,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   // die ID. Datumsfelder als ISO-String, das sortiert korrekt.
   const sort = useTableSort(invoices, {
     invoice_number: (i) => i.invoice_number,
-    customer: (i) => getCustomerName(i.customer_id),
+    customer: (i) => getCustomerName(i),
     invoice_date: (i) => i.invoice_date,
     due_date: (i) => i.due_date,
     amount: (i) => grossOf(i),
@@ -218,11 +220,15 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
     try {
       // Ein leeres Zahlenfeld ist `''` — der Server erwartet dort eine Zahl
       // oder nichts, und `''` liesse die Anlage mit 422 scheitern.
+      // Der Hinweis zur Fracht ist nur Anzeige, kein Rechnungsfeld.
+      const { fracht_bereits_berechnet: _hinweis, ...formularfelder } = formData;
       const nutzlast = {
-        ...formData,
+        ...formularfelder,
         transport_costs: formData.transport_costs === '' || formData.transport_costs === null
           ? null : Number(formData.transport_costs),
         transport_provider: formData.transport_provider || null,
+        // Ein leeres „Bestellt am“ ist kein Datum.
+        ordered_date: formData.ordered_date || null,
       };
       if (editingInvoice) await apiClient.put(`/invoices/${editingInvoice.id}`, nutzlast);
       else await apiClient.post('/invoices', nutzlast);
@@ -342,6 +348,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
         transport_costs: d.transport_costs ?? '',
         transport_provider: d.transport_provider || '',
+        // Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md §5.6b):
+        // trägt eine andere sie schon, nennt das Formular sie.
+        fracht_bereits_berechnet: d.fracht_bereits_berechnet || null,
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
@@ -366,6 +375,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         payment_terms: d.payment_terms || EMPTY_FORM.payment_terms,
         transport_costs: d.transport_costs ?? '',
         transport_provider: d.transport_provider || '',
+        // Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md §5.6b):
+        // trägt eine andere sie schon, nennt das Formular sie.
+        fracht_bereits_berechnet: d.fracht_bereits_berechnet || null,
         ...vorgangsbezug(d),
         items: (d.items || []).map(positionAusVorgang),
       });
@@ -375,10 +387,14 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   };
 
   // ---- Email ----
-  const handleOpenEmailModal = (invoice) => {
+  const handleOpenEmailModal = async (invoice) => {
+    // Der Kunde der Rechnung gezielt (seit 2026-11-24); vorher aus der
+    // Kundenliste, und ab dem 2.001. Kunden fehlte die Vorbelegung.
+    const cust = await ladeKunde(apiClient, invoice.customer_id)
+      .catch(ladefehler(toast, 'Kunde der Rechnung', null));
     setEmailInvoice(invoice);
-    const cust = customers.find(c => c.id === invoice.customer_id);
-    const email = cust?.email_invoices || cust?.email_order_confirmation || cust?.email || (cust?.contacts?.[0]?.email) || '';
+    const email = cust?.email_invoices || cust?.email_order_confirmation
+      || (cust?.contacts || []).find((k) => k?.email)?.email || '';
     // Mailsprache wie im Angebotsdialog aus der Kundensprache vorbelegt;
     // `language` geht mit `emailForm` an den Versand (CLAUDE.md §5.9c).
     setEmailForm({
@@ -543,7 +559,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
         : r.difference < 0 ? `Gutschrift: ${Math.abs(r.difference).toFixed(2)} EUR` : 'Ausgeglichen';
       toast({ title: `Schlussrechnung ${r.invoice_number} erstellt`,
               description: `Vorkasse ${r.vorkasse_amount.toFixed(2)} EUR, `
-                         + `Warenwert ${r.final_amount.toFixed(2)} EUR. ${diffText}` });
+                         + `Rechnungsbetrag ${r.final_amount.toFixed(2)} EUR. ${diffText}` });
       setShowFinalInvoiceModal(false); setFinalInvoiceSource(null); fetchInvoices();
     } catch (e) { zeigeFehler(e, 'Fehler beim Erstellen der Schlussrechnung'); }
   };
@@ -551,9 +567,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
   return (
     <>
       {/* Action Buttons */}
-      <div className="flex justify-between items-center mb-4">
+      <div className="seitenkopf mb-4">
         <JahrFilter jahr={jahr} onChange={setJahr} />
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
         <button onClick={() => setShowFromOrderConfirmation(true)} className="btn btn-secondary" data-testid="create-from-order-confirmation-btn">
           <ClipboardList className="h-4 w-4" /> Aus Auftragsbestätigung
         </button>
@@ -568,7 +584,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
 
       {/* Invoices Table */}
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table" data-testid="outgoing-invoices-table">
             <thead>
               <tr>
@@ -618,7 +634,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
                         <div className="text-xs text-purple-600 mt-0.5">Schlussrg.: {invoice.vorkasse_invoice_number}</div>
                       )}
                     </td>
-                    <td>{getCustomerName(invoice.customer_id)}</td>
+                    <td>{getCustomerName(invoice)}</td>
                     <td>{new Date(invoice.invoice_date).toLocaleDateString('de-DE')}</td>
                     <td>{new Date(invoice.due_date).toLocaleDateString('de-DE')}</td>
                     <td className={`font-semibold ${isStorno ? 'text-red-600' : ''}`}>
@@ -733,14 +749,15 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, articles,
       {/* Modals */}
       {showModal && (
         <InvoiceFormModal formData={formData} setFormData={setFormData} editingInvoice={editingInvoice}
-          onSubmit={handleSubmit} onClose={resetForm} customers={customers} />
+          onSubmit={handleSubmit} onClose={resetForm} customers={customers}
+          apiClient={apiClient} toast={toast} />
       )}
       {showFromDeliveryNote && (
-        <DeliveryNoteSelectionModal deliveryNotes={deliveryNotes} customers={customers}
+        <DeliveryNoteSelectionModal deliveryNotes={deliveryNotes}
           onSelect={handleCreateFromDeliveryNote} onClose={() => setShowFromDeliveryNote(false)} />
       )}
       {showFromOrderConfirmation && (
-        <OrderConfirmationSelectionModal orderConfirmations={orderConfirmations} customers={customers}
+        <OrderConfirmationSelectionModal orderConfirmations={orderConfirmations}
           onSelect={handleCreateFromOrderConfirmation} onClose={() => setShowFromOrderConfirmation(false)} />
       )}
       {showCreditNoteModal && selectedInvoiceForCredit && (

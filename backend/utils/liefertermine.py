@@ -35,6 +35,8 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, timedelta, timezone
 
+from .preiszeilen import ist_angeboten, zeile_passt
+
 try:
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 except ImportError:  # pragma: no cover - Python 3.11 bringt zoneinfo immer mit
@@ -313,21 +315,17 @@ def _menge(wert) -> float | None:
     return zahl if zahl > 0 and not math.isnan(zahl) else None
 
 
-def _staerke(wert) -> float:
-    try:
-        return float(wert or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
 def lieferzeit_der_variante(position: dict, supplier_id, quantity) -> dict | None:
     """Lieferzeit der Variante einer Einkaufsposition, die bestellt wird.
 
-    Varianten entstehen je Material und Staffelmenge und tragen Lieferant und
-    Lieferzeit (`purchase/inquiry/variantenZuStaffeln.js`). Bestellt wird die
-    Variante mit demselben Schlüssel: Material und Stärke der Position,
-    ``supplier_id`` der Position und die bestellte Menge. Die Stärke wird als
-    Zahl verglichen (50 = 50.0), wie dort.
+    Preiszeilen entstehen je Material x Druck x Menge und tragen Lieferant
+    und Lieferzeit (`shared/preiszeilenErzeugen.js`). Bestellt wird die
+    **angebotene** Zeile, die nach ``utils.preiszeilen.zeile_passt`` zur
+    Position und zur bestellten Menge passt - Material, Staerke, Verbund und
+    (bei ``key_version`` 2) Optik und Druck der Position; eine Altzeile gilt
+    fuer jede Optik und jeden Druck -, mit ``supplier_id`` der Position.
+    Seit 2026-11-27 (Preis je Kombination); vorher nur Material, Staerke und
+    Verbund, so dass zwei Drucke desselben Materials nicht zu trennen waren.
 
     ``{"delivery_time_min": …, "delivery_time_max": …}`` der passenden
     Variante; ``None``, wenn keine passt oder die passende keine Lieferzeit
@@ -341,11 +339,9 @@ def lieferzeit_der_variante(position: dict, supplier_id, quantity) -> dict | Non
             continue
         if (variante.get("supplier_id") or None) != (supplier_id or None):
             continue
-        if menge is None or _menge(variante.get("quantity")) != menge:
+        if menge is None or not ist_angeboten(variante):
             continue
-        if variante.get("material") != position.get("material"):
-            continue
-        if _staerke(variante.get("material_thickness")) != _staerke(position.get("material_thickness")):
+        if not zeile_passt(variante, position, menge):
             continue
         zeiten = {"delivery_time_min": variante.get("delivery_time_min"),
                   "delivery_time_max": variante.get("delivery_time_max")}

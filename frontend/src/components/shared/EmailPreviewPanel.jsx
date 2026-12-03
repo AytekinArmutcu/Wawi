@@ -21,6 +21,8 @@ import { Button } from '../ui/button';
 const EmailPreviewPanel = ({ apiClient, endpoint, payload, disabled = false }) => {
   const [html, setHtml] = useState(null);
   const [attachmentName, setAttachmentName] = useState(null);
+  // Von wem die Mail kommt und wohin Antworten gehen (CLAUDE.md §5.9a).
+  const [absender, setAbsender] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -31,6 +33,7 @@ const EmailPreviewPanel = ({ apiClient, endpoint, payload, disabled = false }) =
       const res = await apiClient.post(endpoint, payload || {});
       setHtml(res.data?.html || '');
       setAttachmentName(res.data?.attachment_name || null);
+      setAbsender(res.data?.absender || null);
     } catch (err) {
       console.error('E-Mail-Vorschau fehlgeschlagen:', err);
       setError(err.response?.data?.detail || 'Vorschau konnte nicht geladen werden');
@@ -69,6 +72,12 @@ const EmailPreviewPanel = ({ apiClient, endpoint, payload, disabled = false }) =
 
       {html !== null && (
         <>
+          {absender?.from && (
+            <p className="text-xs text-gray-600 mb-1" data-testid="email-preview-absender">
+              Von: <span className="font-mono">{absender.from}</span>
+              {absender.reply_to && <> · Antwort an: <span className="font-mono">{absender.reply_to}</span></>}
+            </p>
+          )}
           <iframe
             title="E-Mail-Vorschau"
             sandbox=""

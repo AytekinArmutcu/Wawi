@@ -22,6 +22,8 @@ import { loadTemplateSchema } from '../shared/templateSchema';
 import { usePrintFiles } from '../shared/usePrintFiles';
 import { buildDecoratableFields } from '../shared/decorationFields';
 import { sumCliche } from '../../utils/clicheCosts';
+import { klischeeEkRueckfrage, klischeeGeprueft } from '../../utils/klischeeEk';
+import { artikelWechselBestellung } from '../shared/artikelWechsel';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
@@ -35,7 +37,6 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
   const vorgaenge = useVorgaenge([order?.project_number], order?.status);
   const [showProjectModal, setShowProjectModal] = useState(false);
   const [customer, setCustomer] = useState(null);
-  const [articles, setArticles] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [resolveProperty, setResolveProperty] = useState(() => (v) => v);
@@ -155,16 +156,14 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
 
   const loadOrderData = async () => {
     try {
-      const [orderResponse, articlesResponse, suppliersResponse, psRes] = await Promise.all([
+      const [orderResponse, suppliersResponse, psRes] = await Promise.all([
         apiClient.get(`/purchase-orders/${orderId}`),
-        apiClient.get('/articles'),
         apiClient.get('/suppliers'),
         apiClient.get('/product-settings').catch(() => ({ data: null }))
       ]);
       
       setOrder(orderResponse.data);
       setEditForm(orderResponse.data);
-      setArticles(articlesResponse.data);
       setSuppliers(suppliersResponse.data);
       if (psRes.data) {
         setResolveProperty(() => createPropertyResolver(psRes.data));
@@ -191,6 +190,8 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
       const response = await apiClient.put(`/purchase-orders/${orderId}`, {
         status: editForm.status,
         notes: editForm.notes,
+        // Fehlte bis 2026-11-25: das Feld „Interne Notizen“ speicherte nie.
+        internal_notes: editForm.internal_notes,
         items: items,
         total_amount: total_amount,
         delivery_method: editForm.delivery_method,
@@ -199,19 +200,38 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         payment_terms: editForm.payment_terms
       });
       
+      // Der Artikel folgt einer geänderten Spezifikation (CLAUDE.md §5.5d);
+      // die Seite übernimmt den Stand des Servers samt neuer `variant_id`,
+      // sonst schickte ein zweites Speichern den alten Artikel.
+      const meldungen = artikelWechselBestellung(order?.items, response.data?.items, response.data?.status);
       setOrder(response.data);
       setEditForm(response.data);
       setEditing(false);
-      toast({ title: "Erfolg", description: "Bestellung erfolgreich aktualisiert" });
+      toast({
+        title: "Erfolg",
+        description: meldungen.length
+          ? ["Bestellung erfolgreich aktualisiert.", ...meldungen].join(' ')
+          : "Bestellung erfolgreich aktualisiert",
+      });
     } catch (error) {
       console.error('Error saving order:', error);
-      toast({ title: "Fehler", description: "Bestellung konnte nicht gespeichert werden", variant: "destructive" });
+      // Die Absage des Servers sagt, warum (etwa: Spezifikation gesperrt,
+      // weil schon Ware erfasst ist, §5.5d).
+      const detail = error.response?.data?.detail;
+      toast({
+        title: "Fehler",
+        description: typeof detail === 'string' && detail ? detail : "Bestellung konnte nicht gespeichert werden",
+        variant: "destructive",
+      });
     }
   };
 
   const updateItem = (index, field, value) => {
     const items = [...(editForm.items || [])];
     items[index] = { ...items[index], [field]: value };
+    // Wer das Klischee einträgt (auch 0), hat den Einkauf geprüft: der
+    // Hinweis „Klischee EK prüfen“ geht mit dem Speichern weg (§5.4).
+    if (field === 'cliche_costs') items[index] = klischeeGeprueft(items[index]);
 
     if (field === 'quantity' || field === 'price_per_1000' || field === 'purchase_price_per_1000') {
       const qty = field === 'quantity' ? (parseInt(value) || 0) : (parseInt(items[index].quantity) || 0);
@@ -257,13 +277,18 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
    *
    * Das ist der Schritt, mit dem die Bestellung beim Lieferanten als raus gilt;
    * erst danach gibt es das Bestell-PDF. Der Server legt bei diesem Statuswechsel
-   * zusätzlich die Auftragsbestätigung an (`PUT /purchase-orders/{id}`) — das
+   * zusätzlich die Auftragsbestätigung an oder hängt die Bestellung an die
+   * vorhandene AB des Angebots (eine AB je Angebot, seit 2026-11-26) — das
    * steht deshalb auch in der Rückfrage, sonst käme die AB unangekündigt.
    */
   const markAsOrdered = async () => {
+    // Nicht gesperrt, aber angesagt: Positionen ohne geprüften Klischee-Einkauf.
+    const klischeeHinweis = klischeeEkRueckfrage(order.items);
     if (!(await confirm(
       `Bestellung ${order.order_number} als bestellt markieren? `
-      + 'Dazu wird die Auftragsbestätigung für den Kunden erzeugt.'
+      + 'Gibt es zum Angebot schon eine Auftragsbestätigung, wird die Bestellung dort angehängt; '
+      + 'sonst wird sie für den Kunden über alle freigegebenen Positionen des Angebots erzeugt.'
+      + (klischeeHinweis ? `\n\n${klischeeHinweis}` : '')
     ))) return;
     setMarkingOrdered(true);
     try {
@@ -561,9 +586,11 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         onShowProjectModal={() => setShowProjectModal(true)}
       />
 
-      <div className="grid grid-cols-3 gap-6">
+      {/* Schmal (unter 768 px) eine Spalte, sonst wie bisher zwei Drittel und
+          ein Drittel. */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Left Column */}
-        <div className="col-span-2 space-y-6">
+        <div className="md:col-span-2 space-y-6">
           <OrderDetailsCard
             order={order}
             editing={editing}

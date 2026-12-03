@@ -44,8 +44,11 @@ from .auth import hash_password
 #: Sammlungen, die mit der Person **ganz** verschwinden: sie tragen keine
 #: Belegfunktion, nur Angaben ueber sie. Die Schmueckungen eines Kunden
 #: (`decorated_articles`, AUDIT.md #117) sind seine Vorlagen fuer Zusatztexte;
-#: jeder Beleg traegt seine Schmueckung selbst (`item.decorations`).
-GANZ_WEG = ("customer_history", "customer_files", "decorated_articles")
+#: jeder Beleg traegt seine Schmueckung selbst (`item.decorations`). Ebenso
+#: die gemerkten Kunden-Artikelnummern (`customer_article_numbers`, seit
+#: 2026-11-11): jede Position traegt ihre Nummer selbst.
+GANZ_WEG = ("customer_history", "customer_files", "decorated_articles",
+            "customer_article_numbers")
 
 #: Felder, die an einem **Beleg** verschwinden. Bewusst kurz:
 #:
@@ -279,6 +282,10 @@ def mitarbeiter_pseudonym(user: dict) -> dict:
         "phone": None,
         # Die Signatur der Kundenmails traegt Name und Durchwahl (CLAUDE.md 5.9c).
         "email_signature": None,
+        # Die eigene HTML-Signatur traegt Name, Adresse und Durchwahl ebenso
+        # (CLAUDE.md 5.9c „Eigenes HTML“).
+        "email_signature_html": None,
+        "email_signature_modus": "text",
         # Steht in der Unterschrift des Mahnbriefs (CLAUDE.md 5.6c).
         "salutation": None,
         # Durchwahl und Funktion stehen im Angebots-PDF (CLAUDE.md 5.5i).
@@ -542,7 +549,10 @@ async def loesche_mitarbeiter(db, user: dict) -> dict:
     # kennt der Satz den Namen nicht mehr.
     for sammlung, anzahl in (await namen_im_freitext(db, user)).items():
         bereinigt[sammlung] = bereinigt.get(sammlung, 0) + anzahl
-    await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user)})
+    # Die Zugangsdaten seines eigenen Postfachs gehen ganz (CLAUDE.md 5.9a):
+    # Benutzername, Absenderadresse und das verschluesselte Passwort.
+    await db.users.update_one({"id": user["id"]}, {"$set": mitarbeiter_pseudonym(user),
+                                                   "$unset": {"smtp": ""}})
     return {
         "bereinigt": bereinigt,
         "art": "pseudonymisiert",

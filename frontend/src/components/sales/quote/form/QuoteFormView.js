@@ -4,6 +4,10 @@ import { Button } from '../../../ui/button';
 import { Input } from '../../../ui/input';
 import QuotePositionForm from './QuotePositionForm';
 import useQuoteForm from './useQuoteForm';
+import { kundenName } from '../../../../utils/kundenAuswahl';
+import KundenreferenzFeld from '../../../shared/KundenreferenzFeld';
+import InteressentSchnellanlage from '../../../shared/InteressentSchnellanlage';
+import VerkaeuferFeld from '../../../shared/VerkaeuferFeld';
 
 /**
  * Formular „Neues Angebot" — Shell nach dem Muster von `SalesInquiryFormView`.
@@ -68,7 +72,7 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
               qf.setShowCustomerDropdown(true);
               if (!e.target.value) qf.selectCustomer({ id: '' });
             }}
-            onFocus={() => qf.setShowCustomerDropdown(true)}
+            onFocus={() => { qf.schliesseAlleListen(); qf.setShowCustomerDropdown(true); }}
             placeholder="Kunde suchen (Name, Firma, Nummer)..."
             required
             data-testid="quote-customer-search-input"
@@ -79,20 +83,20 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
                 <div key={customer.id} className="p-3 hover:bg-gray-50 cursor-pointer border-b last:border-b-0"
                   onClick={() => qf.selectCustomer(customer)}>
                   <div className="flex items-center gap-2">
-                    <p className="font-medium text-sm">{customer.company || `${customer.first_name} ${customer.last_name}`}</p>
+                    <p className="font-medium text-sm">{kundenName(customer)}</p>
                     {customer.customer_type === 'interessent' && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">#{customer.customer_number} {customer.email && `• ${customer.email}`}</p>
+                  <p className="text-xs text-gray-500">#{customer.customer_number}</p>
                 </div>
               ))}
               {qf.customerSearchTerm.trim() && !qf.customers.some((c) =>
-                (c.company || `${c.first_name} ${c.last_name}`).toLowerCase() === qf.customerSearchTerm.trim().toLowerCase()
+                kundenName(c).toLowerCase() === qf.customerSearchTerm.trim().toLowerCase()
               ) && (
                 <div className="p-3 hover:bg-amber-50 cursor-pointer border-t bg-amber-50/50" onClick={qf.quickCreateCustomer}>
                   <p className="font-medium text-sm text-amber-800">+ "{qf.customerSearchTerm.trim()}" als Interessent anlegen</p>
-                  <p className="text-xs text-amber-600">Wird ohne weitere Daten im Kundenstamm erstellt</p>
+                  <p className="text-xs text-amber-600">Anschrift optional – im nächsten Schritt</p>
                 </div>
               )}
             </div>
@@ -112,8 +116,15 @@ const QuoteFormView = ({ apiClient, toast, onClose, duplicateFrom, stockArticleI
             {qf.folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}
           </select>
         </div>
+        <KundenreferenzFeld value={qf.customerReference} onChange={qf.setCustomerReference}
+          testId="quote-customer-reference" />
+        <VerkaeuferFeld editing value={qf.sellerId} users={qf.mitarbeiter}
+          onChange={qf.setSellerId} testId="quote-form-seller" />
       </div>
     </div>
+    <InteressentSchnellanlage open={qf.schnellanlageOffen} firma={qf.customerSearchTerm.trim()}
+      apiClient={apiClient} toast={toast}
+      onClose={() => qf.setSchnellanlageOffen(false)} onCreated={qf.interessentAngelegt} />
 
     {/* Positionen */}
     {qf.form.items.map((position, posIndex) => (

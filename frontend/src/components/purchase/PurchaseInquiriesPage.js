@@ -6,7 +6,7 @@ import usePurchaseInquiries from './purchase-inquiries/usePurchaseInquiries';
 import InquiryFilterBar from './purchase-inquiries/InquiryFilterBar';
 import InquiryForm from './purchase-inquiries/InquiryForm';
 import InquiriesListTable from './purchase-inquiries/InquiriesListTable';
-import FolderModal from './purchase-inquiries/FolderModal';
+import { OrdnerDialog } from '../shared/ordner/OrdnerDialog';
 
 const PurchaseInquiriesPage = ({ apiClient }) => {
   const { toast } = useToast();
@@ -23,16 +23,16 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Einkaufsanfragen</h1>
           <p className="text-gray-600">Anfragen vom Einkauf verwalten</p>
         </div>
-        <div className="flex gap-2">
+        <div className="knopfleiste">
           {/* „Neuer Ordner" bleibt: der Dialog legt sich nur darüber, und das
               Formular hat ein Ordner-Feld — einen Ordner mittendrin anzulegen
-              ist ein sinnvoller Griff (createFolder lädt die Liste neu). */}
-          <Button variant="outline" onClick={() => pi.setShowFolderModal(true)}>
+              ist ein sinnvoller Griff (`useOrdner` lädt die Ordner neu). */}
+          <Button variant="outline" onClick={() => pi.ordner.dialogOeffnen()} data-testid="new-folder-btn">
             <Folder className="h-4 w-4 mr-2" />Neuer Ordner
           </Button>
           {/* „Neue Anfrage" dagegen navigiert weg und verwürfe eine halb
@@ -49,12 +49,11 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           Tabelle, die gar nicht sichtbar ist. */}
       {!pi.showForm && (
         <InquiryFilterBar
-          inquiries={pi.inquiries} folders={pi.folders}
-          selectedFolder={pi.selectedFolder} setSelectedFolder={pi.setSelectedFolder}
-          deleteFolder={pi.deleteFolder}
+          inquiries={pi.inquiries} ordner={pi.ordner} ausgeblendet={pi.ausgeblendet}
           searchTerm={pi.searchTerm} setSearchTerm={pi.setSearchTerm}
           statusFilter={pi.statusFilter} setStatusFilter={pi.setStatusFilter}
           users={pi.users} creatorFilters={pi.creatorFilters} setCreatorFilters={pi.setCreatorFilters}
+          vorgaenge={pi.vorgaenge}
         />
       )}
 
@@ -66,8 +65,9 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
           customers={pi.customers} folders={pi.folders}
           selectedCustomer={pi.selectedCustomer} setSelectedCustomer={pi.setSelectedCustomer}
           selectedFolderForNewInquiry={pi.selectedFolderForNewInquiry} setSelectedFolderForNewInquiry={pi.setSelectedFolderForNewInquiry}
-          notes={pi.notes} setNotes={pi.setNotes} positions={pi.positions}
-          articles={pi.articles} suppliers={pi.suppliers} productSettings={pi.productSettings} productTemplates={pi.productTemplates}
+          notes={pi.notes} setNotes={pi.setNotes}
+          internalNotes={pi.internalNotes} setInternalNotes={pi.setInternalNotes} positions={pi.positions}
+          articles={pi.articles} mitArtikeln={pi.mitArtikeln} laedtArtikel={pi.laedtArtikel} suppliers={pi.suppliers} productSettings={pi.productSettings} productTemplates={pi.productTemplates}
           articleSearchTerms={pi.articleSearchTerms} setArticleSearchTerms={pi.setArticleSearchTerms}
           variantSearchTerms={pi.variantSearchTerms} setVariantSearchTerms={pi.setVariantSearchTerms}
           showArticleDropdown={pi.showArticleDropdown} setShowArticleDropdown={pi.setShowArticleDropdown}
@@ -82,21 +82,14 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
       {/* List */}
       {!pi.showForm && (
         <InquiriesListTable
-          filteredInquiries={pi.filteredInquiries} folders={pi.folders}
-          users={pi.users} assignToFolder={pi.assignToFolder}
-          getUserShortName={pi.getUserShortName} navigate={pi.navigate}
+          filteredInquiries={pi.filteredInquiries} vorgaenge={pi.vorgaenge} ordner={pi.ordner}
+          users={pi.users}
+          navigate={pi.navigate}
         />
       )}
 
-      {/* Folder Modal */}
-      {pi.showFolderModal && (
-        <FolderModal
-          folderName={pi.folderName} setFolderName={pi.setFolderName}
-          folderColor={pi.folderColor} setFolderColor={pi.setFolderColor}
-          folderIsPublic={pi.folderIsPublic} setFolderIsPublic={pi.setFolderIsPublic}
-          onCreate={pi.createFolder} onClose={() => pi.setShowFolderModal(false)}
-        />
-      )}
+      {/* Ordner anlegen und bearbeiten (`shared/ordner`) */}
+      <OrdnerDialog ordner={pi.ordner} />
     </div>
   );
 };

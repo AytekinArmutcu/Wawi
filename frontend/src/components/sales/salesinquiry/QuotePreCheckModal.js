@@ -31,10 +31,15 @@ const QuotePreCheckModal = ({ quotePreItems, updateQuotePreItem, onConfirm, onCl
                     className={!item.quantity ? 'border-amber-400' : ''} data-testid={`quote-pre-qty-${idx}`} />
                 </div>
                 <div>
-                  <label className="text-xs text-gray-600 font-medium">Preis/1000 (&euro;) *</label>
+                  <label className="text-xs text-gray-600 font-medium">Verkaufspreis/1000 (&euro;) *</label>
                   <Input type="number" min="0" step="0.01" value={item.price_per_1000 || ''} placeholder="z.B. 70.93"
                     onChange={e => updateQuotePreItem(idx, 'price_per_1000', parseFloat(e.target.value) || 0)}
                     className={!item.price_per_1000 ? 'border-amber-400' : ''} data-testid={`quote-pre-price-${idx}`} />
+                  {/* Nur ein Hinweis: der Preis der letzten Bestellung ist ein
+                      Einkaufspreis und belegt das Feld nicht vor (seit 2026-11-25). */}
+                  {item.letzter_ek && (
+                    <p className="text-xs text-gray-500 mt-1" data-testid={`precheck-letzter-ek-${idx}`}>{item.letzter_ek}</p>
+                  )}
                 </div>
               </div>
               <div className="grid grid-cols-3 gap-4 mt-2">

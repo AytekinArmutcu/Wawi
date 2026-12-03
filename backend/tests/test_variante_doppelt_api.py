@@ -23,6 +23,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import api_oder_direkt
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 ADMIN = {
     "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
@@ -47,7 +49,7 @@ def session():
     s.angelegt = angelegt
     yield s
     for artikel_id in angelegt:
-        s.delete(f"{BASE_URL}/api/articles/{artikel_id}", timeout=TIMEOUT)
+        api_oder_direkt(s.delete(f"{BASE_URL}/api/articles/{artikel_id}", timeout=TIMEOUT), "articles", artikel_id)
     s.close()
 
 

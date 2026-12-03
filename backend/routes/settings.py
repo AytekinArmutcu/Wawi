@@ -13,10 +13,15 @@ from models import (
     ProductSettings,
     Article, Customer, Supplier
 )
+from models.settings import MailServerEingabe
+from models.mail_signatur import (
+    MailSignaturEingabe, SignaturOptionenEingabe, SignaturVorschauEingabe,
+)
 import base64
 import binascii
 import os
 import re
+import uuid
 
 from .helpers import (
     get_db, get_current_user, filter_update, require_admin, suchmuster, user_has_permission,
@@ -75,6 +80,12 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
     
     if existing:
         update_data = settings_data.dict()
+        # Der Mailserver fuer das eigene Postfach (CLAUDE.md 5.9a) bleibt
+        # stehen, wenn der Rumpf ``smtp_host`` gar nicht nennt - sonst loeschte
+        # jeder aeltere Aufrufer ihn beim Speichern der uebrigen Firmendaten.
+        if "smtp_host" not in settings_data.model_fields_set:
+            update_data.pop("smtp_host", None)
+            update_data.pop("smtp_port", None)
         update_data["updated_at"] = datetime.now(timezone.utc)
         
         await db.company_settings.update_one({"id": existing["id"]}, {"$set": update_data})
@@ -84,6 +95,149 @@ async def update_company_settings(settings_data: CompanySettingsCreate, current_
         new_settings = CompanySettings(**settings_data.dict())
         await db.company_settings.insert_one(new_settings.dict())
         return new_settings
+
+
+@router.put("/company-settings/mail-server")
+async def update_mail_server(daten: MailServerEingabe, current_user: User = Depends(get_current_user)):
+    """Nur den Mailserver fuer das eigene Postfach speichern (CLAUDE.md 5.9a).
+
+    Gepflegt unter Einstellungen → E-Mail → Mailserver, getrennt von den
+    Firmendaten: so ueberschreibt das Speichern des einen Formulars nie den
+    inzwischen geaenderten Stand des anderen. Admin wie die Firmendaten.
+    """
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    db = get_db()
+    existing = await db.company_settings.find_one({}, {"id": 1})
+    if not existing:
+        raise HTTPException(
+            status_code=409,
+            detail="Bitte zuerst die Firmendaten unter Einstellungen → Unternehmen anlegen.")
+    await db.company_settings.update_one(
+        {"id": existing["id"]},
+        {"$set": {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port,
+                  "updated_at": datetime.now(timezone.utc)}})
+    return {"smtp_host": daten.smtp_host, "smtp_port": daten.smtp_port}
+
+
+# ============================================================================
+# MAIL-SIGNATUREN (CLAUDE.md 5.9c, „Mail-Signaturen“)
+# ============================================================================
+#
+# Drei Firmensignaturen (Einkauf, Verkauf, Buchhaltung), je ein Dokument in
+# `mail_signaturen`. Lesen und Vorschau mit dem Modul-Waechter `settings`,
+# Speichern wie die Firmendaten nur fuer Admins. Gerendert wird in
+# `services/mail_signatur.py`.
+
+def _signatur_art(key: str) -> str:
+    """Der Schluessel aus dem Pfad, nur einer der drei - sonst 404."""
+    from services.mail_signatur import ARTEN
+
+    if key not in ARTEN:
+        raise HTTPException(status_code=404, detail="Unbekannte Mail-Signatur")
+    return key
+
+
+@router.get("/mail-signatures")
+async def list_mail_signatures(current_user: User = Depends(get_current_user)):
+    """Die drei Signaturen samt Vorgaben (``vorgaben``: was bei leerem Feld
+    aus den Firmendaten gilt) und Herkunft des Logos (``logo_quelle``)."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten
+
+    db = get_db()
+    firma = await firmendaten(db)
+    dokumente = {d.get("key"): d async for d in db.mail_signaturen.find(
+        {"key": {"$in": list(mail_signatur.ARTEN)}}, {"_id": 0})}
+    return [mail_signatur.antwort(art, mail_signatur.eintrag(art, dokumente.get(art)), firma)
+            for art in mail_signatur.ARTEN]
+
+
+@router.put("/mail-signatures/{key}")
+async def update_mail_signature(key: str, daten: MailSignaturEingabe,
+                                current_user: User = Depends(get_current_user)):
+    """Eine Signatur speichern - wie die Firmendaten nur fuer Admins. Ein
+    weggelassenes Feld bleibt, ``logo_data: null``/``""`` entfernt das eigene
+    Logo. Das erste Speichern legt das Dokument an.
+
+    ``html`` wird bereinigt gespeichert; was dabei wegfiel, steht nur in
+    dieser Antwort als ``html_entfernt`` (gespeichert wird es nicht)."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten, signatur_eintrag
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    art = _signatur_art(key)
+
+    db = get_db()
+    entfernt: list = []
+    neu = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten, bericht=entfernt)
+    neu["updated_at"] = datetime.now(timezone.utc)
+    await db.mail_signaturen.update_one(
+        {"key": art},
+        {"$set": {schluessel: neu[schluessel]
+                  for schluessel in (*mail_signatur.SCHLUESSEL, "updated_at")},
+         "$setOnInsert": {"id": str(uuid.uuid4())}},
+        upsert=True)
+    antwort = mail_signatur.antwort(art, await signatur_eintrag(db, art), await firmendaten(db))
+    antwort["html_entfernt"] = entfernt
+    return antwort
+
+
+@router.post("/mail-signatures/{key}/preview")
+async def preview_mail_signature(key: str, daten: SignaturVorschauEingabe,
+                                 current_user: User = Depends(get_current_user)):
+    """Vorschau des **ungespeicherten** Stands: eine Grusszeile und die
+    Signatur als kleines HTML-Dokument, das Logo schon als ``data:``-URI, der
+    persoenliche Teil mit dem aufrufenden Nutzer (samt seinem eigenen HTML,
+    wenn freigegeben). Schreibt nichts. ``entfernt``: was die Bereinigung
+    eines mitgeschickten ``html`` entfernt hat."""
+    from services import mail_signatur
+    from .helpers.signaturen import firmendaten, render_kontext, signatur_eintrag
+
+    art = _signatur_art(key)
+    db = get_db()
+    entfernt: list = []
+    eintrag = mail_signatur.mit_aenderungen(await signatur_eintrag(db, art), daten,
+                                            bericht=entfernt)
+    html = mail_signatur.vorschau_dokument(
+        art, eintrag=eintrag, firma=await firmendaten(db), nutzer=current_user,
+        sprache=daten.language or "de",
+        **await render_kontext(db, art, eintrag, current_user))
+    return {"html": html, "entfernt": entfernt}
+
+
+# Eigener Pfad, nicht `/mail-signatures/{key}`: dort finge die Platzhalterroute
+# ihn ab. Der Schalter gilt fuer das eigene HTML der Mitarbeiter (Profil);
+# die Profilseite erfaehrt ihn ueber `GET /users/{id}` (`signatur_html_erlaubt`).
+
+@router.get("/mail-signature-options")
+async def get_mail_signature_options(current_user: User = Depends(get_current_user)):
+    """``{mitarbeiter_html}``: duerfen Mitarbeiter im Profil eine eigene
+    HTML-Signatur verwenden? Vorgabe nein."""
+    from .helpers.signaturen import signatur_optionen
+
+    return await signatur_optionen(get_db())
+
+
+@router.put("/mail-signature-options")
+async def update_mail_signature_options(daten: SignaturOptionenEingabe,
+                                        current_user: User = Depends(get_current_user)):
+    """Den Schalter setzen - nur Admins. Ein gespeichertes HTML der
+    Mitarbeiter bleibt beim Ausschalten liegen, wird aber nicht verwendet."""
+    from .helpers.signaturen import OPTIONEN, signatur_optionen
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+    db = get_db()
+    await db.mail_signaturen.update_one(
+        {"key": OPTIONEN},
+        {"$set": {"mitarbeiter_html": daten.mitarbeiter_html,
+                  "updated_at": datetime.now(timezone.utc)},
+         "$setOnInsert": {"id": str(uuid.uuid4())}},
+        upsert=True)
+    return await signatur_optionen(db)
 
 
 # ============================================================================
@@ -827,6 +981,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
         #   `sent_emails`    - das Versandprotokoll samt Kundenadressen zu
         #     Belegen, die es nicht mehr gibt (AUDIT.md #7).
         "customer_files", "stock_articles", "sent_emails",
+        # Gemerkte Kunden-Artikelnummern (seit 2026-11-11) - ohne Kunden und
+        # Produkte zeigten sie ins Leere.
+        "customer_article_numbers",
         # Die Marke der Demodaten (`services/demo_seed`) gehoert zu den
         # Geschaeftsdaten, die sie beschreibt - nach dem Reset ist die
         # Datenbank wieder leer und darf neu geseedet werden.
@@ -834,7 +991,8 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     ]
     
     # Collections to KEEP: users, company_settings, product_settings, 
-    # business_rules, note_templates, email_attachments
+    # business_rules, note_templates, email_attachments, mail_signaturen
+    # (die Mail-Signaturen sind Firmenangaben wie die Firmendaten)
     
     deleted = {}
     nicht_geleert = {}
@@ -899,6 +1057,9 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
     # Seed data
     import uuid as uuid_module
     now = datetime.now(timezone.utc).isoformat()
+    # Kunden und Lieferanten mit einem Datum, nicht als Text (seit 2026-11-24,
+    # CLAUDE.md 5.10): die Listen sortieren in MongoDB nach `created_at`.
+    jetzt = datetime.now(timezone.utc)
     
     def mkcontact(fn, ln, func, email, phone):
         return {"id": str(uuid_module.uuid4()), "first_name": fn, "last_name": ln, "function": func, "email": email, "phone": phone, "is_primary": True}
@@ -914,21 +1075,21 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "contacts": [mkcontact("Thomas", "Müller", "managing_director", "t.mueller@mueller-verpackungen.de", "+49 89 123456")],
          "payment_terms": "net_30", "payment_method": "bank_transfer", "vat_id": "DE123456789", "language": "de",
          "has_loading_dock": True, "pallet_type": "euro_pallet", "neutral_labels": False, "is_vat_free": False,
-         "notes": "Stammkunde seit 2020", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Stammkunde seit 2020", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00002", "company": "Van den Berg Packaging BV", "first_name": "Jan", "last_name": "van den Berg",
          "billing_address": mkaddr("Keizersgracht 112", "Amsterdam", "1015 AA", "Niederlande"),
          "delivery_addresses": [], "email_order_confirmation": "j.vandenberg@vdb-packaging.nl", "email_invoices": "invoices@vdb-packaging.nl",
          "contacts": [mkcontact("Jan", "van den Berg", "buyer", "j.vandenberg@vdb-packaging.nl", "+31 20 555 1234")],
          "payment_terms": "net_14", "payment_method": "bank_transfer", "vat_id": "NL987654321B01", "language": "de",
          "has_loading_dock": True, "pallet_type": "euro_pallet", "neutral_labels": True, "is_vat_free": False,
-         "notes": "Internationaler Kunde", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Internationaler Kunde", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00003", "company": "Oezdemir Plastik A.S.", "first_name": "Ahmet", "last_name": "Özdemir",
          "billing_address": mkaddr("Sanayi Cad. 45", "Istanbul", "34100", "Türkei"),
          "delivery_addresses": [], "email_order_confirmation": "ahmet@oezdemir-plastik.com.tr", "email_invoices": "muhasebe@oezdemir-plastik.com.tr",
          "contacts": [mkcontact("Ahmet", "Özdemir", "managing_director", "ahmet@oezdemir-plastik.com.tr", "+90 212 555 6789")],
          "payment_terms": "immediate", "payment_method": "bank_transfer", "vat_id": "TR1234567890", "language": "tr",
          "has_loading_dock": False, "pallet_type": "euro_pallet", "neutral_labels": False, "is_vat_free": True,
-         "notes": "Export-Kunde Türkei", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Export-Kunde Türkei", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00004", "company": "Schmidt und Soehne KG", "first_name": "Klaus", "last_name": "Schmidt",
          "billing_address": mkaddr("Hauptstr. 78", "Hamburg", "20095", "Deutschland"),
          "delivery_addresses": [{"id": str(uuid_module.uuid4()), "address_type": "delivery", "street": "Hafenstr. 3", "city": "Hamburg", "postal_code": "20457", "country": "Deutschland"}],
@@ -936,14 +1097,14 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "contacts": [mkcontact("Klaus", "Schmidt", "buyer", "k.schmidt@schmidt-soehne.de", "+49 40 987654"), mkcontact("Lisa", "Weber", "accounting", "l.weber@schmidt-soehne.de", "+49 40 987655")],
          "payment_terms": "net_60", "payment_method": "bank_transfer", "vat_id": "DE987654321", "language": "de",
          "has_loading_dock": True, "pallet_type": "disposable_pallet", "neutral_labels": False, "is_vat_free": False,
-         "notes": "Großkunde", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Großkunde", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "customer_number": "K-00005", "company": "Weber Lebensmittel AG", "first_name": "Anna", "last_name": "Weber",
          "billing_address": mkaddr("Rue de la Paix 25", "Paris", "75002", "Frankreich"),
          "delivery_addresses": [], "email_order_confirmation": "a.weber@weber-food.fr", "email_invoices": "comptabilite@weber-food.fr",
          "contacts": [mkcontact("Anna", "Weber", "buyer", "a.weber@weber-food.fr", "+33 1 42 68 5300")],
          "payment_terms": "net_30", "payment_method": "bank_transfer", "vat_id": "FR12345678901", "language": "de",
          "has_loading_dock": False, "pallet_type": "euro_pallet", "neutral_labels": True, "is_vat_free": False,
-         "notes": "Lebensmittelbranche", "is_active": True, "created_at": now, "updated_at": now},
+         "notes": "Lebensmittelbranche", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
     ]
     
     suppliers_seed = [
@@ -951,27 +1112,27 @@ async def reset_database(confirmation: dict, current_user: User = Depends(get_cu
          "supplier_address": mkaddr("Rheinuferstr. 12", "Düsseldorf", "40213", "Deutschland"),
          "email_inquiries": "anfrage@folien-rhein.de", "email_orders": "bestellung@folien-rhein.de", "email_print_data": "druck@folien-rhein.de",
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "LDPE/HDPE Spezialist", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "LDPE/HDPE Spezialist", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00002", "name": "EuroPack Solutions",
          "supplier_address": mkaddr("Europastr. 88", "Wien", "1010", "Österreich"),
          "email_inquiries": "sales@europack-solutions.at", "email_orders": "orders@europack-solutions.at", "email_print_data": "print@europack-solutions.at",
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 4, "fob_to_dap": False, "notes": "Headerbeutel Spezialist", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 4, "fob_to_dap": False, "notes": "Headerbeutel Spezialist", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00003", "name": "Nordic Packaging AB",
          "supplier_address": mkaddr("Storgatan 15", "Stockholm", "111 29", "Schweden"),
          "email_inquiries": "info@nordic-packaging.se", "email_orders": "order@nordic-packaging.se", "email_print_data": None,
          "contacts": [], "payment_terms": "net_14", "payment_method": "bank_transfer", "language": "en", "is_vat_free": True,
-         "delivery_time_min": 1, "delivery_time_max": 2, "fob_to_dap": True, "notes": "FOB-Preise", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 1, "delivery_time_max": 2, "fob_to_dap": True, "notes": "FOB-Preise", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00004", "name": "Plastik Teknik Ltd.",
          "supplier_address": mkaddr("Organize Sanayi 3. Cadde", "Istanbul", "34956", "Türkei"),
          "email_inquiries": "satis@plastik-teknik.com.tr", "email_orders": "siparis@plastik-teknik.com.tr", "email_print_data": "baski@plastik-teknik.com.tr",
          "contacts": [], "payment_terms": "immediate", "payment_method": "bank_transfer", "language": "tr", "is_vat_free": True,
-         "delivery_time_min": 3, "delivery_time_max": 5, "fob_to_dap": True, "notes": "Günstig, FOB Istanbul", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 3, "delivery_time_max": 5, "fob_to_dap": True, "notes": "Günstig, FOB Istanbul", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
         {"id": str(uuid_module.uuid4()), "supplier_number": "L-00005", "name": "PackPro Italia S.r.l.",
          "supplier_address": mkaddr("Via Industria 22", "Milano", "20100", "Italien"),
          "email_inquiries": "vendite@packpro-italia.it", "email_orders": "ordini@packpro-italia.it", "email_print_data": None,
          "contacts": [], "payment_terms": "net_30", "payment_method": "bank_transfer", "language": "de", "is_vat_free": False,
-         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "OPP/CPP Folien", "is_active": True, "created_at": now, "updated_at": now},
+         "delivery_time_min": 2, "delivery_time_max": 3, "fob_to_dap": False, "notes": "OPP/CPP Folien", "is_active": True, "created_at": jetzt, "updated_at": jetzt},
     ]
     
     # 5 diverse Folien-Artikel

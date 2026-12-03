@@ -14,7 +14,7 @@ const DunningRunsList = ({ laeufe, onPdf }) => {
       <div className="card-header">
         <h3 className="card-title">Mahnläufe</h3>
       </div>
-      <div className="card-body p-0">
+      <div className="card-body p-0 overflow-x-auto">
         {gruppen.length === 0 ? (
           <div className="text-sm text-gray-500 px-4 py-6" data-testid="no-dunning-runs">Noch keine Mahnläufe.</div>
         ) : (

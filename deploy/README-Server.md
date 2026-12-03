@@ -147,6 +147,40 @@ geht ein versehentlicher Klick auf „Angebot senden" an die echte
 Kundenadresse aus dem Datensatz. Ohne Key meldet die App sauber
 „RESEND_API_KEY not configured" und schickt nichts.
 
+`MAIL_FROM_DOMAINS` (leer = aus) lässt Mitarbeiter mit einer Adresse dieser
+Domains unter ihrer eigenen Adresse versenden; sonst kommt jede Mail von
+`SENDER_EMAIL` mit dem Namen des Mitarbeiters und seiner Adresse als
+Antwortadresse. **Die Domain muss bei Resend bestätigt sein**, sonst lehnt
+Resend jede Mail dieser Mitarbeiter ab (CLAUDE.md §5.9a).
+
+`SMTP_SECRET_KEY` schaltet den **Versand über das eigene Postfach** ein
+(CLAUDE.md §5.9a): Mitarbeiter hinterlegen im Profil Benutzername, Passwort
+und Absenderadresse ihres Postfachs, ihre Belegmails gehen dann per SMTP von
+dort statt über Resend. Ohne den Schlüssel ist die Funktion aus.
+
+1. Schlüssel erzeugen und eintragen:
+
+   ```bash
+   openssl rand -hex 32        # -> SMTP_SECRET_KEY (mindestens 32 Zeichen)
+   ```
+
+2. Stack neu erstellen, nicht nur neu starten — erst dann steht die Variable
+   im Container:
+
+   ```bash
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d
+   ```
+
+3. Als Admin unter Einstellungen → E-Mail → Mailserver den Mailserver eintragen
+   (Hostname, Port 465 = SSL/TLS oder 587 = STARTTLS).
+
+- Der **ausgehende** Port 465 bzw. 587 muss vom Server aus offen sein (Firewall
+  des Hosters prüfen; manche sperren ausgehendes SMTP).
+- Die Postfach-Passwörter stehen verschlüsselt in der Datenbank, also auch in
+  jeder Sicherung — der Schlüssel steht nur in `server.env`. **Geht er
+  verloren oder wird er geändert, tragen alle ihr Passwort im Profil neu
+  ein**; eine Mail geht bis dahin nicht hinaus (kein Rückfall auf Resend).
+
 `SENT_EMAILS_AUFBEWAHRUNG_TAGE` legt fest, wie lange das Versandprotokoll
 (Empfängeradressen) aufgehoben wird (AUDIT.md #120). Leer heißt unbegrenzt.
 Die Zahl ist deine Entscheidung, am besten mit dem Steuerberater abgestimmt;
@@ -445,7 +479,39 @@ Die derzeit relevanten:
 | `repair_bestellstatus` | Angebote, die schon beim Bestellentwurf „Bestellt“ wurden, zurück auf „Freigegeben“ (und umgekehrt das Schatten-Angebot der Schnellanlage); ABs zu bestellten Bestellungen auf „Bestätigt“ (CLAUDE.md §5.14). **Ohne `--apply` wird nur aufgelistet** | mittel — nur die Anzeige; die Sperren hängen nicht mehr am Status. Nach `repair_versandstatus` laufen lassen |
 | `repair_standard_artikel` | Leere Artikel „Standard“ aus dem Produktstamm entfernen, die die Oberfläche bis 2026-10-12 zu jedem neuen Produkt anlegte (CLAUDE.md §5.1a). Nur ohne Nummer, ohne Spezifikation und ohne Verweis aus einem Beleg oder Stammsatz; alles andere wird mit Grund aufgelistet. **Ohne `--apply` wird nur aufgelistet** | niedrig — nur eine leere Zeile im Reiter „Artikel“ und im Artikel-Dropdown der Anfrage; eine Position ohne jede Angabe hängt sich sonst an diesen leeren Artikel |
 | `repair_bestellsummen` | Nettobetrag (`total_amount`) aller Bestellungen über `bestellsumme` nachrechnen (CLAUDE.md §5.5g); bei Nachproduktionen aus dem Wareneingang (`BEST-…-n`) zuerst den Positionsbetrag aus Einkaufspreis × Menge statt aus dem VK je Stück. Positionen ohne Einkaufspreis werden nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — Nachproduktionen zeigen sonst einen VK-basierten Betrag ohne Klischee in Liste und Detailseite; auf dem Bestell-PDF steht der Positionsbetrag |
+| `migrate_rechnungsdaten` | Rechnungsdatum, Fälligkeit, `updated_at` und „Bestellt am“ der Rechnungen als echtes Datum statt als Text (CLAUDE.md §5.10, 2026-11-10). Unlesbare Werte bleiben stehen und werden gemeldet (Exit-Code 1). **Ohne `--apply` wird nur aufgelistet** | **hoch** — ohne sie fehlt jede automatische Rechnung aus dem Warenausgang in Mahnwesen, Mahnlauf und Dashboard-Kachel, auch wenn sie längst überfällig ist |
+| `repair_klischee_bestellungen` | Klischee offener Bestellungen (Entwurf, offen) aus einem Angebot auf den **Einkauf** setzen statt den Kundenbetrag des Angebots, `total_amount` neu (CLAUDE.md §5.4, 2026-11-11). Ohne bekannten Einkauf bleibt der Betrag und die Position bekommt den Hinweis „Klischee EK prüfen“; abgeschickte Bestellungen werden nur aufgelistet. **Ohne `--apply` wird nur aufgelistet** | mittel — offene Bestellungen gehen sonst mit dem aufgerundeten Kundenbetrag als Klischeezeile an den Lieferanten |
 | `migrate_projektnummern` | Projektnummer an Einkaufsanfragen, Angeboten, Bestellungen und ABs nachtragen, die bis 2026-10-13 ohne entstanden (direkte Einkaufsanfrage, Schnellanlage, Nachbestellen; CLAUDE.md §5.3). Aus dem verknüpften Beleg, sonst eine neue Nummer; eine AB ohne Bestellung und Angebot wird nur gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie fehlt der Vorgangsstand an alten Einkaufsbelegen, die Statuspille zeigt dort nur den Belegstatus |
+| `migrate_kunden_artikelnummern` | Gemerkte Kunden-Artikelnummern (CLAUDE.md §5.15, 2026-11-11) aus bestehenden Angeboten und ABs vorbefüllen: je Kunde und Artikel (nur mit Variante) die Nummer des jüngsten Belegs; widersprüchliche Nummern werden gemeldet, schon gemerkte bleiben, Positionen ohne Produkt oder Variante werden nur gezählt („nicht übernommen“). **Ohne `--apply` wird nur aufgelistet** | niedrig — ohne sie füllt sich der Speicher erst beim nächsten Speichern eines Angebots oder einer AB mit Nummer |
+| `migrate_stammdaten_dates` | `created_at`/`updated_at` der Kunden und Lieferanten als echtes Datum statt als Text (CLAUDE.md §5.10, 2026-11-24). Unlesbare Werte bleiben stehen und werden gemeldet (Exit-Code 1). **Ohne `--apply` wird nur aufgelistet** | mittel — ohne sie stehen per „Als Interessent anlegen“ erfasste Kunden in der Kundenliste hinter allen anderen und fallen ab 2.000 Kunden aus der Liste |
+| `migrate_kw_verschiebung_notizen` | Vermerke einer KW-Verschiebung aus dem Wareneingang („[TT.MM.JJJJ] Verschoben von KW … nach KW …“) aus den Notizen der Bestellung in die **internen** Notizen verschieben (CLAUDE.md §5.1d, 2026-11-25). Nur Zeilen im exakten Format; der übrige Text bleibt unverändert, abweichende Texte werden gemeldet. **Ohne `--apply` wird nur aufgelistet** | mittel — sonst stehen alte Verschiebungen samt Grund weiter auf Bestell-PDF und -Mail an den Lieferanten |
+| `pruefe_artikelverknuepfung` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1b, §5.5d, 2026-11-12): listet Belegpositionen, deren Artikel nicht (mehr) zu ihrer Spezifikation passt, Verpackungspositionen mit anderem Artikel als ihre Bestellposition und **gemischte Lagerzeilen**. Exit-Code 1, wenn etwas auffällt | mittel — vor dem Update konnte Ware unter dem Artikel einer alten Spezifikation ins Lager laufen; die Lagerzeilen im Regal prüfen |
+| `pruefe_produktgroessen` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.10, 2026-11-25): Zahl der Produkte und Artikel, Gesamtgröße, die 20 größten Produkte (Artikelzahl, MB je Datensatz). Exit-Code 1 bei einer Warnung | niedrig — nach einem Import aus dem Altsystem laufen lassen; ein Produkt nahe 16 MB lässt sich irgendwann nicht mehr speichern |
+| `pruefe_bestellbetraege` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5g, 2026-11-25): listet Bestellpositionen, deren Betrag nicht Menge × EK ist. Gruppe „A ohne EK, mit Betrag“ ist der Verdachtsfall: bis 2026-11-25 gab „Bestellung erzeugen“ einer Position ohne EK den **Kundenbetrag** mit, der dann als „Betrag“ auf dem Bestell-PDF stand; „B EK da, Betrag weicht ab“ der Rest. Je Zeile Bestellung, Status, Lieferant, Position, Menge, EK, gespeicherter und erwarteter Betrag; „=Angebot“ heißt: genau der Betrag der Angebotsposition, „BEIM LIEFERANTEN“: bestellt, `sent_at` oder im Versandprotokoll. Quellen von Sammelbestellungen werden übersprungen (ihre Positionen prüft die Sammelbestellung), alte Nachproduktionen sind gekennzeichnet (`repair_bestellsummen`). Exit-Code 1 mit Fund | mittel – beantwortet, bei welchen Bestellungen ein Lieferant unseren Verkaufspreis gesehen hat; korrigieren lässt sich eine offene Bestellung über die Detailseite (EK eintragen) |
+| `pruefe_ek_als_vk` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5g, 2026-11-25): listet Angebotspositionen, deren VK genau dem Preis einer RPT-Angabe (Preis der letzten Bestellung, ein **Einkaufspreis**) gleicht. Bis 2026-11-25 wurde der RPT-Preis der Verkaufsanfrage beim Umwandeln zum Angebotspreis bzw. über die Einkaufsanfrage zum `sales_price_per_1000` des Angebots, den die Rechnung zuerst liest. Verglichen wird mit den RPT-Angaben der Angebotsposition und der Verkaufsanfrage-Position (über `inquiry_id` und Positionsnummer). Je Zeile Angebot, Status, Kundennummer und Firma, Position, Preis, die RPT-Angabe; dazu „versendet“, „freigegeben“, „AB …“ und „RG …“ (mit „zum EK“, wenn auch die Rechnung den Preis trägt). Ohne RPT-Angabe an Angebot und Anfrage erkennt es nichts; ein bewusst so gewählter VK erscheint trotzdem. Exit-Code 1 mit Fund | mittel – beantwortet, welchen Kunden zum Einkaufspreis angeboten oder berechnet wurde; korrigiert wird von Hand (offenes Angebot: Preis ändern, Rechnung: Storno/Gutschrift) |
+| `pruefe_ea_angebote` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1b, 2026-11-25): Angebote **aus einer Einkaufsanfrage** (`purchase_inquiry_id`). Gruppe „A“: Position ohne Varianten, deren Preis gleich dem Einkaufspreis ist – bis 2026-11-25 schrieb die Umwandlung den EK nach `price_per_1000`, nach der Freigabe standen Detailseite, Summen, AB und Rechnung zum Einkaufspreis. Gruppe „B“: Position mit Varianten (am Angebot und an seinen ABs), deren gespeicherter Betrag Menge × EK statt Menge × VK ist – das AB-PDF nannte bis 2026-11-25 einen zu kleinen Betrag und Gesamtbetrag. Gruppe „C“ (seit 2026-11-26, **alle Wege**): Angebote, die den Entwurf verlassen haben oder eine AB haben, und ABs mit einer Position ohne Verkaufspreis (nach der Freigabe zählt die gewählte Staffel; Lagerware und abgewählte Positionen nicht) – seitdem sperrt der Server Freigabe, Versand und AB. Je Zeile Beleg, Status, Kundennummer und Firma, Position, EK, Preis bzw. gespeicherter und erwarteter Betrag; dazu „versendet“, „freigegeben“, „AB …“, „RG …“ („zum EK“, wenn die Rechnung den EK trägt). Kopien und Sammelangebote ohne `purchase_inquiry_id` erkennt es nicht; ein bewusst zum EK angebotenes Angebot erscheint trotzdem. Exit-Code 1 mit Fund | mittel – beantwortet, welche Kunden ein Angebot, eine AB oder eine Rechnung zum Einkaufspreis bekommen haben; korrigiert wird von Hand (offenes Angebot: Verkaufspreis eintragen, Rechnung: Storno/Gutschrift) |
+| `pruefe_freigabe_zeilen` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.4, 2026-11-27): freigegebene Angebotspositionen mit Preiszeilen, bei denen die **alte** Auswahl eine andere Zeile traf als heute (`utils/preiszeilen.gewaehlte_zeile`). „Summe“: bis 2026-11-27 rechneten Angebots- und AB-Summe nach der Freigabe einer Material-Alternative mit der ersten Zeile der Menge (dem Hauptmaterial); „Preis/Bestellung“: bei gleichem Material mit anderer Stärke gingen auch AB-PDF, Rechnung und Bestellung (Lieferant, EK) an die Zeile des Hauptmaterials. Je Position Angebot, Status, Kundennummer und Firma, alte und neue Zeile (Material, Stärke, VK, EK, Lieferant); dazu je AB Nummer, gespeicherte Nettosumme, `total_price` der Position und erwarteter Betrag, je Bestellung Lieferant und EK („ABWEICHEND“, „BEIM LIEFERANTEN“, wenn bestellt, `sent_at` oder im Versandprotokoll) und je Rechnung der Preis je 1.000 gegen den erwarteten. Angebote selbst rechnen beim Lesen neu und stimmen sofort. Positionen aus „Preis je Kombination“ (Zeilen mit `key_version` 2 oder „nicht angeboten“, Freigabe mit `offered_spec`) übergeht es – über sie hat nie eine alte Regel entschieden. Exit-Code 1 mit Fund | mittel – beantwortet, welche AB eine falsche Summe gespeichert hat und wo Rechnung oder Bestellung mit der falschen Zeile entstanden; korrigiert wird von Hand (AB: Positionsbetrag auf der Detailseite berichtigen, Rechnung über Storno/Gutschrift, Bestellung beim Lieferanten klären) |
+| `repair_preiszeilen_kalkulation` | Preiszeilen, die der Dialog „Alle kalkulieren“ bis 2026-11-27 verändert hat (CLAUDE.md §5.4), in Einkaufsanfragen, Angeboten und ABs richten: verschachtelte Kopien aller Zeilen (`_variants`) aus den Kalkulationen entfernen, Stärke, Menge, EK, VK und Lieferzeit als Zahl statt Text, Kalkulationsnamen („PE Reg.“, „Kraft Pap.“) in Material und Verbund über die Material-Zuordnung der Geschäftsregeln auf das Hauptmaterial oder eine Alternative der Position zurückführen – nur eindeutig, sonst gemeldet; der Kalkulationsname bleibt in den Kalkulationswerten der Zeile. Nicht angebotene bzw. nicht zugeordnete Zeilen und Zeilen mit `key_version` 2 führt es nie zurück, Optik und Druck ändert es nie; trägt eine freigegebene Position `offered_spec`, zählt deren Hauptmaterial als Kandidat. Bei freigegebenen Angeboten und ABs steht dabei, ob sich die geltende Zeile und die Summe ändern. Exit-Code 1 mit Meldungen. **Ohne `--apply` wird nur aufgelistet**, vorher sichern | **hoch** — ohne den Lauf stehen Kalkulationsnamen auf Angebots-PDFs, das Hauptmaterial ohne Preis, und die Freigabe trifft die falsche Zeile samt Lieferant und EK |
+| `pruefe_abs_je_angebot` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.5e, 2026-11-26): Angebote mit **mehr als einer** Auftragsbestätigung. Bis 2026-11-26 legte „Bestellt“ je Bestellung eine AB an – ein Angebot mit zwei Lieferanten bekam zwei ABs, jede mit der vollen Fracht. Seitdem gibt es eine AB je Angebot; der Bestand bleibt unverändert und funktioniert weiter. Je Angebot Kundennummer und Firma, je AB Nummer, Status, Bestellung, Fracht am Beleg und die Rechnungen dazu mit Fracht. Exit-Code 1 mit Fund | niedrig – beantwortet, wo die Fracht womöglich mehrfach berechnet wurde; korrigiert wird von Hand (Gutschrift über die Fracht) |
+| `pruefe_sammelbestellung_kunden` | **Liest nur**, kennt kein `--apply` (CLAUDE.md §5.1c, 2026-11-26): Sammelbestellungen mit **mehreren Quellkunden**. Bis 2026-11-26 bekam jede Verpackungsposition einer Sammelbestellung den Kunden der ersten Quelle – Ware weiterer Kunden lief unter ihm auf Pickliste, Lieferschein und Rechnung, eine Lager-Nachbestellung kam nie im Lagerbestand an. Je Verpackungsposition mit falschem Kunden: Sammelbestellung, Position, Kunde an der Position und richtiger Kunde, Status, Fracht, Lieferschein, Rechnung. Exit-Code 1 mit Fund | mittel – beantwortet, wo Ware dem falschen Kunden zugeordnet, geliefert oder berechnet wurde; korrigiert wird von Hand (noch offene Positionen in der Pickliste, berechnete über Storno/Gutschrift) |
+
+> **Update auf „Preis je Kombination“ (2026-11-27, CLAUDE.md §5.4).** Keine
+> Migration, aber zwei Dinge fallen nach dem Update auf:
+>
+> - **Einkaufsanfragen mit Druck-Alternative** bekommen beim nächsten
+>   Bearbeiten neue, leere Preiszeilen (je Material × Druck × Menge). Vor
+>   „Angebot erstellen“ dort EK, Lieferant und Lieferzeit eintragen oder den
+>   Schalter „Anbieten“ der Zeile ausschalten.
+> - **Beim Speichern alter Angebote und Anfragen** werden Zeilen, die zu keiner
+>   Kombination der Position passen (entfernte Alternative, geänderte Stärke,
+>   Kalkulationsnamen), zu „nicht zugeordneten“ Zeilen: sie bleiben sichtbar
+>   und gespeichert, zählen aber nirgends (nicht angeboten). Deshalb
+>   `repair_preiszeilen_kalkulation` gleich nach dem Update laufen lassen,
+>   bevor alte Belege bearbeitet werden – es führt nicht angebotene Zeilen
+>   nicht mehr zurück.
+>
+> Reihenfolge der Skripte unverändert: `repair_preiszeilen_kalkulation`, dann
+> `pruefe_freigabe_zeilen`.
 
 > `migrate_nutzer_ids` lässt Adressen, zu denen es **keinen Zugang mehr gibt**,
 > ausdrücklich stehen und listet sie am Ende auf. Sie zu löschen wäre Sache des
@@ -478,6 +544,103 @@ Die derzeit relevanten:
 > ```bash
 > docker exec wawi_backend python -m scripts.repair_bestellsummen
 > docker exec wawi_backend python -m scripts.repair_bestellsummen --apply
+> ```
+
+> `repair_klischee_bestellungen` ändert nur Bestellungen in Entwurf oder
+> offen. Zeilen mit `~` setzt `--apply` auf den Einkauf (aus der
+> Bestellposition, sonst aus der eindeutig passenden Angebotsposition). Zeilen
+> mit `?` haben keinen bekannten Einkauf: der Betrag bleibt, die Position zeigt
+> auf der Detailseite „Klischee EK prüfen“ – dort den Betrag des Lieferanten
+> eintragen (0, wenn keine anfallen). Zeilen mit `!` sind schon abgeschickt
+> und bleiben, wie sie beim Lieferanten liegen; die Liste mit dem Einkauf
+> durchgehen. Erst nach dem Update laufen lassen.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_klischee_bestellungen
+> docker exec wawi_backend python -m scripts.repair_klischee_bestellungen --apply
+> ```
+
+> `repair_preiszeilen_kalkulation` ändert nur Preiszeilen. Zeilen mit `~`
+> setzt `--apply` um (verschachtelte Kalkulation weg, Zahlen statt Text,
+> Kalkulationsname zurück auf das Material der Position). Zeilen mit `!`
+> betreffen freigegebene Angebote oder ABs, bei denen sich dadurch die
+> geltende Zeile und die Summe ändern – vor dem `--apply` mit dem Verkauf
+> durchgehen. Zeilen mit `?` gehen nicht automatisch: kein oder mehr als ein
+> passendes Material, eine Stärke, die zu keinem Material der Position passt,
+> ein unlesbarer Wert, oder eine Freigabe mit Material-Alternative (dort steht
+> das ursprüngliche Hauptmaterial nicht mehr an der Position, das Skript rät
+> nicht). Die Zeile dann in der Einkaufsanfrage bzw. am Angebot von Hand
+> prüfen. Erst nach dem Update laufen lassen – vorher schreibt der alte
+> Dialog wieder Kalkulationsnamen in die Zeilen –, danach
+> `pruefe_freigabe_zeilen`.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.repair_preiszeilen_kalkulation
+> docker exec wawi_backend python -m scripts.repair_preiszeilen_kalkulation --apply
+> docker exec wawi_backend python -m scripts.pruefe_freigabe_zeilen
+> ```
+
+> **`migrate_rechnungsdaten` holt bisher unsichtbare Rechnungen ins
+> Mahnwesen.** Jede automatische Rechnung aus dem Warenausgang trug ihre
+> Fälligkeit als Text, und das Mahnwesen findet nur echte Daten. Nach dem Lauf
+> stehen alle davon, die versendet bzw. überfällig und fällig sind, zum ersten
+> Mal in der Überfälligenliste, im Mahnlauf und in der Dashboard-Kachel –
+> unter Umständen viele auf einmal und mit hohen „Tagen überfällig“. Das
+> Protokoll nennt sie am Ende mit Nummer, schon im Probelauf: die Liste vor
+> dem `--apply` mit der Buchhaltung durchgehen (bezahlt, aber nicht gebucht?).
+> Erst nach dem Update laufen lassen, sonst legt der nächste Warenausgang
+> wieder Text an.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.migrate_rechnungsdaten
+> docker exec wawi_backend python -m scripts.migrate_rechnungsdaten --apply
+> ```
+
+> `migrate_stammdaten_dates` stellt nur den Typ um, nicht den Zeitpunkt: die
+> Kundenliste sortiert danach wieder nach dem Alter, und Interessenten aus der
+> Schnellanlage rücken an ihre richtige Stelle. Erst nach dem Update laufen
+> lassen, sonst legt die nächste Schnellanlage wieder Text an.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.migrate_stammdaten_dates
+> docker exec wawi_backend python -m scripts.migrate_stammdaten_dates --apply
+> ```
+
+> **`pruefe_artikelverknuepfung` ändert nichts** – es gibt keinen Schreibmodus,
+> und keine automatische Reparatur. Bis 2026-11-12 folgte der Artikel einer
+> geänderten Spezifikation weder am Angebot noch an der Bestellung, und der
+> Wareneingang kopiert den Artikel der Bestellposition ins Lager. Die Listen:
+>
+> * **Belege** (Angebote, ABs, Bestellungen): `passt_nicht` – die Position
+>   trägt einen Artikel mit anderer Spezifikation; `variante_fehlt` – den
+>   Artikel oder das Produkt gibt es nicht mehr. Bei Bestellungen steht dabei,
+>   ob schon Ware hängt. Ein Speichern mit geänderter Spezifikation verknüpft
+>   neu; an Positionen mit Ware geht das nicht mehr (409), dort entscheidet
+>   der Einkauf.
+> * **Verpackungspositionen** mit anderem Artikel als ihre Bestellposition,
+>   oder aus einer Bestellposition, die nicht zu ihrem Artikel passt;
+>   „IM LAGER“ heißt: liegt im Lagerbestand.
+> * **Gemischte Lagerzeilen** – die wichtigste Liste: unter einer
+>   Artikelnummer liegen Lose aus Bestellungen mit verschiedener
+>   Spezifikation, oder die Ware passt nicht zum Artikel. Diese Zeilen **im
+>   Regal prüfen** und den Bestand von Hand richtigstellen (Menge korrigieren,
+>   neu einbuchen).
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.pruefe_artikelverknuepfung
+> ```
+
+> **`pruefe_produktgroessen` ändert nichts.** Ein Produkt trägt seine Artikel
+> im selben Datensatz, und MongoDB fasst höchstens 16 MB je Datensatz. Eine
+> Zeile mit `!` nennt ein Produkt ab 5.000 Artikeln oder 8 MB (Schwellen über
+> `--warn-artikel` und `--warn-mb`), eine mit `!!` eines ab 12 MB – nahe an
+> der Grenze. Gemessen bleiben Laden und Anlegen bis etwa 10.000 Artikel je
+> Produkt unter 0,3 s; rund 25.000 Artikel sind die harte Grenze. Ein solches
+> Produkt besser aufteilen, bevor neue Artikel daran scheitern.
+>
+> ```bash
+> docker exec wawi_backend python -m scripts.pruefe_produktgroessen
+> docker exec wawi_backend python -m scripts.pruefe_produktgroessen --warn-artikel 2000 --warn-mb 4
 > ```
 
 Auf einem **frisch aufgesetzten** Server mit leerer Datenbank gibt es nichts zu
@@ -669,7 +832,20 @@ sudo cat /etc/wawi/backup.passphrase
 
 **Einstellungen ergänzen** in `deploy/server.env` (Vorlage in
 `server.env.example`): `BACKUP_DIR`, `BACKUP_KEEP_DAYS`,
-`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES` und `BACKUP_REMOTE`.
+`BACKUP_PASSPHRASE_FILE`, `BACKUP_VOLUMES`, `BACKUP_REMOTE` und
+`BACKUP_MELDUNG_AN`.
+
+**Meldung bei einem gescheiterten Lauf** (seit 2026-11-24). `BACKUP_MELDUNG_AN`
+ist die Adresse, an die eine Mail geht; vorher stand ein Fehler nur im Journal.
+Verschickt wird über Resend. `RESEND_API_KEY` darf dafür leer bleiben (die
+Anwendung verschickt dann weiter nichts): `BACKUP_RESEND_API_KEY` und
+`BACKUP_MELDUNG_VON` gelten nur für diese Meldung. Prüfen:
+
+```bash
+sudo ./deploy/backup-meldung.sh --test
+```
+
+> Steht der ganze Server, startet kein Lauf und es kommt auch keine Mail.
 
 **`BACKUP_REMOTE` darf zunächst leer bleiben** — dann läuft alles außer der
 Kopie außer Haus: sichern, verschlüsseln, gegenlesen, rotieren. Was fehlt, ist
@@ -680,8 +856,18 @@ jedem Lauf.
 
 > **Nachtragen ist eine Zeile**, nichts muss neu installiert werden — der
 > nächste Lauf nimmt sie. Ein Hetzner-Storage-Box-Ziel sieht so aus:
-> `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Vorher einmal
-> `ssh-copy-id` machen, damit der Lauf ohne Passwort durchkommt.
+> `BACKUP_REMOTE=u123456@u123456.your-storagebox.de:wawi`. Zwei Dinge gehören
+> dazu: Der Lauf gehört root, also braucht **root** den SSH-Schlüssel
+> (`sudo ssh-keygen -t ed25519`, dann
+> `sudo ssh-copy-id -p 23 -s u123456@u123456.your-storagebox.de`). Und Hetzner
+> bietet rsync auf **Port 23** an; er steht in `/root/.ssh/config`:
+>
+> ```
+> Host *.your-storagebox.de
+>     Port 23
+> ```
+>
+> **Ohne eigenen Speicher** geht die Kopie auch nach Google Drive, siehe 10f.
 
 **Probelauf**, er schreibt nichts. Liegt der Klon woanders als in Schritt 3 —
 Groß- und Kleinschreibung zählt unter Linux —, dort hinein wechseln; die
@@ -710,7 +896,7 @@ zu kopieren und hinterher zu korrigieren:
 
 ```bash
 cd ~/wawi
-for unit in wawi-backup.service wawi-backup.timer; do
+for unit in wawi-backup.service wawi-backup.timer wawi-backup-meldung.service; do
   sed "s|/home/aytekin/wawi|$PWD|g" "deploy/$unit" | sudo tee "/etc/systemd/system/$unit" >/dev/null
 done
 sudo systemctl daemon-reload
@@ -727,12 +913,18 @@ systemctl cat wawi-backup.service | grep -E 'WorkingDirectory|ExecStart'
 ### 10b. Was ein Lauf tut
 
 1. `mongodump` der Datenbank
-2. beide Upload-Volumes als `tar.gz`
+2. beide Upload-Volumes als `tar.gz`, dazu `server.env` und die Gast-Sites
+   (`deploy/sites/*.caddy`, seit 2026-11-24)
 3. Manifest (Datum, Host, Git-Stand, SHA-256 je Teil)
 4. alles zusammen mit GnuPG/AES-256 verschlüsselt
 5. **gegengelesen** — entschlüsseln, Inhalt prüfen
-6. Kopie nach `BACKUP_REMOTE`
+6. Kopie nach `BACKUP_REMOTE` und/oder Google Drive (10f); scheitert eine,
+   gilt der Lauf als gescheitert und meldet sich
 7. Sicherungen älter als `BACKUP_KEEP_DAYS` entfernen
+
+> **Die Sicherung enthält damit auch die Zugangsdaten des Servers.** Sie ist
+> verschlüsselt; wer sie **und** die Passphrase hat, hat alles. Deshalb gehört
+> die Passphrase nicht an denselben Ort wie die Kopie außer Haus.
 
 Schritt 5 ist kein Beiwerk. Ohne ihn fällt eine kaputte Passphrase, ein volles
 Dateisystem oder ein abgebrochenes `gpg` erst am Tag des Ausfalls auf. Schritt
@@ -772,8 +964,12 @@ sudo ./deploy/restore.sh --datei /var/backups/wawi/wawi-2026-09-09-0320.tar.gz.g
 > nachfolgende `--probe` als Wert, und die Meldung lautete „--probe gibt es
 > nicht". Das Skript fängt diesen Fall inzwischen ab und sagt, woran es liegt.
 
-> Beim Zurückspielen braucht **jeder** der drei Gänge `sudo` — schon
+> Beim Zurückspielen braucht **jeder** Gang `sudo` — schon
 > `--anschauen` muss die Sicherung entschlüsseln.
+
+In jedem Gang vergleicht das Skript zuerst die Prüfsummen aus dem Manifest und
+bricht bei einer Abweichung ab (seit 2026-11-24). Die Uploads liest die Probe
+nur, sie spielt sie nicht ein; sie nennt je Volume die Zahl der Dateien.
 
 Am Ende steht, wie viele Sammlungen und Rechnungen angekommen sind. Danach
 entfernt das Skript die Probe-Datenbank wieder selbst, auch wenn das
@@ -819,6 +1015,115 @@ Danach zwei Stichproben, die beide Hälften abdecken:
 
 - eine Rechnung öffnen (Datenbank),
 - eine Eingangsrechnungs-Datei herunterladen (Uploads).
+
+### 10e. Wiederherstellung auf einem leeren Server
+
+Der alte Server ist weg. Gebraucht werden drei Dinge: eine Sicherung (aus
+`BACKUP_REMOTE`), die **Passphrase** vom zweiten Ort und Zugriff auf das
+Repository. Sicherungen von vor dem 2026-11-24 enthalten keine Einstellungen;
+dann `server.env` nach Schritt 4 neu anlegen und 4. unten überspringen.
+
+1. Server vorbereiten und Code holen: Schritte 1 bis 3.
+2. Passphrase eintragen. Der Befehl wartet auf die Eingabe: einfügen, Enter,
+   dann Strg+D.
+
+   ```bash
+   sudo mkdir -p /etc/wawi
+   sudo tee /etc/wawi/backup.passphrase >/dev/null
+   sudo chmod 600 /etc/wawi/backup.passphrase
+   ```
+
+3. Die Sicherung auf den Server kopieren, hier nach `/root/sicherung.tar.gz.gpg`.
+4. Einstellungen auspacken und an ihren Platz legen:
+
+   ```bash
+   cd ~/wawi
+   sudo ./deploy/restore.sh --datei /root/sicherung.tar.gz.gpg --einstellungen /root/wawi-einstellungen
+   sudo install -m 600 -o "$USER" /root/wawi-einstellungen/server.env deploy/server.env
+   sudo find /root/wawi-einstellungen/sites -name '*.caddy' -exec install -m 644 -o "$USER" {} deploy/sites/ \;
+   ```
+
+   Das Manifest in der Ausgabe nennt unter `git_commit` den Programmstand der
+   Sicherung. Auf genau den gehen, damit Code und Daten zusammenpassen:
+   `git checkout <git_commit>`. Erst nach der Wiederherstellung wieder auf
+   `main` und das Update nach 8a nachholen.
+5. Starten. Den Datenbanknutzer der Anwendung enthält die Sicherung nicht, er
+   wird aus `MONGO_APP_PASSWORD` neu angelegt:
+
+   ```bash
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d mongodb
+   ./deploy/mongo-app-nutzer.sh
+   docker compose -f docker-compose.server.yml --env-file deploy/server.env up -d --build
+   ```
+
+6. Daten und Uploads einspielen:
+
+   ```bash
+   sudo ./deploy/restore.sh --datei /root/sicherung.tar.gz.gpg --ernstfall
+   ```
+
+7. Die beiden Stichproben aus 10d, dann die Domain auf den neuen Server zeigen
+   lassen (Schritt 2).
+8. Sicherung wieder einplanen: die Schleife aus 10a samt `systemctl enable
+   --now wawi-backup.timer`, danach `sudo ./deploy/backup-meldung.sh --test`.
+9. Aufräumen: `sudo rm -rf /root/wawi-einstellungen`.
+
+### 10f. Kopie nach Google Drive
+
+Ein Freigabelink genügt nicht: Zum Hochladen verlangt Google eine Anmeldung.
+Deshalb nimmt ein kleines Skript in deinem Google-Konto
+(`deploy/drive-empfang.gs`) die Sicherung an und legt sie in einem Ordner ab.
+Der Server kann dort **nur ablegen**, nichts lesen, überschreiben oder löschen.
+Geeignet bis 30 MB je Sicherung, ab 20 MB warnt der Lauf.
+
+> **Die Passphrase nie in dasselbe Google-Konto legen.** Sicherung und
+> Passphrase zusammen öffnen alles, auch die Zugangsdaten des Servers.
+
+**In Google** (einmalig, mit dem Konto, in dessen Drive die Kopien liegen
+sollen):
+
+1. [script.google.com](https://script.google.com) → **Neues Projekt**, Name
+   „Wawi-Sicherung“. Den vorhandenen Text löschen, den Inhalt von
+   `deploy/drive-empfang.gs` einfügen, speichern.
+2. Oben die Funktion **`einrichten`** auswählen, **Ausführen**. Google fragt
+   nach der Berechtigung für Drive („nicht überprüfte App“ → *Erweitert* →
+   *Zu Wawi-Sicherung wechseln*; es ist dein eigenes Skript). Im Protokoll
+   stehen danach der Ordner und die Zeile `BACKUP_DRIVE_KENNWORT=…`.
+3. **Bereitstellen → Neue Bereitstellung → Web-App**: *Ausführen als* „Ich“,
+   *Zugriff* **„Jeder“** (nicht „Jeder mit Google-Konto“). **Bereitstellen** und
+   die Web-App-URL kopieren, sie endet auf `/exec`.
+
+> Bei einem **Firmenkonto** kann „Jeder“ fehlen oder gesperrt sein. Das
+> erlaubt der Administrator (Admin-Konsole → Apps → Google Workspace → Drive
+> und Docs → Freigabeeinstellungen: Freigabe außerhalb der Organisation).
+> Andernfalls ein anderes Konto nehmen.
+> Enthält die URL `/a/macros/<domain>/`, und der Lauf meldet „Google verlangt
+> eine Anmeldung“: den Teil durch `/macros/` ersetzen.
+
+**Auf dem Server** beide Zeilen in `deploy/server.env` eintragen:
+
+```ini
+BACKUP_DRIVE_URL=https://script.google.com/macros/s/…/exec
+BACKUP_DRIVE_KENNWORT=…
+```
+
+Dann ein echter Lauf:
+
+```bash
+sudo ./deploy/backup.sh
+```
+
+Er muss mit „Kopie in Google Drive abgelegt“ enden; Google meldet die
+Prüfsumme zurück, sonst gilt der Lauf als gescheitert.
+
+Kopien bleiben 90 Tage, mindestens aber die 14 neuesten; ältere wandern in den
+Papierkorb. Mehr als sechs Uploads in 24 Stunden nimmt das Skript nicht an.
+Ändern: die Zahlen oben im Skript, danach **Bereitstellen → Bereitstellungen
+verwalten → Bearbeiten → Neue Version** (die URL bleibt gleich). Kennwort
+wechseln: in den Projekteinstellungen die Skripteigenschaft `KENNWORT` löschen,
+`einrichten` erneut ausführen und `server.env` anpassen.
+
+Zurückholen: die Datei in Drive herunterladen und nach 10c bzw. 10e verfahren.
 
 ---
 

@@ -4,7 +4,7 @@ import { Button } from '../ui/button';
 import { useToast } from '../../hooks/use-toast';
 import useSalesInquiries from './salesinquiry/useSalesInquiries';
 import { InquiryListView } from './salesinquiry/InquiryListView';
-import { InquiryFolderModal } from './salesinquiry/InquiryFolderModal';
+import { OrdnerDialog } from '../shared/ordner/OrdnerDialog';
 import { InquiryPoImportModal } from './salesinquiry/InquiryPoImportModal';
 import SalesInquiryFormView from './salesinquiry/SalesInquiryFormView';
 
@@ -19,17 +19,17 @@ const SalesInquiriesPage = ({ apiClient }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Verkaufsanfragen</h1>
           <p className="text-gray-600">Kundenanfragen erfassen und verwalten</p>
         </div>
         {!si.showForm && (
-          <div className="flex gap-2">
+          <div className="knopfleiste">
             <Button onClick={() => si.setShowForm(true)} data-testid="new-inquiry-btn">
               <Plus className="h-4 w-4 mr-2" />Neue Anfrage
             </Button>
-            <Button onClick={() => si.setShowFolderModal(true)} variant="outline" data-testid="new-folder-btn">
+            <Button onClick={() => si.ordner.dialogOeffnen()} variant="outline" data-testid="new-folder-btn">
               <Folder className="h-4 w-4 mr-2" />Neuer Ordner
             </Button>
           </div>
@@ -39,29 +39,23 @@ const SalesInquiriesPage = ({ apiClient }) => {
       {/* List View */}
       {!si.showForm && (
         <InquiryListView
-          inquiries={si.inquiries} folders={si.folders} users={si.users}
+          inquiries={si.inquiries} ordner={si.ordner} vorgaenge={si.vorgaenge} users={si.users}
           searchTerm={si.searchTerm} onSearchTermChange={si.setSearchTerm}
           statusFilter={si.statusFilter} onStatusFilterChange={si.setStatusFilter}
           creatorFilters={si.creatorFilters} onCreatorFiltersChange={si.setCreatorFilters}
-          selectedFolder={si.selectedFolder} onSelectedFolderChange={si.setSelectedFolder}
-          onDeleteFolder={si.deleteFolder} onAssignToFolder={si.assignToFolder}
           onNewInquiry={() => si.setShowForm(true)}
         />
       )}
 
-      {/* Folder Modal */}
-      <InquiryFolderModal show={si.showFolderModal}
-        folderName={si.folderName} onFolderNameChange={si.setFolderName}
-        folderColor={si.folderColor} onFolderColorChange={si.setFolderColor}
-        folderIsPublic={si.folderIsPublic} onFolderIsPublicChange={si.setFolderIsPublic}
-        onClose={() => si.setShowFolderModal(false)} onCreate={si.createFolder} />
+      {/* Ordner anlegen und bearbeiten (`shared/ordner`) */}
+      <OrdnerDialog ordner={si.ordner} />
 
       {/* Form */}
       {si.showForm && <SalesInquiryFormView si={si} />}
 
       {/* PO Import Modal */}
       <InquiryPoImportModal show={si.showPoImportModal}
-        purchaseOrder={si.selectedPurchaseOrder} positions={si.positions} articles={si.articles}
+        purchaseOrder={si.selectedPurchaseOrder} positions={si.positions} artikelnummern={si.poArtikelnummern}
         selectedItems={si.selectedPoItems} onToggleItem={si.togglePoItemSelection}
         onSelectAll={() => si.setSelectedPoItems(si.selectedPurchaseOrder?.items?.map((_, idx) => idx) || [])}
         onSelectNone={() => si.setSelectedPoItems([])}

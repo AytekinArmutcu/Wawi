@@ -29,11 +29,26 @@ benutzt jetzt denselben Helfer.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from fastapi import HTTPException
 
 #: Laenger sucht niemand ernsthaft - und laenger kostet nur.
 MAX_SUCHLAENGE = 100
+
+
+def sortierschluessel(text) -> str:
+    """Deutsch sortieren, ohne `locale` vorauszusetzen.
+
+    Gross-/Kleinschreibung zaehlt nicht (`casefold`, dabei wird „ß“ zu „ss“),
+    ein Umlaut oder Akzent steht bei seinem Grundbuchstaben: „Äpfel“ bei A,
+    „Élan“ bei E. Das ist die Regel des Telefonbuchs (DIN 5007-1), nicht die
+    der Duden-Variante 2 (ä = ae) - fuer eine Auswahlliste ist die erste die
+    erwartete. Kunden- und Produktauswahl sortieren damit (seit 2026-11-24;
+    stand vorher in `helpers/kunden`, dort weiter importierbar).
+    """
+    zerlegt = unicodedata.normalize("NFKD", str(text or "").casefold())
+    return "".join(z for z in zerlegt if not unicodedata.combining(z)).strip()
 
 
 def suchmuster(q: str, feld: str = "q", verankert: bool = False) -> dict:

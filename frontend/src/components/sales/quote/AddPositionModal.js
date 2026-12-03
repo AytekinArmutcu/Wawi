@@ -1,12 +1,16 @@
+import { masseText } from '../../shared/masse';
 import React, { useEffect, useState } from 'react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Info, Plus, Trash2, X } from 'lucide-react';
-import { matchArticles } from '../../shared/articleSearch';
+import { sucheProdukte } from '../../shared/articleSearch';
+import { useArtikelSuche } from '../../shared/useArtikelSuche';
+import { ladeArtikel, waehlbareProdukte } from '../../../utils/produktAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import { mitGewicht, gewichtGerechnet, describeWeightCalculation } from '../salesinquiry/InquiryFormHelpers';
 import {
-  zusatzmasse, hatMaterial, hatDruck, templateVorbelegung, neuePosition, formAusVariante,
+  zusatzmasse, hatMaterial, hatDruck, hatLaenge, templateVorbelegung, neuePosition, formAusVariante,
 } from '../../shared/articleFields';
 
 const neueStaffel = () => ({ _uid: crypto.randomUUID(), quantity: '', price_per_1000: '' });
@@ -33,8 +37,12 @@ const variantLabel = (v) => v.article_number_7 || v.name || '';
  * weitere eine Staffelmenge mit eigenem VK. Ab zwei Mengen baut
  * `neuePosition` daraus `staffed_prices` und je Menge eine Variante, wie beim
  * Neuanlegen. Vorher ging hier nur eine Menge.
+ *
+ * Produktauswahl ohne Artikel (seit 2026-11-24, CLAUDE.md §5.10): `articles`
+ * ist die schlanke Liste, Artikelnummern sucht der Server (ab 2 Zeichen), die
+ * Artikel des gewählten Produkts lädt `mitArtikeln`.
  */
-const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, productSettings, weightRules, editForm, onDataRefresh }) => {
+const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, articles, mitArtikeln, laedtArtikel, productSettings, weightRules, editForm, onDataRefresh }) => {
   const [articleSearch, setArticleSearch] = useState('');
   const [selectedArticle, setSelectedArticle] = useState(null);
   const [selectedVariant, setSelectedVariant] = useState(null);
@@ -74,6 +82,8 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
   };
 
   const selectArticle = (article, variant = null) => {
+    // Die Artikel des Produkts für „Bestehenden Artikel übernehmen“.
+    if (!variant) mitArtikeln?.(article.id);
     setSelectedArticle(article);
     setArticleSearch(article.name);
     setSelectedVariant(variant);
@@ -90,6 +100,24 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
   const set = (key) => (e) => {
     const wert = e.target.value;
     setForm((prev) => mitGewicht({ ...prev, [key]: wert }, key, weightRules, selectedArticle?.name || ''));
+  };
+
+  /** Treffer der Nummernsuche: der volle Artikel (Spezifikation,
+   *  `template_values`) kommt über `ladeArtikel`, die Suche liefert nur
+   *  Kurzangaben. */
+  const selectTreffer = async (article, treffer) => {
+    let geladen;
+    try {
+      geladen = await ladeArtikel(apiClient, treffer.id);
+    } catch (fehler) {
+      ladefehler(toast, 'Artikel')(fehler);
+      return;
+    }
+    if (!geladen) {
+      toast({ title: 'Artikel nicht gefunden', description: 'Der Artikel wurde inzwischen gelöscht.', variant: 'destructive' });
+      return;
+    }
+    selectArticle(article, geladen.variant);
   };
 
   const setStaffel = (index, key) => (e) => {
@@ -135,12 +163,25 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
     }
   };
 
+  // Namen aus der Produktauswahl, Artikelnummern vom Server – nur solange
+  // gesucht und noch nichts gewählt ist. Vor dem `return null`: ein Hook.
+  const sucheOffen = show && Boolean(articleSearch) && !selectedArticle;
+  const artikelSuche = useArtikelSuche(apiClient, sucheOffen ? articleSearch : '', { toast });
+
   if (!show) return null;
 
-  const treffer = articleSearch && !selectedArticle ? matchArticles(articles, articleSearch) : [];
+  // Stillgelegte Produkte stehen nicht zur Wahl (CLAUDE.md §5.1a).
+  const treffer = sucheOffen
+    ? sucheProdukte(waehlbareProdukte(articles), articleSearch, artikelSuche.treffer) : [];
+  // Die Artikel des gewählten Produkts, sobald geladen (`mitArtikeln`).
+  const produktArtikel = (articles || []).find((a) => a.id === selectedArticle?.id)?.variants
+    || selectedArticle?.variants || [];
+  const artikelLaden = Boolean(selectedArticle && laedtArtikel?.(selectedArticle.id))
+    && produktArtikel.length === 0;
   const masse = zusatzmasse(selectedArticle);
   const mitMaterial = hatMaterial(selectedArticle);
   const mitDruck = hatDruck(selectedArticle);
+  const mitLaenge = hatLaenge(selectedArticle, form);
   const gewichtsHerleitung = describeWeightCalculation(form, selectedArticle?.name || '', weightRules);
 
   return (
@@ -162,7 +203,7 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                 data-testid="add-pos-article-search"
               />
               {articleSearch && !selectedArticle && (
-                treffer.length > 0 ? (
+                treffer.length > 0 || artikelSuche.laedt ? (
                   <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto">
                     {treffer.map(({ article, variants }) => (
                       <React.Fragment key={article.id}>
@@ -170,13 +211,19 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                           <span className="font-medium">{article.name}</span>
                         </button>
                         {variants.map((v) => (
-                          <button key={v.id} type="button" onClick={() => selectArticle(article, v)} className="w-full text-left pl-8 pr-3 py-1.5 hover:bg-gray-100 text-sm border-b">
+                          <button key={v.id} type="button" onClick={() => selectTreffer(article, v)} className="w-full text-left pl-8 pr-3 py-1.5 hover:bg-gray-100 text-sm border-b">
                             <span className="text-gray-700">{variantLabel(v)}</span>
-                            {v.width && v.length && <span className="text-gray-400 ml-2 text-xs">{v.width} x {v.length} mm</span>}
+                            {masseText(v.width, v.length) && <span className="text-gray-400 ml-2 text-xs">{masseText(v.width, v.length)}</span>}
                           </button>
                         ))}
                       </React.Fragment>
                     ))}
+                    {artikelSuche.laedt && (
+                      <div className="px-3 py-2 text-xs text-gray-500" data-testid="add-pos-article-searching">Artikelnummern werden gesucht…</div>
+                    )}
+                    {!artikelSuche.laedt && artikelSuche.gekappt && (
+                      <div className="px-3 py-2 text-xs text-gray-500">Weitere Artikel gefunden – bitte die Suche genauer fassen.</div>
+                    )}
                   </div>
                 ) : (
                   <div className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg">
@@ -195,14 +242,17 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
           </div>
 
           {/* Bestehenden Artikel wählen (optional) */}
-          {selectedArticle && !selectedVariant && selectedArticle.variants?.length > 0 && (
+          {selectedArticle && !selectedVariant && artikelLaden && (
+            <p className="text-xs text-gray-500" data-testid="add-pos-variants-loading">Artikel des Produkts werden geladen…</p>
+          )}
+          {selectedArticle && !selectedVariant && produktArtikel.length > 0 && (
             <div>
               <label className="text-sm font-medium text-gray-700 block mb-1">Bestehenden Artikel übernehmen (optional)</label>
               <div className="space-y-1 max-h-40 overflow-y-auto">
-                {selectedArticle.variants.map((variant) => (
+                {produktArtikel.map((variant) => (
                   <button key={variant.id} type="button" onClick={() => selectArticle(selectedArticle, variant)} className="w-full text-left px-3 py-2 hover:bg-gray-100 text-sm border rounded">
                     <span className="font-medium">{variantLabel(variant)}</span>
-                    {variant.width && variant.length && <span className="text-gray-500 ml-2">{variant.width} x {variant.length} mm</span>}
+                    {masseText(variant.width, variant.length) && <span className="text-gray-500 ml-2">{masseText(variant.width, variant.length)}</span>}
                   </button>
                 ))}
               </div>
@@ -249,7 +299,8 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                 </div>
               </div>
 
-              {/* Maße: Breite, Länge, Gewicht immer, Zusatzmaße nur die des Produkts */}
+              {/* Maße: Breite und Gewicht immer, Länge ohne Meterware (`hatLaenge`),
+                  Zusatzmaße nur die des Produkts */}
               <div data-testid="add-pos-dimensions">
                 <h4 className="text-sm font-semibold text-gray-800 mb-2">Maße & Gewicht</h4>
                 <div className="grid grid-cols-3 gap-3">
@@ -257,10 +308,12 @@ const AddPositionModal = ({ show, onClose, quote, quoteId, apiClient, toast, art
                     <label className="text-xs text-gray-500">Breite (mm)</label>
                     <Input type="number" step="0.1" value={form.width} onChange={set('width')} />
                   </div>
-                  <div>
-                    <label className="text-xs text-gray-500">Länge (mm)</label>
-                    <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
-                  </div>
+                  {mitLaenge && (
+                    <div>
+                      <label className="text-xs text-gray-500">Länge (mm)</label>
+                      <Input type="number" step="0.1" value={form.length} onChange={set('length')} />
+                    </div>
+                  )}
                   <div>
                     <label className="text-xs text-gray-500 flex items-center gap-1">
                       <span>Gewicht/1000 {weightRules?.enabled ? '(auto)' : '(kg)'}</span>

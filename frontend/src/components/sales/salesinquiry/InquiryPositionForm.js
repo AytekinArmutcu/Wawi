@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { Plus, Trash2, X, Search } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
@@ -6,19 +6,30 @@ import { PositionSpecifications } from './PositionSpecifications';
 import TemplateFieldsSection from '../../shared/TemplateFieldsSection';
 import AttachmentUploader from '../../shared/AttachmentUploader';
 import StaffelmengenFeld from '../../shared/StaffelmengenFeld';
-import { matchArticles } from '../../shared/articleSearch';
+import { sucheProdukte } from '../../shared/articleSearch';
+import { useArtikelSuche } from '../../shared/useArtikelSuche';
 import ProductSpecDisplay from '../../shared/ProductSpecDisplay';
 import TemplateValuesDisplay from '../../shared/TemplateValuesDisplay';
 import { createPropertyResolver } from '../../../utils/propertyResolver';
+import { ladeArtikel, waehlbareProdukte } from '../../../utils/produktAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 
 export const InquiryPositionForm = ({
   position, posIndex, canRemove,
   articles, suppliers, productSettings, weightRules, productTemplates = [],
+  // Produktauswahl ohne Artikel (`shared/useProduktAuswahl`, §5.10):
+  // `mitArtikeln(id)` lädt die Artikel des gewählten Produkts nach,
+  // `laedtArtikel(id)` sagt, ob sie noch unterwegs sind.
+  mitArtikeln, laedtArtikel,
   articleSearchTerm, onArticleSearchTermChange,
   showArticleDropdown, onShowArticleDropdown,
   variantSearchTerm, onVariantSearchTermChange,
   showVariantDropdown, onShowVariantDropdown,
   poSearch,
+  // Beim Betreten eines Suchfelds (Produkt, Artikel, Bestellimport): schließt
+  // alle offenen Suchlisten, danach öffnet das Feld seine eigene. So ist immer
+  // höchstens eine Liste offen, auch beim Wechsel per Tab. Optional.
+  onSearchFocus,
   customerId, apiClient, toast,
   onUpdate, onRemove,
   onPatchPosition,
@@ -39,10 +50,23 @@ export const InquiryPositionForm = ({
   const selectedArticle = articles.find(a => a.id === position.article_id);
   const resolveProperty = createPropertyResolver(productSettings);
 
-  // Sucht über Produktname **und** Artikelnummer (`shared/articleSearch`).
-  // Treffer über die Nummer kommen als eigene Zeilen unter dem Produkt zurück
-  // und setzen beim Klick Produkt und Artikel in einem Schritt.
-  const articleMatches = matchArticles(articles, articleSearchTerm);
+  // Die Artikel des gewählten Produkts nachladen – beim Wählen, beim Öffnen
+  // eines bestehenden Belegs, nach Duplizieren und Import. `mitArtikeln` lädt
+  // je Produkt höchstens einmal.
+  useEffect(() => {
+    if (position.article_id && mitArtikeln && !specsLocked) mitArtikeln(position.article_id);
+  }, [position.article_id, mitArtikeln, specsLocked]);
+  const artikelLaden = Boolean(laedtArtikel?.(position.article_id)) && !Array.isArray(selectedArticle?.variants);
+  const artikelZahl = selectedArticle?.variants?.length ?? selectedArticle?.variant_count ?? 0;
+
+  // Sucht über Produktname (aus der Produktauswahl) **und** Artikelnummer (am
+  // Server, ab 2 Zeichen, nur solange die Liste offen ist). Treffer über die
+  // Nummer kommen als eigene Zeilen unter dem Produkt zurück und setzen beim
+  // Klick Produkt und Artikel in einem Schritt. Stillgelegte Produkte stehen
+  // nicht zur Wahl, das gewählte bleibt (`waehlbareProdukte`).
+  const artikelSuche = useArtikelSuche(apiClient, showArticleDropdown ? articleSearchTerm : '', { toast });
+  const articleMatches = sucheProdukte(
+    waehlbareProdukte(articles, position.article_id), articleSearchTerm, artikelSuche.treffer);
 
   const getFilteredVariants = () => {
     if (!selectedArticle?.variants) return [];
@@ -116,12 +140,28 @@ export const InquiryPositionForm = ({
   /** Treffer über die Artikelnummer: Produkt und Artikel in **einem** Patch.
    *  Zwei getrennte Aufrufe wären zwar auch korrekt, aber der Produkt-Patch
    *  setzt `template_values` zurück — in einem Patch kann die Variante ihre
-   *  Werte darüberlegen, ohne auf die Reihenfolge angewiesen zu sein. */
-  const handleSelectArticleVariant = (article, variant) => {
+   *  Werte darüberlegen, ohne auf die Reihenfolge angewiesen zu sein.
+   *
+   *  Die Artikelsuche liefert nur Kurzangaben; die Spezifikation samt
+   *  `template_values` kommt über `ladeArtikel` (ein Artikel, nicht das ganze
+   *  Produkt). */
+  const handleSelectArticleVariant = async (article, treffer) => {
+    onShowArticleDropdown(false);
+    let geladen;
+    try {
+      geladen = await ladeArtikel(apiClient, treffer.id);
+    } catch (fehler) {
+      ladefehler(toast, 'Artikel')(fehler);
+      return;
+    }
+    if (!geladen) {
+      toast({ title: 'Artikel nicht gefunden', description: 'Der Artikel wurde inzwischen gelöscht.', variant: 'destructive' });
+      return;
+    }
+    const variant = geladen.variant;
     applyPatch({ ...articlePatch(article), ...variantPatch(variant) });
     onArticleSearchTermChange(article.name);
     onVariantSearchTermChange(variant.article_number_7 || variant.name || '');
-    onShowArticleDropdown(false);
   };
 
   return (
@@ -160,7 +200,10 @@ export const InquiryPositionForm = ({
               <Input
                 value={poSearch.term}
                 onChange={(e) => poSearch.onSearch(e.target.value)}
-                onFocus={() => poSearch.results.length > 0 && poSearch.onShowDropdown(true)}
+                onFocus={() => {
+                  onSearchFocus?.();
+                  if (poSearch.results.length > 0) poSearch.onShowDropdown(true);
+                }}
                 placeholder="Bestellnummer suchen (z.B. BEST-...)"
                 className="text-sm pr-8"
               />
@@ -226,7 +269,7 @@ export const InquiryPositionForm = ({
                   />
                 </div>
                 <div className="flex-1">
-                  <label className="form-label text-xs">Preis/1000 (&euro;)</label>
+                  <label className="form-label text-xs">Letzter Einkaufspreis/1000 (&euro;)</label>
                   <Input
                     type="number"
                     step="0.01"
@@ -234,6 +277,8 @@ export const InquiryPositionForm = ({
                     onChange={(e) => onUpdateRptInfo(rptIndex, 'price_per_1000', e.target.value)}
                     className="text-sm"
                   />
+                  {/* Ein Einkaufspreis, kein VK (seit 2026-11-25, CLAUDE.md §5.5g). */}
+                  <p className="text-xs text-gray-500 mt-1">Geht an den Lieferanten, nicht ins Angebot.</p>
                 </div>
                 <div className="flex-1">
                   <label className="form-label text-xs">Lieferant</label>
@@ -299,6 +344,7 @@ export const InquiryPositionForm = ({
               }}
               onFocus={(e) => {
                 e.stopPropagation();
+                onSearchFocus?.();
                 onShowArticleDropdown(true);
               }}
               onClick={(e) => e.stopPropagation()}
@@ -306,7 +352,7 @@ export const InquiryPositionForm = ({
               required
               data-testid={`article-search-${posIndex}`}
             />
-            {showArticleDropdown && articleMatches.length > 0 && (
+            {showArticleDropdown && (articleMatches.length > 0 || artikelSuche.laedt) && (
               <div
                 className="absolute z-50 w-full mt-1 bg-white border rounded-lg shadow-lg max-h-60 overflow-y-auto"
                 onClick={(e) => e.stopPropagation()}
@@ -338,6 +384,16 @@ export const InquiryPositionForm = ({
                     ))}
                   </div>
                 ))}
+                {artikelSuche.laedt && (
+                  <div className="p-2 text-xs text-gray-500" data-testid={`article-search-loading-${posIndex}`}>
+                    Artikelnummern werden gesucht…
+                  </div>
+                )}
+                {!artikelSuche.laedt && artikelSuche.gekappt && (
+                  <div className="p-2 text-xs text-gray-500">
+                    Weitere Artikel gefunden – bitte die Suche genauer fassen.
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -346,7 +402,7 @@ export const InquiryPositionForm = ({
             <label className="form-label">Artikel (optional)</label>
             {selectedArticle && (
               <p className="text-xs text-gray-500 mb-1">
-                Produkt hat {selectedArticle.variants?.length || 0} Artikel
+                Produkt hat {artikelZahl} Artikel
               </p>
             )}
             <Input
@@ -363,14 +419,17 @@ export const InquiryPositionForm = ({
               }}
               onFocus={(e) => {
                 e.stopPropagation();
+                onSearchFocus?.();
                 if (selectedArticle?.variants?.length > 0) {
                   onShowVariantDropdown(true);
                 }
               }}
               onClick={(e) => e.stopPropagation()}
-              placeholder={selectedArticle?.variants?.length > 0
-                ? "Artikel suchen (Nr)..."
-                : "Keine Artikel verfügbar"}
+              placeholder={artikelLaden
+                ? "Artikel werden geladen…"
+                : selectedArticle?.variants?.length > 0
+                  ? "Artikel suchen (Nr)..."
+                  : "Keine Artikel verfügbar"}
               disabled={!selectedArticle?.variants || selectedArticle.variants.length === 0}
               data-testid={`variant-search-${posIndex}`}
             />

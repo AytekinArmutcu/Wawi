@@ -14,7 +14,10 @@ const PropertyCheckbox = ({ editing, checked, onChange, label }) => (
   </div>
 );
 
+// `vorgabe`: Wert für ein Produkt ohne das Feld (Altbestand). Die Länge ist
+// an, bis man sie abschaltet (Meterware, seit 2026-11-26) - wie im Modell.
 const EXTRA_DIMENSIONS = [
+  { key: 'has_length', label: 'Länge', vorgabe: true },
   { key: 'has_bottom_width', label: 'Breite unten' },
   { key: 'has_bottom_fold', label: 'Bodenfalte' },
   { key: 'has_header', label: 'Header' },
@@ -119,12 +122,14 @@ const ArticleDetailsTab = ({
               </div>
             </div>
 
-            {/* Zusätzliche Maße (Material und Druck sind global immer aktiv) */}
+            {/* Maße des Produkts: Länge (Vorgabe an) und die Zusatzmaße
+                (Material und Druck sind global immer aktiv) */}
             <div className="border-t pt-4 mt-4">
-              <h4 className="text-sm font-semibold text-gray-700 mb-3">Zusätzliche Maße</h4>
+              <h4 className="text-sm font-semibold text-gray-700 mb-3">Maße</h4>
               <div className="grid grid-cols-2 gap-4">
                 {EXTRA_DIMENSIONS.map(d => (
-                  <PropertyCheckbox key={d.key} editing={editing} checked={displayData[d.key]} label={d.label}
+                  <PropertyCheckbox key={d.key} editing={editing} label={d.label}
+                    checked={displayData[d.key] ?? d.vorgabe ?? false}
                     onChange={(e) => setEditForm({ ...editForm, [d.key]: e.target.checked })} />
                 ))}
               </div>
@@ -148,12 +153,32 @@ const ArticleDetailsTab = ({
         <div className="card">
           <div className="card-header"><h3 className="card-title">Status</h3></div>
           <div className="card-body space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Aktiv</span>
-              <span className={`px-2 py-1 rounded-full text-xs font-medium ${displayData.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-                {displayData.is_active ? 'Ja' : 'Nein'}
-              </span>
-            </div>
+            {/* Stilllegen statt löschen (CLAUDE.md §5.1a): ein inaktives Produkt
+                steht in keiner Auswahl für neue Positionen mehr. */}
+            {editing ? (
+              <div>
+                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editForm.is_active !== false}
+                    onChange={(e) => setEditForm({ ...editForm, is_active: e.target.checked })}
+                    className="h-4 w-4 rounded border-gray-300"
+                    data-testid="article-active-toggle"
+                  />
+                  Aktiv
+                </label>
+                <p className="text-xs text-gray-500 mt-1">
+                  Inaktive Produkte stehen in keiner Auswahl mehr, bleiben aber in bestehenden Belegen erhalten.
+                </p>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-gray-600">Aktiv</span>
+                <span className={`px-2 py-1 rounded-full text-xs font-medium ${displayData.is_active !== false ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+                  {displayData.is_active !== false ? 'Ja' : 'Nein'}
+                </span>
+              </div>
+            )}
             {displayData.created_at && (
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-600">Erstellt am</span>

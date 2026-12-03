@@ -90,6 +90,8 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
         posIndex={posIndex}
         canRemove={qf.form.items.length > 1}
         articles={qf.articles}
+        mitArtikeln={qf.mitArtikeln}
+        laedtArtikel={qf.laedtArtikel}
         suppliers={qf.suppliers}
         productSettings={qf.productSettings}
         weightRules={qf.weightRules}
@@ -102,6 +104,7 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
         onVariantSearchTermChange={(val) => qf.setVariantSearchTerms((prev) => ({ ...prev, [posIndex]: val }))}
         showVariantDropdown={qf.showVariantDropdown[posIndex] || false}
         onShowVariantDropdown={(val) => qf.setShowVariantDropdown((prev) => ({ ...prev, [posIndex]: val }))}
+        onSearchFocus={qf.schliesseAlleListen}
         customerId={qf.selectedCustomer}
         apiClient={qf.apiClient}
         toast={qf.toast}
@@ -182,6 +185,10 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
                 className="text-sm"
                 data-testid={`quote-pos-customer-article-number-${posIndex}`}
               />
+              {/* Der Server setzt die gemerkte Nummer ein (CLAUDE.md §5.15). */}
+              <p className="text-xs text-gray-500" data-testid={`quote-pos-customer-article-number-hint-${posIndex}`}>
+                Leer lassen: die zuletzt für diesen Kunden und Artikel verwendete Nummer wird eingesetzt.
+              </p>
             </div>
           </div>
 
@@ -281,6 +288,8 @@ const QuotePositionForm = ({ qf, position, posIndex }) => {
           {hasVariants && (
           <QuoteVariantsSection
             variants={position.variants}
+            position={position}
+            resolveProperty={qf.resolveProperty}
             index={posIndex}
             quote={{ status: 'draft' }}
             taxFactor={qf.steuerFaktor}

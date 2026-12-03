@@ -10,8 +10,8 @@ const InquiryForm = ({
   editingInquiryId, reorderStockArticle, customers, folders,
   selectedCustomer, setSelectedCustomer,
   selectedFolderForNewInquiry, setSelectedFolderForNewInquiry,
-  notes, setNotes, positions,
-  articles, suppliers, productSettings, productTemplates = [],
+  notes, setNotes, internalNotes = '', setInternalNotes, positions,
+  articles, mitArtikeln, laedtArtikel, suppliers, productSettings, productTemplates = [],
   articleSearchTerms, setArticleSearchTerms,
   variantSearchTerms, setVariantSearchTerms,
   showArticleDropdown, setShowArticleDropdown,
@@ -41,7 +41,11 @@ const InquiryForm = ({
             <>
               <div className="form-input bg-gray-50 text-gray-700 cursor-not-allowed"
                    data-testid="inquiry-customer-locked">
-                {customerLabel(customers.find(c => c.id === selectedCustomer))} (Eigenes Lager)
+                {/* Der Lager-Kunde muss nicht in der geladenen Kundenliste
+                    stehen (höchstens 2.000, neueste zuerst) – dann gilt der
+                    Name, den die Nachbestellung mitbringt. */}
+                {customerLabel(customers.find(c => c.id === selectedCustomer))
+                  || reorderStockArticle.customer_name} (Eigenes Lager)
               </div>
               <p className="text-[11px] text-gray-500 mt-1">
                 Nachbestellungen laufen immer auf das eigene Lager.
@@ -73,9 +77,19 @@ const InquiryForm = ({
           </select>
         </div>
         <div>
-          <label className="form-label">Notizen</label>
+          {/* Geht in die Mail an jeden angeschriebenen Lieferanten und ins
+              Angebot (CLAUDE.md §5.1d). */}
+          <label className="form-label">Notizen (gehen an Lieferant und Angebot)</label>
           <Input value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Allgemeine Notizen..." />
         </div>
+      </div>
+
+      <div className="border-l-4 border-l-amber-400 pl-3">
+        <label className="form-label text-amber-700">Interne Notizen</label>
+        <p className="text-xs text-amber-600 mb-1">Nur intern – steht in keiner Mail und auf keinem Beleg.</p>
+        <textarea className="form-input w-full" rows="3" value={internalNotes}
+          onChange={(e) => setInternalNotes(e.target.value)}
+          placeholder="Interne Anmerkungen zur Anfrage..." data-testid="purchase-inquiry-internal-notes" />
       </div>
 
       {/* Positions */}
@@ -89,7 +103,7 @@ const InquiryForm = ({
         {positions.map((position, index) => (
           <InquiryPositionCard key={index}
             position={position} index={index} positionsCount={positions.length}
-            articles={articles} suppliers={suppliers} productSettings={productSettings} productTemplates={productTemplates}
+            articles={articles} mitArtikeln={mitArtikeln} laedtArtikel={laedtArtikel} suppliers={suppliers} productSettings={productSettings} productTemplates={productTemplates}
             articleSearchTerms={articleSearchTerms} setArticleSearchTerms={setArticleSearchTerms}
             variantSearchTerms={variantSearchTerms} setVariantSearchTerms={setVariantSearchTerms}
             showArticleDropdown={showArticleDropdown} setShowArticleDropdown={setShowArticleDropdown}

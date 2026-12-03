@@ -14,6 +14,7 @@
  * „200x300 ldpe“).
  */
 import { ZUSATZMASSE } from '../shared/articleFields';
+import { masseText as masseTextAllgemein } from '../shared/masse';
 import { evaluateCondition, formatTemplateValueText } from '../shared/templateValueFormat';
 
 /** Template und Version eines Artikels - der Schlüssel der geladenen Schemata. */
@@ -34,13 +35,16 @@ export const zahl = (wert) => {
   return n.toLocaleString('de-DE', { maximumFractionDigits: 3, useGrouping: false });
 };
 
-/** „200 × 300“ (Breite × Länge), sonst das eine bekannte Maß. */
-export const masseText = (variant) => {
-  const b = zahl(variant?.width);
-  const l = zahl(variant?.length);
-  if (b && l) return `${b} × ${l}`;
-  return b || l || '';
-};
+/**
+ * „200 × 300“ (Breite × Länge), sonst das eine bekannte Maß mit Namen:
+ * „Breite 400“ (Meterware, seit 2026-11-26; vorher stand die Zahl allein da).
+ * Die Regel steht in `shared/masse`, ohne Einheit - die Spalte heißt „Maße“.
+ */
+export const masseText = (variant) => masseTextAllgemein(
+  gesetzt(variant?.width) ? variant.width : null,
+  gesetzt(variant?.length) ? variant.length : null,
+  { trenner: ' × ', einheit: '', zahl },
+);
 
 /** Ein Wert ohne Schema (Template gelöscht): nie „[object Object]“, nie „true“. */
 const rohText = (wert) => {
@@ -162,8 +166,8 @@ export const suchwoerter = (begriff) =>
 
 /**
  * Die passenden Artikel als `{ variant, index }`. `index` ist die Stelle in
- * `article.variants` - Löschen arbeitet darüber, nicht über die Stelle in der
- * gefilterten Liste.
+ * `article.variants` (Zeilenschlüssel für Artikel ohne ID). Gelöscht wird seit
+ * 2026-11-25 über `variant.id`, nicht über eine Stelle.
  */
 export const filterArtikel = (variants, begriff, { schemaFuer = () => null, resolveProperty } = {}) => {
   const alle = (variants || []).map((variant, index) => ({ variant, index }));

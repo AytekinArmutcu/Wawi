@@ -86,10 +86,18 @@ export const detailAlsText = (antwort) => {
 //
 // Einmal je Sitzung und Pfad: derselbe Hinweis bei jedem Seitenwechsel waere
 // nur noch Rauschen.
+//
+// Eine Liste, die selbst blaettert, ist nicht gekappt: hinter Seite 3 liegt
+// Seite 4, und die Oberflaeche zeigt das. Solche Aufrufe tragen
+// `seitenweise: true` im axios-Config (seit 2026-11-24, die Kundenliste) und
+// werden hier uebergangen - ohne den Pfad zu verbrauchen, damit ein anderer,
+// wirklich gekappter Abruf desselben Pfads den Hinweis weiter bekommt. Der
+// Server sendet `X-Truncated` unveraendert; die Aussage stimmt ja.
 const gemeldeteKappungen = new Set();
 
 function meldeKappung(antwort) {
   if (!antwort?.headers?.['x-truncated']) return;
+  if (antwort.config?.seitenweise) return;
   const pfad = (antwort.config?.url || '').split('?')[0];
   if (gemeldeteKappungen.has(pfad)) return;
   gemeldeteKappungen.add(pfad);

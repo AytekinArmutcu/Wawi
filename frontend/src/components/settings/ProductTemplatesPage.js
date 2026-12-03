@@ -90,7 +90,8 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
       const [tplRes, libRes, artRes] = await Promise.all([
         apiClient.get('/product-templates', { params: { include_inactive: includeInactive } }),
         apiClient.get('/field-library'),
-        apiClient.get('/articles').catch(() => ({ data: [] })),
+        // Schlanke Produktauswahl (§5.10): `id` und `name` genügen, inaktive bleiben drin.
+        apiClient.get('/articles/lookup').catch(() => ({ data: [] })),
       ]);
       setTemplates(tplRes.data);
       setLibraryItems(libRes.data);
@@ -530,7 +531,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
 
   return (
     <div className="space-y-6" data-testid="product-templates-page">
-      <div className="flex items-start justify-between">
+      <div className="seitenkopf items-start">
         {!embedded ? (
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">Produkt-Templates</h1>
@@ -539,7 +540,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
             </p>
           </div>
         ) : <div />}
-        <div className="flex items-center gap-3">
+        <div className="knopfleiste gap-3 items-center">
           <label className="flex items-center gap-2 text-sm text-gray-600">
             <Switch
               checked={includeInactive}
@@ -929,7 +930,8 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
       {/* LIBRARY MODAL */}
       {showLibraryModal && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6">
+          {/* relative: die Radix-Hilfsfelder des FieldEditor haengen sonst am Overlay */}
+          <div className="relative bg-white rounded-lg max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-lg font-semibold">Feld-Bibliothek</h2>
               <button

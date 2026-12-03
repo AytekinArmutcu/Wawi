@@ -12,12 +12,19 @@ from typing import Optional
 from services.pdf_security import (
     esc, esc_multiline, restricted_url_fetcher,
 )
-from services.transport_kombinationen import PAKETVERSAND_VORGABE
+from utils.transport_kombinationen import PAKETVERSAND_VORGABE
 from services.templates.artikelnummer import name_mit_nummer
 from services.templates.kopfblock import bearbeiter_name, kopfwerte
-from utils.format import betrag, masszahl, money_de
-from utils.pricing import (approved_price_per_1000, compute_position_total,
-                           effective_quantity, invoice_line_amounts, transport_lines)
+from utils.format import betrag, masse_text, masszahl, money_de
+from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei_haus,
+                           compute_position_total, effective_quantity, frei_haus,
+                           invoice_line_amounts, invoice_position_price, rechnerbetrag,
+                           stueckzahl, transport_lines)
+# Material + Staerke + Verbund - der Schluessel, unter dem Varianten desselben
+# Materials zusammengehoeren. Die Regel steht seit 2026-11-27 in
+# `utils.preiszeilen` (dort waehlt sie auch die freigegebene Zeile).
+from utils.angebotstabelle import angebotstabelle
+from utils.preiszeilen import angebotene_spezifikation, angebotene_zeilen, material_schluessel
 from utils.tax import country_code
 
 
@@ -120,22 +127,9 @@ TRANSPORT_LAENDER_ALIASE = {
     'swe': ['swe', 'swe_1palette'], 'cze': ['cze'],
 }
 
-_PREIS_ANFANG = re.compile(r"\d*\.?\d+")
-
-
-def _preis(wert) -> float:
-    """Ein Betrag aus dem Transportrechner wie ``pp`` im Browser
-    (`transportConstants.js`): alles ausser Ziffern, Punkt und Komma weg, das
-    erste Komma als Dezimalpunkt, dann die fuehrende Zahl. Unlesbar 0 - die
-    Daten sind ungeprueft (AUDIT.md #74)."""
-    if wert is None or isinstance(wert, bool) or wert == "":
-        return 0.0
-    if isinstance(wert, (int, float)):
-        zahl = float(wert)
-        return zahl if math.isfinite(zahl) else 0.0
-    text = re.sub(r"[^\d.,]", "", str(wert)).replace(",", ".", 1)
-    treffer = _PREIS_ANFANG.match(text)
-    return float(treffer.group(0)) if treffer else 0.0
+#: Betraege aus dem Transportrechner wie ``pp`` im Browser - die Regel steht in
+#: `utils.pricing.rechnerbetrag` (dort auch fuer die Frei-Haus-Regel).
+_preis = rechnerbetrag
 
 
 def _geld(wert, sprache: str) -> str:
@@ -145,41 +139,21 @@ def _geld(wert, sprache: str) -> str:
     return f'<span class="geld">{betrag(wert, sprache)}</span>'
 
 
-def _ganzzahl(wert) -> int:
-    """Eine Stueckzahl als ganze Zahl, unlesbar 0."""
-    zahl = _zahl(wert)
-    return int(zahl) if zahl is not None and math.isfinite(zahl) else 0
+#: Stueckzahl als ganze Zahl - dieselbe Lesart wie die Frei-Haus-Regel
+#: (`utils.pricing.stueckzahl`), damit Spalten und Regel dieselben Mengen sehen.
+_ganzzahl = stueckzahl
 
 
-def _dicke(wert):
-    """Eine Staerke fuer den Materialschluessel: Zahl, sonst Text, leer/0 -> None."""
-    zahl = _zahl(wert)
-    if zahl is not None:
-        return zahl or None
-    if wert is None:
-        return None
-    return str(wert).strip() or None
+def angebot_frei_haus(items: list, tcd: dict, schwelle) -> bool:
+    """Geht das Angebot frei Haus? Liefertext und Zellen „Versandkosten“ des
+    Angebots-PDFs fragen **dieselbe** Regel wie die berechnete Fracht
+    (`utils.pricing.auftrag_frei_haus`, CLAUDE.md 5.5i/5.6b) - hier steht
+    keine eigene Fassung mehr."""
+    return auftrag_frei_haus(items, tcd, schwelle)
 
 
-def _material_schluessel(quelle: dict) -> tuple:
-    """Material + Staerke + Verbund - der Schluessel, unter dem Varianten
-    desselben Materials zusammengehoeren (wie ``variantenLabel`` in
-    `purchase/inquiry/VariantsTable.js`; die Optik gehoert nicht dazu)."""
-    verbund = tuple(
-        (str(v.get("material") or "").strip().lower(), _dicke(v.get("thickness")))
-        for v in quelle.get("compound_materials") or []
-        if isinstance(v, dict) and v.get("material") and v.get("thickness"))
-    return (str(quelle.get("material") or "").strip().lower(),
-            _dicke(quelle.get("material_thickness")), verbund)
-
-
-def _angebotsmengen(pos: dict) -> list:
-    """Die Stueckzahlen einer Angebotsposition: Menge, Staffeln und die Mengen
-    der Varianten, aufsteigend, ohne Doppelte."""
-    werte = [pos.get("quantity")]
-    werte += [s.get("quantity") for s in pos.get("staffed_prices") or [] if isinstance(s, dict)]
-    werte += [v.get("quantity") for v in pos.get("variants") or [] if isinstance(v, dict)]
-    return sorted({m for m in (_ganzzahl(w) for w in werte) if m > 0})
+#: Die Stueckzahlen einer Position (Spalten des Angebots) - `utils.pricing`.
+_angebotsmengen = angebotsmengen
 
 
 def _staffelpreis(pos: dict, menge: int) -> float:
@@ -202,7 +176,7 @@ def _variantenpreis(varianten: list, schluessel: tuple, menge: int) -> float:
     dieser Menge, die einen VK traegt (mehrere Lieferanten je Material und
     Menge sind moeglich); 0 ohne."""
     for variante in varianten:
-        if (_material_schluessel(variante) == schluessel
+        if (material_schluessel(variante) == schluessel
                 and _ganzzahl(variante.get("quantity")) == menge):
             preis = _zahl(variante.get("selected_vk_per_1000")) or 0.0
             if preis > 0:
@@ -760,9 +734,11 @@ class PDFService:
         # 1. Format (dimensions)
         width = item.get('width')
         length_val = item.get('length')
-        if width or length_val:
-            # masszahl: das Modell fuehrt Masse als Kommazahl ("89.0").
-            specs.append(f"{esc(masszahl(width)) or '-'} x {esc(masszahl(length_val)) or '-'} mm")
+        # masse_text: "89 x 67 mm", ohne Laenge (Meterware) "Breite 400 mm" -
+        # kein Strich als Ersatz (seit 2026-11-26).
+        format_text = masse_text(width, length_val, language)
+        if format_text:
+            specs.append(esc(format_text))
 
         # Extra dimensions
         extra_dims = self._build_extra_dims(item, language)
@@ -1528,6 +1504,9 @@ class PDFService:
             "laender": self._transport_laender(tcd, kunde),
         }
         positionen = quote.get("items") or []
+        # Eine Regel fuer Liefertext, Zellen und berechnete Fracht (CLAUDE.md
+        # 5.5i/5.6b): geht das Angebot frei, steht in jeder Zelle „frei Haus“.
+        umgebung["angebot_frei"] = angebot_frei_haus(positionen, tcd, schwelle)
         bloecke = "".join(self._angebotsblock(pos, index, umgebung)
                           for index, pos in enumerate(positionen) if isinstance(pos, dict))
 
@@ -1577,7 +1556,8 @@ class PDFService:
             referenz=esc(kontext.get("referenz") or quote.get("customer_reference")) or "–",
             bloecke_html=bloecke,
             notes_html=esc_multiline(notes) if notes else "",
-            lieferung_html=t["lieferung_text"].format(
+            lieferung_html=t["lieferung_frei" if umgebung["angebot_frei"]
+                             else "lieferung_unfrei"].format(
                 land=esc(self._angebot_land(kunde, t)), grenze=_geld(schwelle, sprache)),
             lieferzeit=lieferzeit,
             gueltigkeit=gueltigkeit,
@@ -1598,7 +1578,7 @@ class PDFService:
         ``items`` - darueber findet `_angebot_versand` die Kombination des
         Transportrechners. ``u``: Sprache, Uebersetzungen und Transportdaten
         aus `generate_sales_quote_html`."""
-        from services.transport_kombinationen import einzel_label_der_menge
+        from utils.transport_kombinationen import einzel_label_der_menge
         from .templates import sales_quote as tpl
         from .templates.order_confirmation import stueck
 
@@ -1610,6 +1590,24 @@ class PDFService:
         # Artikel {Nummer}" in einer Zeile (Entscheidung vom 2026-10-22).
         kopfzeile = "".join(name_mit_nummer(name, pos.get("variant_number"), sprache))
 
+        # Preis je Kombination (seit 2026-11-27): mit Preiszeilen voller
+        # Identitaet die Tabelle aus `utils.angebotstabelle` - nur angebotene
+        # Zeilen, Block je Druck bei mehr als einem. Altbestand (`None`) und
+        # Positionen ohne angebotene Zeile bleiben beim bisherigen Weg.
+        tabelle = angebotstabelle(pos)
+        if tabelle is not None and not tabelle["materialien"]:
+            tabelle = None
+        if tabelle is not None:
+            return self._angebotsblock_tabelle(pos, index, u, tabelle)
+
+        # Nach der Freigabe stehen in den Hauptfeldern die gewaehlten Werte;
+        # das Angebot zeigt weiter das Angebotene (`offered_spec`, seit
+        # 2026-11-27) - sonst stuende die gewaehlte Alternative als
+        # Hauptauswahl **und** unter „alternativ“. Ohne `offered_spec`
+        # (Altbestand) bleibt es, wie es war.
+        if isinstance(pos.get("offered_spec"), dict):
+            pos = {**pos, **angebotene_spezifikation(pos)}
+
         # Druck: Hauptwert samt Schmueckung, Alternativen immer als Text.
         haupt = self._druck_text(pos, tr, sprache, u["sides_map"]) or t["unbedruckt"]
         druck = tpl.mit_alternativen(
@@ -1617,36 +1615,23 @@ class PDFService:
             [self._druck_text(a, tr, sprache, u["sides_map"])
              for a in pos.get("print_alternatives") or [] if isinstance(a, dict)],
             sprache)
-        klischee, faktor = self._cliche_for(pos)
-        if klischee > 0:
-            anzahl = max(int(faktor or 1), 1)
-            druck += "<br>" + t["klischee"].format(
-                preis=_geld(klischee / anzahl, sprache), n=anzahl,
-                klischees=t["klischee_1"] if anzahl == 1 else t["klischee_n"],
-                gesamt=_geld(klischee, sprache))
+        druck += self._klischee_text(pos, t, sprache)
 
-        # Template-Werte; Alternativen als "Wert alternativ a, b".
-        beutel = " · ".join(self._build_template_specs(
-            pos, sprache, show_alternatives=True, alternativen=t["alternativ"])) or "–"
+        beutel = self._angebot_beutel(pos, t, sprache)
 
         material, bepreist = self._angebot_materialien(pos, tr, sprache)
 
-        masse = []
-        if pos.get("width") or pos.get("length"):
-            masse.append(f"<b>{esc(masszahl(pos.get('width'))) or '-'} x "
-                         f"{esc(masszahl(pos.get('length'))) or '-'} mm</b>")
-        masse += self._build_extra_dims(pos, sprache)
-        format_html = " · ".join(masse) or "–"
-        if pos.get("width") or pos.get("length"):
-            format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'
+        format_html = self._angebot_format(pos, t, sprache)
 
-        mengen = _angebotsmengen(pos)
+        # Nur angebotene Zeilen (`is_offered` nicht False) - Altbestand traegt
+        # das Feld nicht, dort sind es alle.
+        mengen = _angebotsmengen({**pos, "variants": angebotene_zeilen(pos)})
 
         def zelle(preis):
             return _geld(preis, sprache) if preis and preis > 0 else "–"
 
         if bepreist:
-            varianten = [v for v in pos.get("variants") or [] if isinstance(v, dict)]
+            varianten = angebotene_zeilen(pos)
             preiszeilen = []
             for beschriftung, schluessel, mit_vk in bepreist:
                 if mit_vk:
@@ -1673,6 +1658,162 @@ class PDFService:
             versand=versand,
             hinweis=t["kunden_artnr"].format(nr=esc(kunden_artnr)) if kunden_artnr else "",
             sprache=sprache,
+        )
+
+    def _angebot_beutel(self, pos: dict, t: dict, sprache: str) -> str:
+        """Template-Werte; Alternativen als "Wert alternativ a, b"."""
+        return " · ".join(self._build_template_specs(
+            pos, sprache, show_alternatives=True, alternativen=t["alternativ"])) or "–"
+
+    def _angebot_format(self, pos: dict, t: dict, sprache: str) -> str:
+        """Zeile „Format“: Breite x Laenge fett, weitere Masse dahinter."""
+        masse = []
+        format_text = masse_text(pos.get("width"), pos.get("length"), sprache)
+        if format_text:
+            masse.append(f"<b>{esc(format_text)}</b>")
+        masse += self._build_extra_dims(pos, sprache)
+        format_html = " · ".join(masse) or "–"
+        # "Breite x Länge" nur unter zwei Zahlen; ein einzelnes Mass nennt
+        # seinen Namen selbst ("Breite 400 mm", seit 2026-11-26).
+        if format_text and " x " in format_text:
+            format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'
+        return format_html
+
+    def _klischee_text(self, druck_quelle: dict, t: dict, sprache: str, *,
+                       zeile: bool = False) -> str:
+        """Die Klischeekosten einer Position fuer einen Druck: Grundbetrag
+        (``cliche_costs``) x Faktor der Farbanzahl dieses Drucks
+        (`_cliche_for`). ``zeile=False``: als Anhang der Zeile
+        „Druckeigenschaften“ ("<br>Klischeekosten pro Farbe: …", wie bisher);
+        ``zeile=True``: der Inhalt der Zeile „Klischeekosten:“ eines
+        Druck-Blocks. Leer ohne Grundbetrag."""
+        klischee, faktor = self._cliche_for(druck_quelle)
+        if klischee <= 0:
+            return ""
+        anzahl = max(int(faktor or 1), 1)
+        text = t["klischee_block" if zeile else "klischee"].format(
+            preis=_geld(klischee / anzahl, sprache), n=anzahl,
+            klischees=t["klischee_1"] if anzahl == 1 else t["klischee_n"],
+            gesamt=_geld(klischee, sprache))
+        return text if zeile else "<br>" + text
+
+    def _angebotsblock_tabelle(self, pos: dict, index: int, u: dict, tabelle: dict) -> str:
+        """Der Block einer Position mit Preiszeilen voller Identitaet
+        (`utils.angebotstabelle`, Preis je Kombination, CLAUDE.md 5.4/5.5i).
+
+        Grundlage sind nur die angebotenen Zeilen und die angebotene
+        Spezifikation: Druck- und Materialeigenschaften nennen nur Drucke und
+        Materialien mit angebotener Zeile.
+
+        * **Ein Druck**: Aufbau wie `_angebotsblock` - Klischee an den
+          Druckeigenschaften (Faktor dieses Drucks), Materialien mit VK je
+          eine Preiszeile (Hauptmaterial zuerst, ohne eigenen VK aus Staffeln
+          und Basispreis), ohne VK „alternativ …“; ganz ohne VK eine Zeile
+          „Preis / 1.000“ aus Staffeln und Basispreis.
+        * **Mehrere Drucke**: alle Materialien je eine Zeile unter
+          Materialeigenschaften; die Preistabelle als Block je Druck
+          („Druck: …“, je Material eine Preiszeile, „Klischeekosten:“ dieses
+          Drucks - unbedruckt keine), die Klischeezeile an den
+          Druckeigenschaften entfaellt.
+        """
+        from utils.preiszeilen import druck_schluessel
+        from utils.transport_kombinationen import einzel_label_der_menge
+        from .templates import sales_quote as tpl
+        from .templates.order_confirmation import stueck
+
+        t, sprache, tr = u["t"], u["sprache"], u["translations"]
+        deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
+        name = esc(self._tr_article(u["article_translations"], sprache,
+                                    pos.get("article_id", ""), pos.get("article_name") or ""))
+        kopfzeile = "".join(name_mit_nummer(name, pos.get("variant_number"), sprache))
+
+        drucke, materialien = tabelle["drucke"], tabelle["materialien"]
+        mehrere = len(drucke) > 1
+        mengen = tabelle["mengen"]
+
+        def druck_text(d):
+            return self._druck_text(d, tr, sprache, u["sides_map"]) or t["unbedruckt"]
+
+        haupt_druck = next((d for d in drucke if d["haupt"]), drucke[0])
+        haupt_text = druck_text(haupt_druck)
+        if haupt_druck["haupt"]:
+            haupt_text = self._decorate(deko, "print_sides", haupt_text)
+        druck = tpl.mit_alternativen(
+            haupt_text, [druck_text(d) for d in drucke if d is not haupt_druck], sprache)
+        if not mehrere:
+            druck += self._klischee_text({**pos, "color_count": haupt_druck["color_count"]},
+                                         t, sprache)
+
+        def material_zeile(mat):
+            text = self._material_text(mat, tr)
+            if mat["haupt"] and (text or deko.get("material")):
+                text = self._decorate(deko, "material", text).strip()
+            return text or "–"
+
+        def beschriftung(mat):
+            text = self._material_text(mat, tr, mit_optik=tabelle["mit_optik"])
+            return t["preis_material"].format(material=text) if text else t["preis"]
+
+        def zelle(preis):
+            return _geld(preis, sprache) if preis and preis > 0 else "–"
+
+        def vk_zellen(m, d=None):
+            """VK je Menge des Materials ``m`` (im Druck ``d``, sonst im einen)."""
+            for mm, dd, preise in tabelle["zellen"]:
+                if mm == m and (d is None or dd == d):
+                    return [zelle(p) for p in preise]
+            return ["–" for _ in mengen]
+
+        staffel = [zelle(_staffelpreis(pos, m)) for m in mengen]
+        druckbloecke = None
+        preiszeilen = []
+        if mehrere:
+            material = "<br>".join(material_zeile(mat) for mat in materialien)
+            druckbloecke = []
+            for d, quelle in enumerate(drucke):
+                unbedruckt = druck_schluessel(quelle) == ("", "", "")
+                klischee = "" if unbedruckt else self._klischee_text(
+                    {**pos, "color_count": quelle["color_count"]}, t, sprache, zeile=True)
+                druckbloecke.append((
+                    t["druck_block"].format(druck=druck_text(quelle)),
+                    [(beschriftung(materialien[m]), [zelle(p) for p in preise] or ["–"])
+                     for m, dd, preise in tabelle["zellen"] if dd == d],
+                    klischee))
+        elif not any(mat["mit_vk"] for mat in materialien):
+            material = tpl.mit_alternativen(
+                material_zeile(materialien[0]),
+                [self._material_text(mat, tr) for mat in materialien[1:]], sprache)
+            preiszeilen = [(t["preis"], staffel or ["–"])]
+        else:
+            zeilen_html, als_text = [], []
+            for m, mat in enumerate(materialien):
+                if mat["haupt"] or mat["mit_vk"]:
+                    zeilen_html.append(material_zeile(mat))
+                    preiszeilen.append((beschriftung(mat),
+                                        (vk_zellen(m) if mat["mit_vk"] else staffel) or ["–"]))
+                else:
+                    text = self._material_text(mat, tr)
+                    if text and text not in zeilen_html and text not in als_text:
+                        als_text.append(text)
+            material = tpl.mit_alternativen("<br>".join(zeilen_html), als_text, sprache)
+
+        versand = [self._angebot_versand(einzel_label_der_menge(pos, index, m), u)
+                   for m in mengen] or ["–"]
+        kunden_artnr = str(pos.get("customer_article_number") or "").strip()
+
+        return tpl.positionsblock(
+            titel=t["titel"].format(name=name),
+            posnr=t["pos"].format(nr=esc(pos.get("position_number") or index + 1)),
+            kopfzeile=kopfzeile,
+            eigenschaften=[(t["druck"], druck), (t["beutel"], self._angebot_beutel(pos, t, sprache)),
+                           (t["material"], material),
+                           (t["format"], self._angebot_format(pos, t, sprache))],
+            mengen=[stueck(m, sprache) for m in mengen] or ["–"],
+            preiszeilen=preiszeilen,
+            versand=versand,
+            hinweis=t["kunden_artnr"].format(nr=esc(kunden_artnr)) if kunden_artnr else "",
+            sprache=sprache,
+            druckbloecke=druckbloecke,
         )
 
     def _druck_text(self, quelle: dict, translations: dict, sprache: str,
@@ -1740,8 +1881,8 @@ class PDFService:
         from .templates import sales_quote as tpl
 
         deko = pos.get("decorations") if isinstance(pos.get("decorations"), dict) else {}
-        varianten = [v for v in pos.get("variants") or [] if isinstance(v, dict)]
-        mit_vk = {_material_schluessel(v) for v in varianten
+        varianten = angebotene_zeilen(pos)
+        mit_vk = {material_schluessel(v) for v in varianten
                   if (_zahl(v.get("selected_vk_per_1000")) or 0) > 0}
         haupt = self._material_text(pos, translations)
         if haupt or deko.get("material"):
@@ -1753,14 +1894,14 @@ class PDFService:
                 haupt or "–", [self._material_text(a, translations) for a in alternativen],
                 sprache), []
 
-        schluessel = _material_schluessel(pos)
+        schluessel = material_schluessel(pos)
         zeilen = [haupt or "–"]
         bepreist = [(self._material_text(pos, translations, mit_optik=False), schluessel,
                      schluessel in mit_vk)]
         gezeigt = {schluessel}
         als_text = []
         for alternative in alternativen:
-            k = _material_schluessel(alternative)
+            k = material_schluessel(alternative)
             text = self._material_text(alternative, translations)
             if k in mit_vk and k not in gezeigt:
                 zeilen.append(text or "–")
@@ -1771,7 +1912,7 @@ class PDFService:
                 als_text.append(text)
         # Bepreiste Materialien, die nur noch in den Varianten stehen.
         for variante in varianten:
-            k = _material_schluessel(variante)
+            k = material_schluessel(variante)
             if k in mit_vk and k not in gezeigt:
                 text = self._material_text(variante, translations)
                 zeilen.append(text or "–")
@@ -1784,9 +1925,12 @@ class PDFService:
         (CLAUDE.md 5.5i). ``label`` ist die Einzelkombination der Position und
         Menge (`transport_kombinationen.einzel_label_der_menge`).
 
+        * geht das ganze Angebot frei Haus (``u["angebot_frei"]``, dieselbe
+          Regel wie Liefertext und berechnete Fracht): "frei Haus" - in jeder
+          Zelle, auch ohne Kombination;
         * Kombination fehlt oder ist nicht fuers Angebot gewaehlt
           (``selected_for_quote``): "–";
-        * Warenwert ab der Frei-Haus-Grenze: "frei Haus";
+        * Warenwert dieser einen Kombination ab der Frei-Haus-Grenze: "frei Haus";
         * gewaehlter Anbieter (``combo_selections[label].finalPrice``):
           "Name: Betrag", mit "n Paletten" davor bei einem Paletten-Aufschlag;
         * sonst Paketdienste wie im Dialog (`TransportResultCard`): bis zum
@@ -1799,6 +1943,9 @@ class PDFService:
         tolerant gelesen.
         """
         t, sprache, tcd, paket = u["t"], u["sprache"], u["tcd"], u["paket"]
+        if u.get("angebot_frei"):
+            # Sagt der Liefertext „Frei“, sagt es jede Zelle (seit 2026-11-26).
+            return f'<span class="frei">{t["frei"]}</span>'
         kombis = tcd.get("combinations") if isinstance(tcd.get("combinations"), list) else []
         stelle = next((i for i, k in enumerate(kombis)
                        if isinstance(k, dict) and k.get("label") == label), None)
@@ -1809,7 +1956,7 @@ class PDFService:
                 g for g in gewaehlt if isinstance(g, int) and not isinstance(g, bool)}:
             return "–"
         kombi = kombis[stelle]
-        if _preis(kombi.get("wert_eur")) >= u["schwelle"]:
+        if frei_haus(kombi.get("wert_eur"), u["schwelle"]):
             return f'<span class="frei">{t["frei"]}</span>'
 
         auswahl = (tcd.get("combo_selections") or {}).get(label) \
@@ -2153,8 +2300,15 @@ class PDFService:
             menge = effective_quantity(pos)
             # Preis je 1.000 wie Angebot und Rechnung (seit 2026-09-28): die
             # freigegebene Variante vor dem VK, nie EK oder `unit_price` (5.6b).
-            preis_je_1000 = approved_price_per_1000(pos)
-            total_price = _zahl(pos.get('total_price')) or 0.0
+            # Der Betrag kommt seit 2026-11-25 aus **derselben** Quelle
+            # (`invoice_position_price`), nicht aus dem gespeicherten
+            # `total_price`: ein Angebot aus der Einkaufsanfrage trug dort
+            # Menge x EK, und das PDF nannte bei 120 €/1000 einen Betrag zum
+            # Einkaufspreis und einen zu kleinen Gesamtbetrag. Eine abgewaehlte
+            # Position zaehlt wie in `calculate_item_total` nicht.
+            preis_je_1000, total_price = invoice_position_price(pos)
+            if pos.get("approved") is False:
+                total_price = 0.0
             net_total += total_price
             cliche_val, cliche_factor = self._cliche_for(pos)
 
@@ -2209,7 +2363,7 @@ class PDFService:
         # wie auf dem Lieferschein, ohne Artikelnummer; der Spediteur darunter.
         parcel_shipping = (business_rules or {}).get("parcel_shipping") or {}
         free_threshold = parcel_shipping.get("free_shipping_threshold", 900)
-        fracht = frachtbetrag(confirmation, free_threshold)
+        fracht = frachtbetrag(confirmation, free_threshold, bestaetigt=True)
         if fracht > 0:
             net_total += fracht
             pos_counter += 1
@@ -2391,9 +2545,9 @@ class PDFService:
         artnr = ""
         if position:
             teile = []
-            breite, laenge = position.get("width"), position.get("length")
-            if breite or laenge:
-                teile.append(f"{esc(masszahl(breite)) or '-'} x {esc(masszahl(laenge)) or '-'} mm")
+            format_text = masse_text(position.get("width"), position.get("length"))
+            if format_text:
+                teile.append(esc(format_text))
             teile.extend(self._build_extra_dims(position))
             masse = " | ".join(teile)
             if masse:

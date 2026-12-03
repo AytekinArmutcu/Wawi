@@ -47,9 +47,11 @@ class Supplier(BaseModel):
     supplier_address: Optional[Address] = None
     
     # E-Mail-Adressen
-    email_inquiries: Optional[EmailStr] = None
-    email_orders: Optional[EmailStr] = None
-    email_print_data: Optional[EmailStr] = None
+    #: Lesemodell: ohne Pruefung, wie beim Kunden (seit 2026-11-24,
+    #: CLAUDE.md 5.10). Geprueft wird am Eingang (`SupplierCreate`).
+    email_inquiries: Optional[str] = None
+    email_orders: Optional[str] = None
+    email_print_data: Optional[str] = None
     
     # Ansprechpartner
     contacts: List[ContactPerson] = []

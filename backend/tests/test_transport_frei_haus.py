@@ -125,6 +125,10 @@ class TestPDFService:
     def test_pdf_service_frei_haus_logic(self):
         """Ab der Freigrenze zeigt das Angebot bei der Staffel "frei Haus".
 
+        Seit 2026-11-26 gilt das nur, solange der Liefertext „Unfrei“ sagt:
+        sonst steht „frei Haus“ in jeder Zelle (test_fracht_nach_summe). Die
+        kleinste Staffel liegt deshalb unter der Grenze (vorher umgekehrt).
+
         Frueher eine Suche nach dem festen Text im Quelltext, dann die
         Transporttabelle; seit 2026-10-21 stehen die Versandkosten je
         Stueckzahl im Positionsblock (CLAUDE.md 5.5i), deshalb dort gerendert.
@@ -139,13 +143,13 @@ class TestPDFService:
                "staffed_prices": [{"quantity": 1000}, {"quantity": 2000}]}
         quote = {"items": [pos], "transport_calculation_data": {
             "country": "de", "results": [],
-            "combinations": [{"label": "Pos. 1 – Beutel (1.000 Stk)", "wert_eur": 900},
-                             {"label": "Pos. 1 – Beutel (2.000 Stk)", "wert_eur": 899.99}],
+            "combinations": [{"label": "Pos. 1 – Beutel (1.000 Stk)", "wert_eur": 899.99},
+                             {"label": "Pos. 1 – Beutel (2.000 Stk)", "wert_eur": 900}],
         }}
         regeln = {"parcel_shipping": {"free_shipping_threshold": 900}}
         html = PDFService().generate_sales_quote_html(quote, {}, business_rules=regeln)
         versand = html.split("Versandkosten:")[1].split("</tr>")[0]
-        ueber, unter = versand.split('<td class="v">')[1:3]
+        unter, ueber = versand.split('<td class="v">')[1:3]
         assert "frei Haus" in ueber
         assert "frei Haus" not in unter and "auf Anfrage" in unter
 

@@ -20,6 +20,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import nach_409_direkt
+
 BASE_URL = os.environ.get('REACT_APP_BACKEND_URL', '').rstrip('/')
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -67,7 +69,7 @@ def cleanup(session):
     yield created
     for path, obj_id in reversed(created):
         try:
-            session.delete(f"{BASE_URL}/api/{path}/{obj_id}", timeout=TIMEOUT)
+            nach_409_direkt(session.delete(f"{BASE_URL}/api/{path}/{obj_id}", timeout=TIMEOUT), f"/api/{path}/{obj_id}")
         except requests.RequestException:
             pass
 

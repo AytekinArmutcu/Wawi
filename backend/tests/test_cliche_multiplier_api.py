@@ -12,6 +12,8 @@ import uuid
 import pytest
 import requests
 
+from _testdaten import nach_409_direkt
+
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
 
@@ -107,7 +109,7 @@ def documents(session):
     finally:
         for path, key in (("purchase-orders", "order_id"), ("sales-quotes", "quote_id")):
             if created.get(key):
-                session.delete(f"{BASE_URL}/api/{path}/{created[key]}", timeout=TIMEOUT)
+                nach_409_direkt(session.delete(f"{BASE_URL}/api/{path}/{created[key]}", timeout=TIMEOUT), f"/api/{path}/{created[key]}")
         if created.get("supplier"):
             session.delete(f"{BASE_URL}/api/suppliers/{created['supplier']['id']}", timeout=TIMEOUT)
         if created.get("customer"):

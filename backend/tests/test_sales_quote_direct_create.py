@@ -17,7 +17,7 @@ import uuid
 import pytest
 import requests
 
-from _testdaten import Testdaten, sitzung
+from _testdaten import Testdaten, sitzung, api_oder_direkt
 
 BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
 assert BASE_URL, "REACT_APP_BACKEND_URL missing"
@@ -66,7 +66,7 @@ def article(session):
     assert r.status_code == 200, r.text
     created = r.json()["article"]
     yield created
-    session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT)
+    api_oder_direkt(session.delete(f"{BASE_URL}/api/articles/{created['id']}", timeout=TIMEOUT), "articles", created['id'])
 
 
 @pytest.fixture

@@ -1,10 +1,15 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { hatLaenge } from '../shared/articleFields';
 import { X, Plus, Trash2, Info } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import DynamicFormRenderer from '../shared/DynamicFormRenderer';
 import { useToast } from '../../hooks/use-toast';
 import { ladefehler } from '../../utils/ladefehler';
+import { waehlbareProdukte } from '../../utils/produktAuswahl';
+import { kundenName, waehlbareKunden } from '../../utils/kundenAuswahl';
+import { useKundenAuswahl } from '../shared/useKundenAuswahl';
+import { useProduktAuswahl } from '../shared/useProduktAuswahl';
 
 /**
  * QuickPurchaseOrderModal – Schnellanlage einer Bestellung direkt aus dem
@@ -40,9 +45,12 @@ const emptyPosition = () => ({
 const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
   const { toast } = useToast();
 
-  const [customers, setCustomers] = useState([]);
+  // Schlanke, vollständige Kundenauswahl, geladen beim Öffnen (seit 2026-11-24).
+  const { kunden: customers } = useKundenAuswahl(apiClient, toast, { aktiv: show });
   const [suppliers, setSuppliers] = useState([]);
-  const [articles, setArticles] = useState([]);
+  // Schlanke Produktauswahl, geladen beim Öffnen (seit 2026-11-24, §5.10);
+  // die Artikel eines gewählten Produkts kommen über `mitArtikeln`.
+  const { produkte: articles, mitArtikeln, laedtArtikel } = useProduktAuswahl(apiClient, toast, { aktiv: show });
   const [templates, setTemplates] = useState([]);
   const [productSettings, setProductSettings] = useState(null);
 
@@ -61,17 +69,13 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
     if (!show) return undefined;
     let cancelled = false;
     Promise.all([
-      apiClient.get('/customers'),
       apiClient.get('/suppliers'),
-      apiClient.get('/articles'),
       apiClient.get('/product-templates').catch(ladefehler(toast, 'Produkt-Templates', { data: [] })),
       apiClient.get('/product-settings').catch(ladefehler(toast, 'Produkteinstellungen', { data: null })),
-    ]).then(([cR, sR, aR, tR, psR]) => {
+    ]).then(([sR, tR, psR]) => {
       if (cancelled) return;
-      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.customers || d?.suppliers || d?.articles || []);
-      setCustomers(ext(cR.data));
+      const ext = (d) => (Array.isArray(d) ? d : d?.items || d?.suppliers || []);
       setSuppliers(ext(sR.data));
-      setArticles(ext(aR.data));
       setTemplates(Array.isArray(tR.data) ? tR.data : tR.data?.items || []);
       setProductSettings(psR.data || null);
     }).catch(() => {
@@ -114,6 +118,7 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
       template_values: {},
     };
     updatePos(idx, patch);
+    if (articleId) mitArtikeln(articleId);
   };
 
   const onSelectVariant = (idx, variant) => {
@@ -184,9 +189,9 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
 
   if (!show) return null;
 
-  const customerOpts = customers.filter((c) => c.is_active !== false);
+  const customerOpts = waehlbareKunden(customers, customerId);
   const supplierOpts = suppliers.filter((s) => s.is_active !== false);
-  const customerLabel = (c) => c.company || [c.first_name, c.last_name].filter(Boolean).join(' ') || c.name || c.id;
+  const customerLabel = (c) => kundenName(c) || c.customer_number || c.id;
   const supplierLabel = (s) => s.company || s.name || [s.first_name, s.last_name].filter(Boolean).join(' ') || s.id;
 
   return (
@@ -273,7 +278,8 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                     <label className="form-label text-xs">Produkt *</label>
                     <select className="form-input" value={pos.article_id} onChange={(e) => onArticleChange(idx, e.target.value)} data-testid={`quick-po-article-${idx}`}>
                       <option value="">Bitte wählen…</option>
-                      {articles.map((a) => (
+                      {/* Stillgelegte Produkte stehen nicht zur Wahl, das gewählte bleibt (CLAUDE.md §5.1a). */}
+                      {waehlbareProdukte(articles, pos.article_id).map((a) => (
                         <option key={a.id} value={a.id}>{a.name}</option>
                       ))}
                     </select>
@@ -286,6 +292,9 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                       else updatePos(idx, { variant_id: '', variant_number: '' });
                     }} data-testid={`quick-po-variant-${idx}`}>
                       <option value="">– neu –</option>
+                      {laedtArtikel(pos.article_id) && !Array.isArray(article?.variants) && (
+                        <option value="" disabled>Artikel werden geladen…</option>
+                      )}
                       {variants.map((v) => (
                         <option key={v.id} value={v.id}>{v.article_number_7 || v.name}</option>
                       ))}
@@ -313,10 +322,13 @@ const QuickPurchaseOrderModal = ({ show, onClose, onCreated, apiClient }) => {
                     <label className="form-label text-xs">Breite (mm)</label>
                     <Input type="number" value={pos.width} onChange={(e) => updatePos(idx, { width: e.target.value })} />
                   </div>
-                  <div>
-                    <label className="form-label text-xs">Länge (mm)</label>
-                    <Input type="number" value={pos.length} onChange={(e) => updatePos(idx, { length: e.target.value })} />
-                  </div>
+                  {/* Meterware ohne Länge blendet das Feld aus, ein Wert hält es. */}
+                  {hatLaenge(article, pos) && (
+                    <div>
+                      <label className="form-label text-xs">Länge (mm)</label>
+                      <Input type="number" value={pos.length} onChange={(e) => updatePos(idx, { length: e.target.value })} />
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-3">

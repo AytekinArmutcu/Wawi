@@ -11,11 +11,12 @@
  * wird jetzt über Produkt-Templates (Form Builder) erfasst.
  */
 import React from 'react';
-import { Plus, Trash2, X, Info } from 'lucide-react';
+import { Plus, X, Info } from 'lucide-react';
 import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { describeWeightCalculation } from './InquiryFormHelpers';
-import { zusatzmasse } from '../../shared/articleFields';
+import { hatLaenge, zusatzmasse } from '../../shared/articleFields';
+import VerbundMaterialien from '../../shared/VerbundMaterialien';
 
 export const PositionSpecifications = ({
   article, position, productSettings, weightRules, onUpdate, onDuplicateForDimensions, groupPositions
@@ -141,56 +142,13 @@ export const PositionSpecifications = ({
         </div>
       )}
 
-      {/* Verbundmaterialien */}
+      {/* Verbundmaterialien (gemeinsam mit der Direktanlage der Einkaufsanfrage) */}
       {article.has_material && (
-        <div className="mb-4">
-          <div className="flex justify-between items-center mb-2">
-            <h5 className="text-sm font-medium text-gray-700">Verbundmaterialien</h5>
-            {(position.compound_materials || []).length < 3 && (
-              <Button type="button" size="sm" variant="outline" onClick={() => {
-                const cm = [...(position.compound_materials || []), { material: '', thickness: '' }];
-                onUpdate('compound_materials', cm);
-              }}>
-                <Plus className="h-3 w-3 mr-1" />Verbund hinzufügen
-              </Button>
-            )}
-          </div>
-          {(position.compound_materials || []).length > 0 ? (
-            <div className="space-y-2">
-              {position.compound_materials.map((cm, cmIdx) => (
-                <div key={cmIdx} className="grid grid-cols-3 gap-3 items-end bg-gray-50 rounded p-2">
-                  <div>
-                    <label className="form-label text-xs">Material {cmIdx + 2}</label>
-                    <select className="form-input text-sm" value={cm.material || ''} onChange={(e) => {
-                      const updated = [...position.compound_materials];
-                      updated[cmIdx] = { ...cm, material: e.target.value };
-                      onUpdate('compound_materials', updated);
-                    }}>
-                      <option value="">Bitte wählen</option>
-                      {materialTypes.map((m) => (<option key={m.value} value={m.value}>{m.label}</option>))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="form-label text-xs">Stärke (µ)</label>
-                    <Input type="number" step="0.1" className="text-sm" value={cm.thickness || ''} onChange={(e) => {
-                      const updated = [...position.compound_materials];
-                      updated[cmIdx] = { ...cm, thickness: e.target.value };
-                      onUpdate('compound_materials', updated);
-                    }} />
-                  </div>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => {
-                    const updated = position.compound_materials.filter((_, i) => i !== cmIdx);
-                    onUpdate('compound_materials', updated);
-                  }}>
-                    <Trash2 className="h-3 w-3 text-red-500" />
-                  </Button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-gray-400">Kein Verbundmaterial – nur Hauptmaterial</p>
-          )}
-        </div>
+        <VerbundMaterialien
+          value={position.compound_materials}
+          materialTypes={materialTypes}
+          onChange={(cm) => onUpdate('compound_materials', cm)}
+        />
       )}
 
       {/* Maße & Gewicht */}
@@ -213,10 +171,14 @@ export const PositionSpecifications = ({
             <label className="form-label text-xs">Breite (mm)</label>
             <Input type="number" step="0.1" value={position.width || ''} onChange={(e) => onUpdate('width', e.target.value)} />
           </div>
-          <div>
-            <label className="form-label text-xs">Länge (mm)</label>
-            <Input type="number" step="0.1" value={position.length || ''} onChange={(e) => onUpdate('length', e.target.value)} />
-          </div>
+          {/* Meterware ohne Länge (has_length: false) blendet das Feld aus; eine
+              schon eingetragene Länge bleibt sichtbar (`hatLaenge`). */}
+          {hatLaenge(article, position) && (
+            <div>
+              <label className="form-label text-xs">Länge (mm)</label>
+              <Input type="number" step="0.1" value={position.length || ''} onChange={(e) => onUpdate('length', e.target.value)} />
+            </div>
+          )}
           <div>
             <label className="form-label text-xs flex items-center gap-1">
               <span>Gewicht/1000 {weightRules ? '(auto)' : '(kg)'}</span>

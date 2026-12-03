@@ -34,13 +34,84 @@ Datum, dann Problem, Fix, betroffene Dateien, Verifikation.
 
 ---
 
+## Dezember 2026
+
+Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
+
+- Status: eine Pille je Beleg – 2026-12-01
+- Zwei Scrollbalken bei langen Produkt-Templates – 2026-12-01
+- Suchlisten der Anfrage: nur eine offen – 2026-12-01
+- Eigenes Postfach: Versand per SMTP – 2026-12-01
+- Mail-Signaturen pflegbar – 2026-12-02
+- Signaturen: eigenes HTML – 2026-12-02
+- Ordner: mehrere Belege verschieben, Regel nach Status/Vorgang, ausblenden – 2026-12-02
+- Seitenleiste auf schmalen Bildschirmen als Overlay – 2026-12-02
+- Seiten auf schmalen Bildschirmen: Kopf, Reiter und Tabellen – 2026-12-03
+- Kürzel-Kreis unsichtbar: App.css überschrieb Tailwind-Farbvariablen – 2026-12-03
+- Dialoge auf schmalen Bildschirmen – 2026-12-03
+- Overlays der Dialoge beginnen nicht mehr 24 px zu tief – 2026-12-03
+
 ## November 2026
 
 Datei: [`memory/prd/2026-11.md`](prd/2026-11.md)
 
-- Demodaten: vorführbarer Bestand über Skript und DB-Reset – 2026-11-10
-
----
+- Rechnungen: Daten als Datum, Kundenname an Storno und Schlussrechnung, Schlussrechnung mit Fracht, Klischee und Belegkopf – 2026-11-10
+- Klischee in der Bestellung: Einkauf statt Kundenbetrag, Hinweis „Klischee EK prüfen“ – 2026-11-11
+- Ersteller-Filter gemerkt für alle fünf Belegübersichten, Laufzettel-Knopf der Pickliste über den Logistik-Router – 2026-11-11
+- Kunden-Artikelnummer je Kunde und Artikel gemerkt – 2026-11-11
+- Angebot: der Artikel folgt der geänderten Spezifikation – 2026-11-12
+- Bestellung und Einkaufsanfrage: der Artikel folgt der Spezifikation, Sperre bei Ware, Prüfskript – 2026-11-12
+- Löschen abgesichert: AB nur ohne Folgebelege, Artikel und Produkt nur ohne Verweise, Produkt stilllegen – 2026-11-12
+- Sicherung: Prüfsummen, Einstellungen, Meldung bei Fehlern, leerer Server – 2026-11-24
+- Sicherung: Kopie nach Google Drive – 2026-11-24
+- Kundenliste: E-Mail-Prüfung nur beim Speichern, Index auf `id`, Lager-Kunde gezielt, Datum der Interessenten, Lieferantenliste mit Kappung – 2026-11-24
+- Kundenauswahl: schlanke, vollständige Liste, Kundennamen vom Server – 2026-11-24
+- Kundenliste seitenweise: Tabelle, 50 je Seite, Suche und Namenssortierung am Server – 2026-11-24
+- Produktauswahl und Artikelsuche ohne alle Artikel, Indizes auf Artikel-ID und -Nummer, neuer Artikel angehängt statt überschrieben – 2026-11-24
+- Produktauswahl im Frontend: schlanke Liste, Artikel nur für das gewählte Produkt, Artikelsuche am Server – 2026-11-25
+- Produktliste seitenweise: Tabelle, 50 je Seite, Suche am Server, Prüfskript für Produktgrößen – 2026-11-25
+- Produkt speichern ohne Artikel, Artikel über die ID löschen – 2026-11-25
+- Vertreter-Kürzel aus einer Funktion, Verkaufsanfragen zeigen „TOA“ statt „AE“ – 2026-11-25
+- Interne Notizen an Verkaufs- und Einkaufsanfrage; Bestellung speichert interne Notizen; KW-Verschiebung nicht mehr auf dem Bestell-PDF – 2026-11-25
+- Laufzettel „Betreuer“ mit demselben Kürzel wie die Spalte „Vertreter“ – 2026-11-25
+- Mail der Einkaufsanfrage nennt die Verbundmaterialien – 2026-11-25
+- Mail der Einkaufsanfrage: gemeinsame Zeilen einer Gruppe „Weitere Maße“ nur, wenn sie für alle gelten – 2026-11-25
+- Einkaufsanfrage: Verbundmaterialien eingeben – 2026-11-25
+- Mail der Einkaufsanfrage zeigt dem Lieferanten nie den Verkaufspreis; Bestellposition ohne EK nicht mit VK-Betrag – 2026-11-25
+- Bestellimport in die Verkaufsanfrage: RPT-Preis nur aus dem Einkaufspreis – 2026-11-25
+- Prüfskript für Bestellbeträge: `pruefe_bestellbetraege` – 2026-11-25
+- Der Preis der letzten Bestellung wird nie zum Verkaufspreis – 2026-11-25
+- Prüfskript: Angebote zum Einkaufspreis – `pruefe_ek_als_vk` – 2026-11-25
+- Einkaufsanfrage → Angebot: Verkaufspreis statt Einkaufspreis, Sperre ohne VK, AB-PDF-Betrag – 2026-11-25
+- Prüfskript: Angebote aus der Einkaufsanfrage zum Einkaufspreis – `pruefe_ea_angebote` – 2026-11-25
+- Kein Angebot ohne Verkaufspreis – für jedes Angebot; Einkaufsanfrage springt ins neue Angebot – 2026-11-26
+- Lagerware ohne Preis gesperrt wie jede Position; Verkaufsanfrage nach dem Bearbeiten auf die Anfrage – 2026-11-26
+- Einkaufsanfrage: geänderter „Letzter Einkaufspreis“ bleibt und gilt für Mail und Bestellung – 2026-11-26
+- Angebots-PDF: Liefertext frei oder unfrei nach den angebotenen Mengen – 2026-11-26
+- Kundenreferenz an Verkaufsanfrage und Angebot; Interessent mit Anschrift – 2026-11-26
+- Verkäufer am Angebot und an der AB (nicht mehr der Anleger) – 2026-11-26
+- Angebots-PDF: Liefertext nach der Summe des Angebots – 2026-11-26
+- Kundenreferenz auf Rechnung und Lieferschein ohne Laufzettel; Ansprechpartner in der Schnellanlage – 2026-11-26
+- Absender der Mails: der versendende Mitarbeiter – 2026-11-26
+- Fracht nach dem Warenwert des Auftrags: eine Regel für Angebot, AB und Rechnung – 2026-11-26
+- Schlanke Mitarbeiterliste für alle Angemeldeten (`GET /users/lookup`) – 2026-11-26
+- Laufzettel: „Betreuer“ ist der Verkäufer des Angebots – 2026-11-26
+- Fracht nur auf der ersten Rechnung eines Auftrags – 2026-11-26
+- Eine Auftragsbestätigung je Angebot – 2026-11-26
+- Sammelbestellung: jede Position bekommt ihren Kunden – 2026-11-26
+- Mehrfachauswahl: Klick auf den Text schaltet die eigene Position – 2026-11-26
+- Meterware: Breite ohne Länge – 2026-11-26
+- Alternativen in der Zeile der Hauptauswahl – 2026-11-27
+- Freigabe einer Alternative: eine Regel für die Preiszeile – 2026-11-27
+- Kalkulationsdialog: Kalkulationswerte getrennt von der Preiszeile – 2026-11-27
+- Verkaufsanfrage: Kopfblock fünfspaltig mit Kundenreferenz – 2026-11-27
+- Preis je Kombination: Material × Druck × Menge – 2026-11-27
+- Preise: Preisbasis in der Überschrift, Schließen-Knopf der Kalkulation – 2026-11-27
+- Firmenlogo und Firmenname in der App, Favicon – 2026-11-27
+- Angebot: Kopfblock in einer Reihe mit Verkäufer und Kundenreferenz – 2026-11-27
+- Notizvorlagen-Dialog: Schließen-Knopf rechts oben – 2026-11-27
+- Schmücken in der Akzentfarbe – 2026-11-30
+- Farbige Ränder: alte Randregeln aus App.css entfernt – 2026-11-30
 
 ## Oktober 2026
 

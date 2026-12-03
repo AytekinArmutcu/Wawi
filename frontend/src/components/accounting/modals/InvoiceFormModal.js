@@ -1,6 +1,7 @@
 import React from 'react';
 import { Plus, Trash2, FileText } from 'lucide-react';
-import { waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { kundenName, ladeKunde, waehlbareKunden } from '../../../utils/kundenAuswahl';
+import { ladefehler } from '../../../utils/ladefehler';
 
 const EMPTY_ITEM = {
   article_id: '', article_name: '', article_number: '', description: '',
@@ -36,7 +37,21 @@ const calculateInvoiceTotal = (items) => {
   return { netTotal, taxTotal, grossTotal: netTotal + taxTotal };
 };
 
-const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onClose, customers }) => {
+// `customers` ist die schlanke Kundenauswahl (`GET /customers/lookup`, seit
+// 2026-11-24). USt-ID und Steuernummer stehen dort nicht; sie kommen aus dem
+// vollen Satz des gewählten Kunden (`ladeKunde`).
+const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onClose, customers, apiClient, toast }) => {
+  const kundeGewaehlt = async (customerId) => {
+    setFormData((vorher) => ({ ...vorher, customer_id: customerId }));
+    const kunde = await ladeKunde(apiClient, customerId)
+      .catch(ladefehler(toast, 'Kunde', null));
+    if (!kunde) return;
+    // Nur, solange der Kunde noch gewählt ist – ein schneller zweiter Wechsel
+    // soll nicht die USt-ID des ersten bekommen.
+    setFormData((vorher) => (vorher.customer_id !== customerId ? vorher
+      : { ...vorher, customer_vat_id: kunde.vat_id || kunde.tax_number || '' }));
+  };
+
   const addItem = () => setFormData({ ...formData, items: [...formData.items, { ...EMPTY_ITEM }] });
   const removeItem = (idx) => { if (formData.items.length > 1) setFormData({ ...formData, items: formData.items.filter((_, i) => i !== idx) }); };
   const updateItem = (index, field, value) => {
@@ -64,18 +79,13 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
         <form onSubmit={onSubmit}>
           <div className="modal-body space-y-4">
             {/* Kunde + Zahlungsbedingungen */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 max-md:grid-cols-1 gap-4">
               <div className="form-group">
                 <label className="form-label">Kunde *</label>
                 <select className="form-input" value={formData.customer_id} required
-                  onChange={(e) => {
-                    const newData = { ...formData, customer_id: e.target.value };
-                    const cust = customers.find(c => c.id === e.target.value);
-                    if (cust) newData.customer_vat_id = cust.vat_id || cust.tax_number || '';
-                    setFormData(newData);
-                  }}>
+                  onChange={(e) => kundeGewaehlt(e.target.value)}>
                   <option value="">Auswählen...</option>
-                  {waehlbareKunden(customers, formData.customer_id).map(c => <option key={c.id} value={c.id}>{c.company_name || `${c.first_name} ${c.last_name}`}</option>)}
+                  {waehlbareKunden(customers, formData.customer_id).map(c => <option key={c.id} value={c.id}>{kundenName(c)}</option>)}
                 </select>
               </div>
               <div className="form-group">
@@ -87,7 +97,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
             </div>
 
             {/* Metadaten */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-3 max-md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <div className="form-group"><label className="form-label text-xs">Lieferschein-Nr.</label><input type="text" className="form-input" value={formData.delivery_note_number} onChange={(e) => setFormData({ ...formData, delivery_note_number: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label text-xs">Referenz</label><input type="text" className="form-input" value={formData.internal_reference} onChange={(e) => setFormData({ ...formData, internal_reference: e.target.value })} /></div>
@@ -109,7 +119,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
             </div>
 
             {/* Lieferadresse */}
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-4 max-md:grid-cols-2 gap-3">
               <div className="form-group"><label className="form-label text-xs">Lieferung an (Name)</label><input type="text" className="form-input" value={formData.delivery_address_name} onChange={(e) => setFormData({ ...formData, delivery_address_name: e.target.value })} /></div>
               <div className="form-group"><label className="form-label text-xs">Straße</label><input type="text" className="form-input" value={formData.delivery_address_street} onChange={(e) => setFormData({ ...formData, delivery_address_street: e.target.value })} /></div>
               <div className="form-group"><label className="form-label text-xs">PLZ / Ort</label><input type="text" className="form-input" value={formData.delivery_address_city} onChange={(e) => setFormData({ ...formData, delivery_address_city: e.target.value })} /></div>
@@ -153,7 +163,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                         <div><label className="text-xs text-gray-500">Art.-Nr.</label><input type="text" className="form-input text-sm" value={item.article_number} onChange={(e) => updateItem(index, 'article_number', e.target.value)} data-testid={`item-article-number-${index}`} /></div>
                         <div className="col-span-2"><label className="text-xs text-gray-500">Artikelbezeichnung</label><input type="text" className="form-input text-sm" value={item.article_name} onChange={(e) => updateItem(index, 'article_name', e.target.value)} required data-testid={`item-article-name-${index}`} /></div>
                       </div>
-                      <div className="grid grid-cols-5 gap-2 mb-2">
+                      <div className="grid grid-cols-5 max-md:grid-cols-2 gap-2 mb-2">
                         <div><label className="text-xs text-gray-500">Menge (Stk.)</label><input type="number" className="form-input text-sm" step="1" value={item.quantity} onChange={(e) => updateItem(index, 'quantity', parseFloat(e.target.value) || 0)} required /></div>
                         <div><label className="text-xs text-gray-500">Preis/1.000</label><input type="number" className="form-input text-sm" step="0.01" value={item.price_per_1000} onChange={(e) => updateItem(index, 'price_per_1000', parseFloat(e.target.value) || 0)} required /></div>
                         <div><label className="text-xs text-gray-500">Gesamtpreis</label><input type="number" className="form-input text-sm bg-gray-50" step="0.01" value={item.total_price} onChange={(e) => updateItem(index, 'total_price', parseFloat(e.target.value) || 0)} /></div>
@@ -162,7 +172,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                             <option value="0">0%</option><option value="7">7%</option><option value="19">19%</option>
                           </select>
                         </div>
-                        <div className="flex items-end justify-end"><span className="text-sm font-bold" style={{ color: '#86154B' }}>Brutto: {totals.grossAmount.toFixed(2)} EUR</span></div>
+                        <div className="flex items-end justify-end max-md:col-span-2"><span className="text-sm font-bold" style={{ color: '#86154B' }}>Brutto: {totals.grossAmount.toFixed(2)} EUR</span></div>
                       </div>
                       <div className="form-group">
                         <label className="text-xs text-gray-500">Artikelbeschreibung</label>
@@ -195,6 +205,17 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                   />
                 </div>
               </div>
+              {/* Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md
+                  §5.6b): die Vorbelegung schlägt dann 0 vor und nennt die
+                  Rechnung, damit niemand sie für vergessen hält. */}
+              {formData.fracht_bereits_berechnet && (
+                <p className="mt-1 text-xs text-amber-700" data-testid="invoice-fracht-bereits-berechnet">
+                  Fracht wurde bereits auf {formData.fracht_bereits_berechnet.invoice_number || 'einer anderen Rechnung'} berechnet
+                  {formData.fracht_bereits_berechnet.betrag != null
+                    ? ` (${Number(formData.fracht_bereits_berechnet.betrag).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €)`
+                    : ''}.
+                </p>
+              )}
 
               <div className="mt-4 p-4 bg-gray-50 rounded-md">
                 {(() => { const t = calculateInvoiceTotal(formData.items); return (

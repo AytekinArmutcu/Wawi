@@ -45,6 +45,7 @@ QUOTE_GESPERRT = GEMEINSAM_GESPERRT | {
     "copied_from_quote_id", "copied_from_quote_number", "vorherige_bestellungen",
     "merged_into", "merged_from", "status_vor_zusammenfuehrung",
     "approved", "approved_by", "approved_at",
+    "seller_name",            # beim Lesen ergaenzt, nie gespeichert
 }
 
 CONFIRMATION_GESPERRT = GEMEINSAM_GESPERRT | {
@@ -53,6 +54,9 @@ CONFIRMATION_GESPERRT = GEMEINSAM_GESPERRT | {
     "sales_quote_id", "quote_number",
     "audit_log",              # schreibt der Endpunkt selbst
     "vorkasse_paid", "vorkasse_paid_date",
+    # Der Verkaeufer der AB folgt dem Angebot und wird hier nicht geaendert
+    # (2026-11-26, CLAUDE.md 5.11); der Name ist ohnehin nur Anzeige.
+    "seller_id", "seller_name",
 }
 
 #: Bei der Rechnung ist die Liste am laengsten, weil fast jeder Zustand einen
@@ -164,7 +168,8 @@ def ohne_wareneingang(position: Mapping[str, Any]) -> dict:
     return {k: v for k, v in position.items() if k not in WARENEINGANG_FELDER}
 
 
-def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model) -> list:
+def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], model,
+                         zuordnung: list | None = None) -> list:
     """Positionen aus dem Rumpf, ergaenzt um die Felder, die das Modell nicht kennt.
 
     **Warum (AUDIT.md #61).** ``PurchaseOrderUpdate.items`` ist als
@@ -198,6 +203,12 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
 
     Felder, die das Modell **kennt**, bleiben unberuehrt: dort gilt, was der
     Client schickt.
+
+    ``zuordnung`` (eine Liste, optional): bekommt je Ergebnis-Position die
+    gespeicherte, der sie zugeordnet wurde, sonst ``None`` - in derselben
+    Reihenfolge. Damit vergleicht der Aufrufer mit genau der Position, deren
+    Felder hier bewahrt wurden (`PUT /purchase-orders`: hat sich die
+    Spezifikation geaendert, CLAUDE.md 5.5d).
     """
     bekannt = set(model.model_fields)
     alt_liste = [a for a in (alt or []) if isinstance(a, Mapping)]
@@ -242,6 +253,8 @@ def bewahre_serverfelder(neu: Iterable[Any], alt: Iterable[Mapping[str, Any]], m
                 if feld not in bekannt and feld != "_id":
                     daten[feld] = wert
         ergebnis.append(daten)
+        if zuordnung is not None:
+            zuordnung.append(vorher)
     return ergebnis
 
 
@@ -335,6 +348,49 @@ def kunden_artikelnummern_pruefen(items) -> None:
         except ValueError as fehler:
             raise HTTPException(status_code=422, detail=[
                 {"loc": ["items", nr, "customer_article_number"], "msg": str(fehler)}])
+
+
+def angebotene_spezifikation_bewahren(items, bestand=None) -> None:
+    """``offered_spec`` jeder Angebotsposition festhalten, in-place
+    (Preis je Kombination, CLAUDE.md 5.1/5.4).
+
+    Die Freigabe (`ApprovalModal`) sichert die urspruengliche Hauptauswahl
+    **einmal** in ``offered_spec``, bevor sie die gewaehlte Alternative in die
+    Hauptfelder schreibt. Danach gilt die gespeicherte:
+
+    * Traegt die gespeicherte Position (gleiche ``id``) schon ein
+      ``offered_spec``, bleibt es - egal, was der Rumpf schickt, auch ``null``
+      oder gar nichts (die Detailseite schickt das ganze Angebot zurueck).
+    * Sonst wird ein mitgeschicktes ``offered_spec`` geprueft: nur ein Objekt
+      mit den sieben Spezifikationsfeldern, Werte mit den Typen der
+      Hauptfelder (`models.sales.AngeboteneSpezifikation`), sonst 422 mit dem
+      Feldpfad. Gespeichert werden die geschickten Schluessel.
+    """
+    from models.sales import AngeboteneSpezifikation
+
+    alt = {a["id"]: a.get("offered_spec") for a in (bestand or [])
+           if isinstance(a, Mapping) and a.get("id")}
+    for nr, item in enumerate(items or []):
+        if not isinstance(item, dict):
+            continue
+        gespeichert = alt.get(item.get("id"))
+        if isinstance(gespeichert, Mapping):
+            item["offered_spec"] = dict(gespeichert)
+            continue
+        wert = item.get("offered_spec")
+        if wert is None:
+            continue
+        if not isinstance(wert, Mapping):
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "offered_spec"],
+                 "msg": "offered_spec muss ein Objekt mit den Spezifikationsfeldern sein"}])
+        try:
+            item["offered_spec"] = AngeboteneSpezifikation.model_validate(dict(wert)).model_dump(
+                exclude_unset=True)
+        except ValidationError as fehler:
+            raise HTTPException(status_code=422, detail=[
+                {"loc": ["items", nr, "offered_spec", *f.get("loc", ())], "msg": f["msg"]}
+                for f in fehler.errors()[:5]]) from fehler
 
 
 def positionsnotizen_pruefen(items, bestand=None) -> None:

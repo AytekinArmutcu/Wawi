@@ -27,7 +27,7 @@ import EmployeesPage from './components/settings/EmployeesPage';
 import ProfilePage from './components/settings/ProfilePage';
 import ProductSettingsPage from './components/settings/ProductSettingsPage';
 import ProductTemplatesPage from './components/settings/ProductTemplatesPage';
-import EmailAttachmentsPage from './components/settings/EmailAttachmentsPage';
+import EmailEinstellungenPage from './components/settings/EmailEinstellungenPage';
 import BusinessRulesPage from './components/settings/BusinessRulesPage';
 import DatabaseSettingsPage from './components/settings/DatabaseSettingsPage';
 
@@ -46,8 +46,7 @@ import PurchaseOrdersPage from './components/purchase/PurchaseOrdersPage';
 import PurchaseOrderDetailPage from './components/purchase/PurchaseOrderDetailPage';
 import ProductionPlanPage from './components/purchase/ProductionPlanPage';
 
-import Sidebar from './components/Sidebar';
-import Header from './components/Header';
+import AppLayout from './components/AppLayout';
 
 // Public pages
 import LandingPage from './components/LandingPage';
@@ -60,18 +59,8 @@ import { schlankerNutzer } from './utils/sessionUser';
 // fuer die Basisadresse — und ohne den Response-Interceptor, der bei einem
 // abgelaufenen Token abmeldet.
 
-// AppLayout component for authenticated pages
-const AppLayout = ({ children, user, onLogout }) => (
-  <div className="min-h-screen bg-gray-50 flex">
-    <Sidebar user={user} onLogout={onLogout} />
-    <div className="flex-1 flex flex-col overflow-hidden">
-      <Header user={user} />
-      <main className="flex-1 overflow-x-hidden overflow-y-auto bg-gray-50 p-6">
-        {children}
-      </main>
-    </div>
-  </div>
-);
+// Der Seitenrahmen der angemeldeten Seiten steht in components/AppLayout.jsx
+// (seit 2026-12-02, dort auch das Verhalten auf schmalen Bildschirmen).
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -417,13 +406,17 @@ function App() {
                   </ProtectedRoute>
                 </AppLayout>
               } />
-              <Route path="/settings/email-attachments" element={
+              {/* Einstellungen → E-Mail: Anlagen, Signaturen und Mailserver als
+                  Reiter (?tab=anlagen|signaturen|mailserver). Die alten Adressen leiten um. */}
+              <Route path="/settings/email" element={
                 <AppLayout user={user} onLogout={handleLogout}>
                   <ProtectedRoute requiredModule="settings" user={user} hasPermission={hasPermission} canViewModule={canViewModule}>
-                    <EmailAttachmentsPage apiClient={apiClient} />
+                    <EmailEinstellungenPage apiClient={apiClient} user={user} />
                   </ProtectedRoute>
                 </AppLayout>
               } />
+              <Route path="/settings/email-attachments" element={<Navigate to="/settings/email?tab=anlagen" replace />} />
+              <Route path="/settings/mail-signatures" element={<Navigate to="/settings/email?tab=signaturen" replace />} />
               {/* Admin-only, passend zum Backend (AUDIT.md #11): Geschaeftsregeln und
                   Datenbank-Reset sind dort Admins vorbehalten. Ohne diese Zeile
                   saehe ein Mitarbeiter mit `can_view_settings` die Seite und

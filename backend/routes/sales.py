@@ -3,8 +3,8 @@ Sales Routes für das ERP-System
 Enthält: Sales Inquiries, Sales Quotes, Sales Folders, Quote Folders, Running Sheets, Order Confirmations
 """
 from fastapi import APIRouter, HTTPException, Depends, Body, Response
-from pydantic import ValidationError
-from typing import List
+from pydantic import BaseModel, Field, ValidationError
+from typing import Annotated, List, Optional
 from datetime import datetime, timezone
 import uuid
 
@@ -19,12 +19,23 @@ from models import (
     OrderConfirmation,
     DecoratedArticle, DecoratedArticleCreate
 )
+from models.sales import KUNDENREFERENZ_MAX, kundenreferenz
 from utils.mail_guard import clean_attachment, clean_recipient, clean_subject
 from .helpers.versandschutz import Versandschutz, versandschutz
+from .helpers.notizen import interne_notiz, sammelnotiz
+from .helpers import verkaeufer as verkaeuferhilfe
+from .helpers.ab_anlage import ab_aus_angebot
+from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
+                                    merke_kunden_artikelnummern,
+                                    nummern_nach_artikelwechsel)
+from .helpers.artikel_verknuepfung import (artikel_folgt_spezifikation,
+                                           auto_link_articles, ohne_produkt,
+                                           spez_geaendert)
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
     positionsnotizen_pruefen,
+    angebotene_spezifikation_bewahren,
     loeschen,
     lesbare, validiere_gegen,
     assert_keine_negativen_betraege,
@@ -34,29 +45,41 @@ from .helpers import (
     generate_inquiry_number, generate_quote_number,
     prepare_inquiry_for_mongo, ensure_item_ids, generate_customer_number,
     generate_project_number,
-    generate_variant_property_hash, find_duplicate_variant,
-    generate_variant_article_number, load_cliche_multipliers,
+    load_cliche_multipliers,
     belegfracht, load_frei_haus_schwelle,
     adopt_inline_attachments, resolve_selected_print_files,
     filter_update, assert_status_transition,
     QUOTE_GESPERRT, QUOTE_GESCHUETZTE_STATUS, CONFIRMATION_GESPERRT,
     inline_pdf, confirmations_for_quote,
     reserviere_quellen, gib_quellen_frei, assert_mail_versendet, suchmuster,
-    markiere_versendet, protokoll, protokolliere, protokolliere_viele,
+    markiere_versendet, protokoll, protokolliere, absender_des_nutzers, absender_anzeige, protokolliere_viele,
     pruefe_empfaenger,
     laufzettel_zu_beleg,
     empfaenger_liste, erlaubte_adressen, pruefe_empfaenger_liste, vorschau_empfaenger,
     assert_ordner_zuweisbar, Ordnerart, ordner_routen,
     steuer_kunde, steuer_kunden, mit_namen, nutzer_label,
+    kunden as kundenhilfe,
     STANDARD_LISTE, jahr_filter, such_filter, uebersicht, uebersicht_filter,
     bewahre_entnahmen, entnahme_bedingung,
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
     user_has_permission,
 )
-from utils.pricing import (bestellsumme, calculate_item_total, effective_quantity,
-                          frachtbetrag, recalculate_totals)
+from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_total, effective_quantity,
+                          frachtbetrag, klischee_fuer_bestellung, positionen_ohne_menge,
+                          positionen_ohne_verkaufspreis, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
 from utils.liefertermine import kopffelder_der_termine
+from utils.preiszeilen import (angebotsbasis, fuer_folgebeleg, gewaehlte_zeile,
+                               gewaehlte_zeile_mit_stufe, mengen_schluessel,
+                               menge as zeilenmenge, STUFE_GENAU, STUFE_MATERIAL, STUFE_MENGE,
+                               volle_identitaet, wie_angeboten, zeilen as preiszeilen_der)
+from utils.rpt import ohne_ek_preis
+# Laufzettel-PDF: HTML und Dateiname stehen dort, weil auch die Pickliste
+# (`routes/logistics.py`) den Laufzettel darueber baut (CLAUDE.md 5.13).
+from .helpers.laufzettel_pdf import (
+    laufzettel_dateiname as _laufzettel_dateiname,
+    laufzettel_pdf_html,
+)
 
 router = APIRouter()
 
@@ -83,105 +106,12 @@ def recalculate_quote_totals(items, quote_status=None, cliche_multipliers=None,
                               customer=customer, transport_costs=transport_costs)
 
 
-async def _auto_link_articles(db, inquiry_dict: dict) -> dict:
-    """For each position that has an article_id, check if a matching variant exists
-    (fingerprint check). If yes, link it. If not, create a new variant with a 7-digit number."""
-    items = inquiry_dict.get("items", [])
-    if not items:
-        return inquiry_dict
-
-    # Cache articles to avoid repeated DB lookups
-    article_cache = {}
-
-    for item in items:
-        article_id = item.get("article_id")
-        if not article_id:
-            continue
-
-        # Lagerware ist per Definition an eine bestehende Variante gebunden –
-        # sie *ist* der Lagerartikel. Die Position trägt aber nicht zwingend die
-        # volle Spezifikation, der Fingerprint träfe also nie und es entstünde
-        # bei jedem Angebot eine neue Geistervariante. Danach stünde die Ware
-        # unter zwei `variant_id`s und `perform_lager_pick` fände nichts mehr.
-        if item.get("is_stock_item") and item.get("variant_id"):
-            continue
-
-        # Load article (from cache or DB)
-        if article_id not in article_cache:
-            article = await db.articles.find_one({"id": article_id}, {"_id": 0})
-            article_cache[article_id] = article
-        else:
-            article = article_cache[article_id]
-
-        if not article:
-            continue
-
-        # Build variant properties from the position
-        variant_props = {
-            k: item.get(k)
-            for k in [
-                "material", "material_thickness", "material_look",
-                "width", "length", "bottom_width", "bottom_fold",
-                "header_size", "side_pocket", "folds", "flap",
-                "print_sides", "color_count", "print_motif",
-                "compound_materials",
-                "template_id", "template_version", "template_values",
-            ]
-        }
-
-        # If already linked to a variant, check if properties still match
-        if item.get("variant_id"):
-            existing_variants = article.get("variants", [])
-            linked_variant = None
-            for v in existing_variants:
-                if v.get("id") == item["variant_id"]:
-                    linked_variant = v
-                    break
-
-            if linked_variant:
-                # Compare fingerprints: current item props vs linked variant
-                current_hash = generate_variant_property_hash(variant_props)
-                linked_hash = generate_variant_property_hash(linked_variant)
-                if current_hash == linked_hash:
-                    # Properties unchanged – keep link, ensure name is set
-                    if not item.get("variant_number"):
-                        item["variant_number"] = linked_variant.get("article_number_7") or linked_variant.get("name")
-                    continue
-                # Properties changed! Clear variant_id so we re-check below
-                item.pop("variant_id", None)
-                item.pop("variant_number", None)
-
-        existing_variants = article.get("variants", [])
-        duplicate = find_duplicate_variant(existing_variants, variant_props)
-
-        if duplicate:
-            # Link existing variant
-            item["variant_id"] = duplicate.get("id")
-            item["variant_number"] = duplicate.get("article_number_7") or duplicate.get("name")
-        else:
-            # Create new variant
-            new_variant_id = str(uuid.uuid4())
-            art_number_7 = await generate_variant_article_number()
-            new_variant = {
-                **variant_props,
-                "id": new_variant_id,
-                "name": art_number_7,
-                "article_number_7": art_number_7,
-                "property_hash": generate_variant_property_hash(variant_props),
-            }
-            existing_variants.append(new_variant)
-            await db.articles.update_one(
-                {"id": article_id},
-                {"$set": {"variants": existing_variants}}
-            )
-            # Update cache
-            article_cache[article_id]["variants"] = existing_variants
-
-            item["variant_id"] = new_variant_id
-            item["variant_number"] = art_number_7
-
-    inquiry_dict["items"] = items
-    return inquiry_dict
+# Die Bausteine "Artikel folgt der Spezifikation" stehen seit 2026-11-12 in
+# `helpers/artikel_verknuepfung.py` - Angebot, Bestellung und die Wege aus der
+# Einkaufsanfrage nutzen dieselben (CLAUDE.md 5.1b, 5.5d). Die alten Namen
+# bleiben hier erhalten.
+_auto_link_articles = auto_link_articles
+_artikel_folgt_spezifikation = artikel_folgt_spezifikation
 
 
 # ============================================================================
@@ -280,13 +210,17 @@ async def build_quote_item(db, src: dict, position_number: int = None,
     # convert-to-purchase-order fällt auf die Item-Felder zurück, wenn die
     # Varianten-Auflösung nicht greift, und gruppiert die Bestellungen über
     # item.supplier_id.
-    base_variant = next(
-        (v for v in item["variants"] if v.get("is_base")),
-        item["variants"][0] if item["variants"] else None,
-    )
+    #
+    # Seit 2026-11-27 (Preis je Kombination) die Basiszeile **unter den
+    # angebotenen** (`utils.preiszeilen.angebotsbasis`: `is_base`, sonst
+    # Hauptmaterial x Hauptdruck x Basismenge, sonst die erste angebotene) -
+    # eine nicht angebotene Zeile kommt mit ins Angebot, wird aber nie Basis.
+    # Eine Zeile **ohne Menge** setzt keine Menge, spiegelt EK, Lieferant,
+    # Lieferzeit und VK aber trotzdem.
+    base_variant = angebotsbasis(item)
     if base_variant:
         if not item["quantity"]:
-            item["quantity"] = int(base_variant.get("quantity") or 0)
+            item["quantity"] = mengen_schluessel(base_variant.get("quantity")) or 0
         if not item.get("purchase_price_per_1000"):
             item["purchase_price_per_1000"] = base_variant.get("purchase_price_per_1000")
         if not item.get("supplier_id"):
@@ -385,7 +319,7 @@ async def get_sales_inquiries(antwort: Response, q: str = "", jahr: int = 0,
     """
     db = get_db()
     filter_ = uebersicht_filter(
-        such_filter(q, ("inquiry_number", "customer_name", "project_number")),
+        such_filter(q, ("inquiry_number", "customer_name", "project_number", "customer_reference")),
         jahr_filter(jahr, "inquiry_number"),
     )
     inquiries = await uebersicht(db, "sales_inquiries", filter_, antwort=antwort,
@@ -486,6 +420,14 @@ async def update_sales_inquiry(inquiry_id: str, inquiry_data: SalesInquiryCreate
             folder_name = folder.get('name')
     
     update_data = inquiry_data.dict()
+    # Die interne Notiz (CLAUDE.md 5.1d) nur ueberschreiben, wenn der Aufrufer
+    # sie mitschickt. Das Formular tut es immer; ein aelterer Aufrufer ohne
+    # das Feld loeschte sie sonst mit dem Vorgabewert `None`.
+    if "internal_notes" not in inquiry_data.model_fields_set:
+        update_data.pop("internal_notes", None)
+    # Die Kundenreferenz ebenso (seit 2026-11-26).
+    if "customer_reference" not in inquiry_data.model_fields_set:
+        update_data.pop("customer_reference", None)
     update_data["customer_name"] = customer_name
     update_data["folder_name"] = folder_name
     update_data["updated_at"] = datetime.now(timezone.utc)
@@ -564,6 +506,10 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     await loeschen.assert_kunde_aktiv(db, kunde=customer)
     if not quote_data.items:
         raise HTTPException(status_code=400, detail="Ein Angebot braucht mindestens eine Position")
+    # Verkaeufer (CLAUDE.md 5.11): der genannte, sonst der Anlegende - auch
+    # beim Duplizieren und bei `copy-for-new-order` (der Kopierende).
+    seller_id = (await verkaeuferhilfe.pruefe_verkaeufer(db, quote_data.seller_id)
+                 if quote_data.seller_id else current_user.id)
 
     customer_name = customer.get('company') or f"{customer.get('first_name')} {customer.get('last_name')}"
 
@@ -598,6 +544,11 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "folder_id": quote_data.folder_id,
         "customer_id": quote_data.customer_id,
         "customer_name": customer_name,
+        # Die Referenz des Kunden (CLAUDE.md 5.5i). Beim Duplizieren und bei
+        # der Kopie fuer eine neue Bestellung schickt die Oberflaeche bzw.
+        # `copy-for-new-order` sie bewusst nicht mit: sie gehoert zur Anfrage
+        # des Kunden, die Kopie ist ein neuer Vorgang.
+        "customer_reference": quote_data.customer_reference,
         "items": quote_items,
         "notes": quote_data.notes,
         "internal_notes": quote_data.internal_notes,
@@ -606,12 +557,16 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
         "approved": False,
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        "seller_id": seller_id,
     }
 
     # Artikel-Variante je Position anlegen bzw. verknüpfen (Fingerprint). Die
     # beiden Konvertierungen brauchen das nicht – dort hat es die Anfrage schon
     # erledigt; hier gibt es keine Anfrage.
     quote = await _auto_link_articles(db, quote)
+    # Erst jetzt steht die Variante fest: gemerkte Kunden-Artikelnummern in
+    # Positionen ohne Nummer eintragen (CLAUDE.md 5.15).
+    await ergaenze_kunden_artikelnummern(db, quote_data.customer_id, quote.get("items"))
     await adopt_inline_attachments(db, quote.get("items"), quote_data.customer_id, current_user)
     # Lieferadresse und Bedingungen aus dem Kundenstamm: convert-to-confirmation
     # liest sie direkt vom Angebot.
@@ -638,6 +593,7 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
     quote["project_number"] = project_number
 
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, quote_data.customer_id, quote.get("items"), current_user.id)
 
     return {
         "message": "Sales quote created",
@@ -652,11 +608,16 @@ async def create_sales_quote(quote_data: SalesQuoteCreate, current_user: User = 
 #: „Duplizieren" (§5.1b): Freigabe, Teillieferungen und IDs gehören zum
 #: Original. Was `SalesQuoteItemCreate` gar nicht kennt (`selected_*`,
 #: Entnahmen, Herkunft aus einem Sammelangebot), fällt beim Bauen ohnehin weg.
-KOPIE_OHNE = ("id", "approved", "selected_quantity", "deliveries", "unit_price", "total_price")
+#: Die Kopie startet vom **Angebotenen** (seit 2026-11-27,
+#: `utils.preiszeilen.wie_angeboten`): eine freigegebene Position bekommt ihre
+#: urspruengliche Hauptauswahl (`offered_spec`) zurueck in die Hauptfelder,
+#: `offered_spec` und die `selected_*`-Auswahl gehen nicht mit.
+KOPIE_OHNE = ("id", "approved", "selected_quantity", "deliveries", "unit_price", "total_price",
+              "offered_spec", "selected_material_alt", "selected_print_alt")
 
 
 def _kopierte_position(item: dict) -> dict:
-    position = {k: v for k, v in item.items() if k not in KOPIE_OHNE}
+    position = {k: v for k, v in wie_angeboten(item).items() if k not in KOPIE_OHNE}
     # Varianten-IDs neu, sonst trügen zwei Belege dieselben.
     position["variants"] = [
         {k: v for k, v in (variante or {}).items() if k != "id"}
@@ -761,6 +722,17 @@ async def list_quote_copies(quote_id: str, current_user: User = Depends(get_curr
 COMBINABLE_QUOTE_STATUS = ("draft", "sent")
 
 
+def _sammelreferenz(angebote: list):
+    """Die Kundenreferenzen der Quellen eines Sammelangebots, jede einmal, mit
+    „ / “ verbunden und auf ``KUNDENREFERENZ_MAX`` gekuerzt - oder ``None``."""
+    gesehen = []
+    for angebot in angebote:
+        wert = str(angebot.get("customer_reference") or "").strip()
+        if wert and wert not in gesehen:
+            gesehen.append(wert)
+    return " / ".join(gesehen)[:KUNDENREFERENZ_MAX].strip() or None
+
+
 @router.post("/sales-quotes/combine")
 async def combine_sales_quotes(data: dict, current_user: User = Depends(get_current_user)):
     """Mehrere Angebote zu einem Sammelangebot zusammenführen.
@@ -828,11 +800,15 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
     await loeschen.assert_kunde_aktiv(db, kunde=customer)
 
     combined_items = []
-    notiz_teile = []
     position = 1
     for quote in quotes:
         for item in quote.get("items") or []:
-            item_copy = dict(item)
+            # Kombinierbar sind nur Entwurf und Versendet; ein freigegebenes
+            # und zurueck auf Entwurf gesetztes Angebot traegt aber noch seine
+            # Freigabe. Dann startet die Position vom Angebotenen wie jede
+            # Kopie (`wie_angeboten`, CLAUDE.md 5.1b) - sonst wanderte die
+            # alte Auswahl ungeprueft mit.
+            item_copy = wie_angeboten(item) if isinstance(item.get("offered_spec"), dict) else dict(item)
             # Positions- und Varianten-IDs neu vergeben: die Quellangebote
             # bleiben als Dokumente bestehen, und zwei Belege dürfen nicht
             # dieselben IDs tragen (gleiche Regel wie beim Duplizieren, §5.1b).
@@ -847,11 +823,12 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
             item_copy["position_number"] = position
             combined_items.append(ensure_item_ids(item_copy))
             position += 1
-        if quote.get("notes"):
-            notiz_teile.append(f"[{quote['quote_number']}] {quote['notes']}")
 
     if not combined_items:
         raise HTTPException(status_code=400, detail="Die gewählten Angebote haben keine Positionen")
+    # Mitgebrachte Kunden-Artikelnummern bleiben; fehlende kommen aus dem
+    # Gedaechtnis (CLAUDE.md 5.15). Die Varianten stammen aus den Quellen.
+    await ergaenze_kunden_artikelnummern(db, customer_id, combined_items)
 
     erste = quotes[0]
     combined = {
@@ -863,8 +840,12 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "customer_name": erste.get("customer_name"),
         "folder_id": erste.get("folder_id"),
         "items": combined_items,
-        "notes": "\n".join(notiz_teile) if notiz_teile else None,
-        "internal_notes": None,
+        # Beide Notizen der Quellen als „[ANG-Nr] Text" (CLAUDE.md 5.1d). Die
+        # interne wurde bis 2026-11-25 verworfen - und mit ihr die der Anfrage.
+        "notes": sammelnotiz(quotes, "notes", "quote_number"),
+        "internal_notes": sammelnotiz(quotes, "internal_notes", "quote_number"),
+        # Die Referenzen der Quellen, jede einmal (seit 2026-11-26).
+        "customer_reference": _sammelreferenz(quotes),
         "valid_until": erste.get("valid_until"),
         "status": "draft",
         "approved": False,
@@ -875,6 +856,8 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         "delivery_terms": erste.get("delivery_terms"),
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id,
+        # Gemeinsamer Verkaeufer der Quellen, sonst der Zusammenfuehrende.
+        "seller_id": await verkaeuferhilfe.sammel_verkaeufer(quotes, current_user.id, db),
     }
     backfill_customer_data(combined, customer)
 
@@ -918,6 +901,7 @@ async def combine_sales_quotes(data: dict, current_user: User = Depends(get_curr
         # Sammelbeleg gibt, auf den sie zeigen.
         await gib_quellen_frei(db.sales_quotes, reserviert, quote_number)
         raise
+    await merke_kunden_artikelnummern(db, customer_id, combined_items, current_user.id)
 
     return {
         "message": "Sammelangebot erstellt",
@@ -937,7 +921,7 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
     """Angebote - siehe `get_sales_inquiries` zur Kappung (AUDIT.md #41)."""
     db = get_db()
     filter_ = uebersicht_filter(
-        such_filter(q, ("quote_number", "customer_name", "project_number")),
+        such_filter(q, ("quote_number", "customer_name", "project_number", "customer_reference")),
         jahr_filter(jahr, "quote_number"),
     )
     quotes = await uebersicht(db, "sales_quotes", filter_, antwort=antwort,
@@ -966,7 +950,9 @@ async def get_sales_quotes(antwort: Response, q: str = "", jahr: int = 0,
         q["tax_amount"] = tax_amount
         q["total_amount"] = total_amount
         q["has_running_sheet"] = q.get("id") in running_sheet_quote_ids
-    return quotes
+    # Der wirksame Verkaeufer samt Namen, auch fuer Altbestand ohne Feld -
+    # in festen Zugriffen fuer die ganze Seite (CLAUDE.md 5.11).
+    return await verkaeuferhilfe.mit_verkaeufer(db, quotes)
 
 
 @router.get("/sales-quotes/{quote_id}", response_model=SalesQuote)
@@ -1008,7 +994,8 @@ async def get_sales_quote(quote_id: str, current_user: User = Depends(get_curren
         if customer_id:
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(quote, customer)
-    
+
+    await verkaeuferhilfe.mit_verkaeufer(db, quote)
     return SalesQuote(**quote)
 
 
@@ -1024,8 +1011,19 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
     # Nur bearbeitbare Felder (AUDIT.md #4). Vorher war jedes Feld
     # beschreibbar - auch `approved`, `quote_number` oder `merged_into`.
     quote_data = filter_update(quote_data, SalesQuote, QUOTE_GESPERRT)
+    # Nur ein geaenderter Verkaeufer wird geprueft und geschrieben (CLAUDE.md 5.11).
+    quote_data = await verkaeuferhilfe.verkaeufer_im_update(db, quote_data, existing)
+    if "customer_reference" in quote_data:
+        # Bereinigt wie beim Anlegen; ein ungueltiger Wert ist ein 422.
+        try:
+            quote_data["customer_reference"] = kundenreferenz(quote_data["customer_reference"])
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
     kunden_artikelnummern_pruefen(quote_data.get("items"))
     positionsnotizen_pruefen(quote_data.get("items"), existing.get("items"))
+    # Die angebotene Hauptauswahl schreibt die Freigabe einmal; danach bleibt
+    # die gespeicherte (Preis je Kombination, CLAUDE.md 5.1).
+    angebotene_spezifikation_bewahren(quote_data.get("items"), existing.get("items"))
     # Werte pruefen, nicht nur Schluessel (AUDIT.md #76): sonst faellt der
     # Beleg erst auf der Detailseite mit 500 (`response_model=SalesQuote`).
     validiere_gegen(SalesQuote, existing, quote_data)
@@ -1057,7 +1055,24 @@ async def update_sales_quote(quote_id: str, quote_data: dict, current_user: User
         db, quote_data.get("items"),
         quote_data.get("customer_id") or existing.get("customer_id"), current_user,
     )
+    kunde_id = quote_data.get("customer_id") or existing.get("customer_id")
+    if isinstance(quote_data.get("items"), list):
+        # Der Artikel folgt der geaenderten Spezifikation (seit 2026-11-12,
+        # CLAUDE.md 5.1b). Erst hier, nach allen Pruefungen: der Schritt legt
+        # Artikel im Produktstamm an, ein abgelehntes Speichern soll keinen
+        # hinterlassen. Und vor dem Merken - sonst merkte es die Nummer fuer
+        # den alten Artikel.
+        wechsel = await _artikel_folgt_spezifikation(
+            db, quote_data["items"], existing.get("items"))
+        # Die einzige Stelle im PUT, die eine Nummer setzt: sie folgt dem
+        # Artikel, wenn der Nutzer sie nicht selbst geaendert hat (CLAUDE.md 5.15).
+        await nummern_nach_artikelwechsel(db, kunde_id, wechsel)
     await db.sales_quotes.update_one({"id": quote_id}, {"$set": quote_data})
+    # Nur merken, nie ergaenzen: wer die Nummer hier leert, will sie an
+    # diesem Beleg nicht (CLAUDE.md 5.15).
+    if quote_data.get("items"):
+        await merke_kunden_artikelnummern(
+            db, kunde_id, quote_data["items"], current_user.id)
     
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     return quote
@@ -1107,6 +1122,7 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
     # Artikel je Position verknuepfen oder anlegen - einmal, nicht je Versuch:
     # ein zweiter Lauf faende den eben angelegten Artikel ohnehin wieder.
     item = (await _auto_link_articles(db, {"items": [item]}))["items"][0]
+    await ergaenze_kunden_artikelnummern(db, quote.get("customer_id"), [item])
     await adopt_inline_attachments(db, [item], quote.get("customer_id"), current_user)
 
     multiplikatoren = await load_cliche_multipliers(db)
@@ -1123,9 +1139,11 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
         items = [*vorher, item]
         # 422 vor dem Schreiben statt 500 auf der Detailseite (AUDIT.md #76).
         validiere_gegen(SalesQuote, quote, {"items": items})
+        # Frei Haus haengt am Warenwert aller Positionen (CLAUDE.md 5.6b) -
+        # also mit der neuen.
         subtotal, tax_amount, total_amount = recalculate_quote_totals(
             items, quote.get("status"), multiplikatoren, customer=kunde,
-            transport_costs=await belegfracht(db, quote))
+            transport_costs=await belegfracht(db, {**quote, "items": items}))
         ergebnis = await db.sales_quotes.update_one(
             {"id": quote_id, "items": {"$size": len(vorher)}},
             {"$push": {"items": item},
@@ -1134,6 +1152,7 @@ async def add_sales_quote_item(quote_id: str, item_data: SalesQuoteItemCreate,
                       "updated_at": datetime.now(timezone.utc)}},
         )
         if ergebnis.matched_count:
+            await merke_kunden_artikelnummern(db, quote.get("customer_id"), [item], current_user.id)
             return {"item": item,
                     "quote": await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})}
         quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
@@ -1242,6 +1261,108 @@ async def delete_sales_quote(quote_id: str, current_user: User = Depends(get_cur
 
 
 
+def assert_verkaufspreise(quote: dict, schritt: str) -> None:
+    """409, wenn eine Position des Angebots keinen Verkaufspreis hat
+    (`utils.pricing.ohne_verkaufspreis`; nach der Freigabe zaehlt die
+    freigegebene Staffel).
+
+    Fuer **jedes** Angebot, gleich auf welchem Weg es entstand (seit
+    2026-11-26, vorher nur aus der Einkaufsanfrage): Gratis-Positionen gibt es
+    nicht, eine Position zu 0 ist ein vergessener Preis. Freigabe, Versand und
+    AB pruefen hier; Bestellung, Kopie und Sammelangebot laufen ueber die
+    Freigabe. Ausgenommen sind nur abgewaehlte Positionen - seit 2026-11-26
+    auch nicht mehr Lagerware (Stammsatz ohne Festpreis).
+    """
+    fehlend = positionen_ohne_verkaufspreis(quote.get("items") or [])
+    if fehlend:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{schritt} geht nicht: Position {', '.join(str(n) for n in fehlend)} "
+                    "hat keinen Verkaufspreis. Bitte im Angebot den Verkaufspreis/1000 "
+                    "eintragen."),
+        )
+
+
+def assert_mengen(quote: dict, schritt: str) -> None:
+    """409, wenn eine Position des Angebots keine Menge hat
+    (`utils.pricing.ohne_menge`: wirksame Menge nicht ueber 0; abgewaehlte
+    Positionen zaehlen nicht).
+
+    Seit 2026-11-27 (Preis je Kombination, CLAUDE.md 5.4): Preiszeilen gibt es
+    auch ohne Menge, und aus einer Einkaufsanfrage ohne Menge entsteht ein
+    Angebot ohne Menge - die Menge wird erst im Angebot eingetragen. Ohne sie
+    gaebe die Freigabe die Position zu 0 Stueck frei, das PDF zeigte keine
+    Spalte, die AB bestaetigte nichts. Dieselben drei Stellen wie
+    :func:`assert_verkaufspreise`, jeweils direkt dahinter.
+    """
+    fehlend = positionen_ohne_menge(quote.get("items") or [])
+    if fehlend:
+        raise HTTPException(
+            status_code=409,
+            detail=(f"{schritt} geht nicht: Position {', '.join(str(n) for n in fehlend)} "
+                    "hat keine Menge. Bitte im Angebot die Menge eintragen."),
+        )
+
+
+def _kombi_text(item: dict) -> str:
+    """„HDPE 30 µ, transparent · Druck: two_sided / 4 · 20.000 Stk“ - die
+    gewaehlte Kombination einer Position fuer Meldungen (Rohwerte, ohne
+    Uebersetzung der Optionen)."""
+    from utils.format import masszahl
+
+    material = str(item.get("material") or "").strip().upper() or "ohne Material"
+    if item.get("material_thickness"):
+        material += f" {masszahl(item.get('material_thickness'))} µ"
+    if item.get("material_look"):
+        material += f", {item.get('material_look')}"
+    seiten = str(item.get("print_sides") or "").strip()
+    farben = str(item.get("color_count") or "").strip()
+    teile = [t for t in (seiten if seiten.lower() != "none" else "",
+                         farben if farben != "0" else "",
+                         str(item.get("print_motif") or "").strip()) if t]
+    druck = f"Druck: {' / '.join(teile)}" if teile else "unbedruckt"
+    menge = zeilenmenge(item.get("selected_quantity"))
+    stueck = f"{menge:,} Stk".replace(",", ".") if menge else "ohne Menge"
+    return f"{material} · {druck} · {stueck}"
+
+
+def assert_kombination_angeboten(quote: dict) -> None:
+    """409, wenn eine freigegebene Position mit Preiszeilen **voller
+    Identitaet** (``key_version`` 2) eine Kombination freigibt, fuer die es
+    keine angebotene Zeile gibt (Preis je Kombination, CLAUDE.md 5.4).
+
+    Die Freigabe schreibt die gewaehlte Material-/Druck-Alternative in die
+    Hauptfelder und die Menge nach ``selected_quantity``. Die geltende Zeile
+    muss dann nach `utils.preiszeilen.zeile_passt` genau dazu passen
+    (`gewaehlte_zeile_mit_stufe` -> ``"genau"``). Ein Rueckfall auf eine
+    Zeile mit gleichem Materialnamen oder irgendeine der Menge hiesse:
+    gewaehlt wurde etwas, das nie angeboten (oder ausgeschaltet) war -
+    Summe, AB und Bestellung rechneten mit dem Preis einer anderen Zeile.
+
+    Laeuft **nach** `assert_verkaufspreise`/`assert_mengen`: eine genau
+    passende Zeile ohne VK meldet schon die VK-Sperre. Positionen, deren
+    Zeilen alle Altbestand sind (``key_version`` 1, Optik und Druck als
+    Joker), prueft sie nicht - dort genuegt wie bisher eine Zeile der Menge
+    mit VK (das prueft `assert_verkaufspreise`). Abgewaehlte Positionen und
+    Lagerware zaehlen nicht.
+    """
+    meldungen = []
+    for nr, item in enumerate(quote.get("items") or [], start=1):
+        if not isinstance(item, dict) or item.get("approved") is False or item.get("is_stock_item"):
+            continue
+        zeilen_ = preiszeilen_der(item)
+        if not any(volle_identitaet(z) for z in zeilen_):
+            continue
+        stufe, zeile = gewaehlte_zeile_mit_stufe(item)
+        vk = float((zeile or {}).get("selected_vk_per_1000") or 0)
+        if stufe in (STUFE_MATERIAL, STUFE_MENGE) or (stufe == STUFE_GENAU and vk <= 0):
+            meldungen.append(
+                f"Position {item.get('position_number') or nr}: Für die gewählte Kombination "
+                f"({_kombi_text(item)}) gibt es keine angebotene Preiszeile mit Verkaufspreis.")
+    if meldungen:
+        raise HTTPException(status_code=409, detail=" ".join(meldungen))
+
+
 @router.post("/sales-quotes/{quote_id}/approve")
 async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_current_user)):
     """Approve a sales quote"""
@@ -1282,6 +1403,9 @@ async def approve_sales_quote(quote_id: str, current_user: User = Depends(get_cu
             status_code=409,
             detail="Zu diesem Angebot gibt es schon eine Bestellung - es kann nicht erneut freigegeben werden.",
         )
+    assert_verkaufspreise(quote, "Die Freigabe")
+    assert_mengen(quote, "Die Freigabe")
+    assert_kombination_angeboten(quote)
 
     # Recalculate totals based on approved items
     items = quote.get("items", [])
@@ -1326,8 +1450,13 @@ async def create_running_sheet(sheet_data: RunningSheetCreate, current_user: Use
     if not quote:
         raise HTTPException(status_code=404, detail="Quote not found")
     
+    daten = sheet_data.dict()
+    # Die Kundenreferenz kommt aus dem Angebot, wenn der Laufzettel keine
+    # mitbringt - nur in ein leeres Feld (CLAUDE.md 5.13).
+    if not str(daten.get("customer_reference") or "").strip():
+        daten["customer_reference"] = quote.get("customer_reference")
     sheet = RunningSheet(
-        **sheet_data.dict(),
+        **daten,
         quote_number=quote.get("quote_number", ""),
         created_by=current_user.id
     )
@@ -1389,8 +1518,11 @@ async def get_order_confirmations(antwort: Response, q: str = "", jahr: int = 0,
         if not conf.get('confirmation_number'):
             conf['confirmation_number'] = conf.get('order_number', f"AB-{conf.get('id', 'unknown')[:8]}")
         result.append(conf)
-    
-    return result
+
+    # Die Auswahl „Aus AB“ im Rechnungsformular zeigt den Namen vom Beleg;
+    # Altbelege ohne bekommen ihn beim Lesen (seit 2026-11-24, CLAUDE.md 5.10).
+    result = await verkaeuferhilfe.mit_verkaeufer(db, result, art="ab")
+    return await kundenhilfe.mit_kundennamen(db, result)
 
 
 @router.get("/order-confirmations/{confirmation_id}")
@@ -1412,6 +1544,8 @@ async def get_order_confirmation(confirmation_id: str, current_user: User = Depe
             customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
             backfill_customer_data(confirmation, customer)
 
+    # Der wirksame Verkaeufer (CLAUDE.md 5.11).
+    await verkaeuferhilfe.mit_verkaeufer(db, confirmation, art="ab")
     # Namen zu `created_by` und zu jedem Audit-Log-Eintrag (AUDIT.md #35).
     return await mit_namen(db, confirmation)
 
@@ -1505,18 +1639,200 @@ async def update_order_confirmation(confirmation_id: str, confirmation_data: dic
         raise HTTPException(status_code=409, detail=(
             "Waehrend des Bearbeitens wurde Ware aus dem Lager ausgelagert. "
             "Bitte die Auftragsbestaetigung neu laden und die Aenderung wiederholen."))
-    
+    # Auf der AB wird die Kunden-Artikelnummer oft nachgetragen - gemerkt
+    # wird sie fuer den Kunden der AB, ohne `customer_id` (Altbestand) fuer
+    # den ihres Angebots. Nie ergaenzen (CLAUDE.md 5.15).
+    if items_geaendert:
+        ab_kunde = confirmation_data.get("customer_id") or existing.get("customer_id")
+        if not ab_kunde and existing.get("sales_quote_id"):
+            ab_angebot = await db.sales_quotes.find_one(
+                {"id": existing["sales_quote_id"]}, {"_id": 0, "customer_id": 1})
+            ab_kunde = (ab_angebot or {}).get("customer_id")
+        await merke_kunden_artikelnummern(
+            db, ab_kunde, confirmation_data["items"], current_user.id)
+
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     return confirmation
 
 
+#: Eine AB-Position, aus der schon Lagerware ausgelagert wurde (`pick-stock`,
+#: CLAUDE.md 5.5c). Als Bedingung fuer das bedingte Loeschen; die Meldung baut
+#: `_entnahmen_der_ab` aus denselben Feldern.
+_AB_POSITION_MIT_ENTNAHME = {"$or": [
+    {"picked_quantity": {"$gt": 0}},
+    {"stock_picks.0": {"$exists": True}},
+]}
+
+#: Wie viele Belegnummern je Art die Meldung nennt, danach "und N weitere".
+_NUMMERN_IN_DER_MELDUNG = 3
+
+
+def _belege_benannt(einzahl: str, mehrzahl: str, nummern: list) -> str:
+    """"Rechnung AR-1" bzw. "Rechnungen AR-1, AR-2, AR-3 und 2 weitere"."""
+    nummern = [n or "?" for n in nummern]
+    genannt = ", ".join(nummern[:_NUMMERN_IN_DER_MELDUNG])
+    rest = len(nummern) - _NUMMERN_IN_DER_MELDUNG
+    if rest > 0:
+        genannt += f" und {rest} weitere"
+    return f"{einzahl if len(nummern) == 1 else mehrzahl} {genannt}"
+
+
+def _entnahmen_der_ab(ab: dict) -> list[str]:
+    """Positionen, aus denen schon Lagerware ausgelagert wurde - aus denselben
+    Feldern wie `_AB_POSITION_MIT_ENTNAHME`."""
+    positionen = []
+    for nr, item in enumerate(ab.get("items") or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        try:
+            entnommen = float(item.get("picked_quantity") or 0) > 0
+        except (TypeError, ValueError):
+            entnommen = False
+        if entnommen or item.get("stock_picks"):
+            positionen.append(str(item.get("position_number") or nr))
+    if not positionen:
+        return []
+    return [f"Lagerware ausgelagert (Position {', '.join(positionen)})"]
+
+
+async def _bestellung_der_ab_bestellt(db, ab: dict) -> str | None:
+    """Liegt eine Bestellung der AB beim Lieferanten? Dann ihre Benennung.
+
+    Seit 2026-11-26 haengt eine AB an allen Bestellungen ihres Angebots
+    (``purchase_order_id`` und ``purchase_order_ids``); gesperrt ist, sobald
+    **eine** davon bestellt ist - wie vorher fuer die eine.
+
+    Bestellt heisst wie beim Angebot (`vorgang.BESTELLT`): `ordered`,
+    `delivered`, `completed`; eine in eine Sammelbestellung aufgegangene
+    zaehlt mit dem Status der Sammelbestellung (`vorgang.angebot_ist_bestellt`).
+    Ein Entwurf, eine stornierte oder eine geloeschte Bestellung sperrt nicht.
+    """
+    from .helpers.vorgang import BESTELLT
+
+    ids = list(dict.fromkeys(i for i in [ab.get("purchase_order_id"),
+                                          *(ab.get("purchase_order_ids") or [])]
+                             if isinstance(i, str) and i))
+    if not ids:
+        return None
+    for order in await db.purchase_orders.find(
+            {"id": {"$in": ids}}, {"_id": 0, "order_number": 1, "status": 1,
+                                   "merged_into": 1}).to_list(len(ids)):
+        nummer = order.get("order_number") or "?"
+        if order.get("status") in BESTELLT:
+            return f"Bestellung {nummer} (bestellt)"
+        if order.get("merged_into"):
+            sammel = await db.purchase_orders.find_one(
+                {"order_number": order["merged_into"], "status": {"$in": list(BESTELLT)}},
+                {"_id": 0, "order_number": 1})
+            if sammel:
+                return (f"Bestellung {nummer} (bestellt in der Sammelbestellung "
+                        f"{sammel.get('order_number') or '?'})")
+    return None
+
+
+async def _folgebelege_der_ab(db, ab: dict) -> list[str]:
+    """Was an dieser AB haengt - kurz benannt fuer die Meldung (CLAUDE.md 5.5e).
+
+    Gesucht wird ueber `order_confirmation_id`: Verpackungspositionen (aus
+    Wareneingang und `pick-stock`), Lieferscheine, Rechnungen (eine Gutschrift
+    haengt an ihrer Rechnung) und - vorsorglich, nur Altbestand - Frachten.
+    Dazu die Entnahmen aus dem Lager und eine bestellte Bestellung.
+    """
+    abid = ab["id"]
+    treffer = []
+    bestellt = await _bestellung_der_ab_bestellt(db, ab)
+    if bestellt:
+        treffer.append(bestellt)
+    verpackung = [p["id"] for p in await db.packing_items.find(
+        {"order_confirmation_id": abid}, {"_id": 0, "id": 1}).to_list(None) if p.get("id")]
+    if verpackung:
+        anzahl = len(verpackung)
+        treffer.append(f"{anzahl} Verpackungsposition{'en' if anzahl != 1 else ''}")
+    # Der Lieferschein aus der Fracht (`auto_create_delivery_note`) traegt
+    # keine AB, nur ihre Verpackungspositionen - er gehoert trotzdem in die
+    # Meldung.
+    lieferschein_filter = {"order_confirmation_id": abid}
+    if verpackung:
+        lieferschein_filter = {"$or": [lieferschein_filter,
+                                       {"packing_item_ids": {"$in": verpackung}}]}
+    for sammlung, feld, einzahl, mehrzahl, filter_ in (
+        ("delivery_notes", "delivery_note_number", "Lieferschein", "Lieferscheine",
+         lieferschein_filter),
+        ("invoices", "invoice_number", "Rechnung", "Rechnungen",
+         {"order_confirmation_id": abid}),
+    ):
+        nummern = [d.get(feld) for d in await db[sammlung].find(
+            filter_, {"_id": 0, feld: 1}).to_list(None)]
+        if nummern:
+            treffer.append(_belege_benannt(einzahl, mehrzahl, nummern))
+    frachten = await db.registered_freight.count_documents({"order_confirmation_id": abid})
+    if frachten:
+        treffer.append(f"{frachten} Fracht{'en' if frachten != 1 else ''}")
+    return treffer + _entnahmen_der_ab(ab)
+
+
+def _ab_loeschfilter(ab: dict) -> dict:
+    """Geloescht wird nur, solange der Bestellbezug steht wie gelesen und
+    keine Position eine Entnahme traegt - sonst kaeme eine gleichzeitige
+    Uebernahme durch "Bestellt" oder ein `pick-stock` durch."""
+    return {
+        "id": ab["id"],
+        "purchase_order_id": ab.get("purchase_order_id"),
+        # Seit 2026-11-26 auch die angehaengten Bestellungen (eine AB je
+        # Angebot): ein gleichzeitiges "Bestellt" haengt sich sonst an eine AB,
+        # die gerade geht. Fehlt das Feld (Bestand), passt `None`.
+        "purchase_order_ids": ab.get("purchase_order_ids"),
+        "items": {"$not": {"$elemMatch": _AB_POSITION_MIT_ENTNAHME}},
+    }
+
+
 @router.delete("/order-confirmations/{confirmation_id}")
 async def delete_order_confirmation(confirmation_id: str, current_user: User = Depends(get_current_user)):
-    """Delete an order confirmation"""
+    """AB loeschen - nur Admin, und nur solange nichts an ihr haengt.
+
+    Bis 2026-11-12 loeschte der Endpunkt ohne jede Pruefung, mit dem Recht
+    "Verkauf loeschen". Verpackungspositionen, Lieferscheine und Rechnungen
+    zeigten danach ins Leere, die Entnahmen aus dem Lager (`picked_quantity`,
+    `stock_picks`) waren weg - dieselbe Ware liess sich nach einer neuen AB
+    erneut entnehmen -, und eine bestellte Bestellung hatte keine AB mehr.
+    Vorbild ist `delete_purchase_order` (CLAUDE.md 5.5d, 5.5e).
+
+    Pruefen und Loeschen laufen unter der AB-Anlage-Sperre des Angebots
+    (`ab_anlage_sperre`): "Bestellt" uebernimmt sonst womoeglich genau diese
+    AB, waehrend sie geht. Geloescht wird bedingt - nur solange Bestellbezug
+    und Entnahmen stehen wie geprueft. Am Angebot aendert die Umwandlung
+    nichts (kein Status, kein Verweis), es gibt also nichts zurueckzustellen;
+    der Doppelschutz von `convert-to-confirmation` laesst danach eine neue
+    AB zu.
+    """
     db = get_db()
-    result = await db.order_confirmations.delete_one({"id": confirmation_id})
-    if result.deleted_count == 0:
+
+    if current_user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Admin access required")
+
+    ab = await db.order_confirmations.find_one(
+        {"id": confirmation_id}, {"_id": 0, "sales_quote_id": 1})
+    if not ab:
         raise HTTPException(status_code=404, detail="Order confirmation not found")
+
+    async with ab_anlage_sperre(db, ab.get("sales_quote_id")):
+        ab = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
+        if not ab:
+            raise HTTPException(status_code=404, detail="Order confirmation not found")
+        nummer = ab.get("confirmation_number") or confirmation_id
+        haengt_dran = await _folgebelege_der_ab(db, ab)
+        if haengt_dran:
+            raise HTTPException(
+                status_code=409,
+                detail=(f"Die Auftragsbestätigung {nummer} lässt sich nicht löschen – an ihr "
+                        "hängen Folgebelege: " + ", ".join(haengt_dran) + "."),
+            )
+        result = await db.order_confirmations.delete_one(_ab_loeschfilter(ab))
+    if result.deleted_count == 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Die Auftragsbestätigung {nummer} wurde inzwischen geändert. Bitte neu laden.",
+        )
     return {"message": "Order confirmation deleted successfully"}
 
 
@@ -1790,9 +2106,6 @@ async def pick_confirmation_stock(
 @router.post("/sales-quotes/{quote_id}/convert-to-confirmation")
 async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to an order confirmation"""
-    from .helpers import generate_confirmation_number
-    import uuid as uuid_module
-    
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
@@ -1807,6 +2120,9 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             detail=(f"Dieses Angebot wurde in {quote['merged_into']} zusammengeführt. "
                     "Die Auftragsbestätigung entsteht aus dem Sammelangebot."),
         )
+    # Die AB geht an den Kunden - nie mit einer Position ohne Verkaufspreis.
+    assert_verkaufspreise(quote, "Die Auftragsbestätigung")
+    assert_mengen(quote, "Die Auftragsbestätigung")
 
     # Echter Doppelschutz statt einer Rückfrage im UI: dieser Weg legt die AB
     # über das **ganze** Angebot an. Eine zweite trüge dieselben Positionen mit
@@ -1814,8 +2130,8 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
     # `pick-stock` könnte die Lagerware doppelt entnehmen.
     #
     # Die Gegenrichtung (Bestellung auf „bestellt") legt deshalb auch keine
-    # zweite an, sondern übernimmt eine herrenlose AB dieses Angebots
-    # (`helpers.adopt_orphan_confirmation`).
+    # zweite an, sondern hängt die Bestellung an die AB dieses Angebots
+    # (`helpers/ab_anlage.ab_anhaengen`, eine AB je Angebot).
     # Pruefen und Anlegen je Angebot nacheinander (AUDIT.md #87): zwei
     # gleichzeitige Klicks bestanden sonst beide die Pruefung.
     async with ab_anlage_sperre(db, quote_id):
@@ -1828,62 +2144,12 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
                         "Eine zweite würde dieselben Positionen ein weiteres Mal bestätigen."),
             )
 
-        confirmation_number = await generate_confirmation_number()
-
-        # Recalculate totals
-        # Die Auftragsbestätigung bestätigt dem Kunden die **freigegebene** Menge —
-        # `quantity` trägt aber noch die angebotene Basismenge, die Freigabe steht in
-        # `selected_quantity`. Ohne diese Übernahme bestätigte die AB eine andere
-        # Menge als freigegeben (und der Auslager-Dialog rechnete mit der falschen).
-        items = [{**i, "quantity": effective_quantity(i)} for i in quote.get("items", [])]
-        quote_status = quote.get("status")
-
-        # Fetch customer data for address and terms
-        customer = await db.customers.find_one({"id": quote.get("customer_id")}, {"_id": 0}) if quote.get("customer_id") else None
-
-        subtotal, tax_amount, total_amount = recalculate_quote_totals(
-            items, quote_status, await load_cliche_multipliers(db), customer=customer,
-            transport_costs=await belegfracht(db, quote))
-
-        # Use shared backfill on a temp copy to resolve delivery_address, payment_terms, delivery_terms
-        resolved = {
-            "delivery_address": quote.get("delivery_address"),
-            "payment_terms": quote.get("payment_terms"),
-            "delivery_terms": quote.get("delivery_terms"),
-        }
-        backfill_customer_data(resolved, customer)
-        delivery_address = resolved["delivery_address"]
-        payment_terms = resolved.get("payment_terms")
-        delivery_terms = resolved.get("delivery_terms")
-    
-        confirmation = {
-            "id": str(uuid_module.uuid4()),
-            "confirmation_number": confirmation_number,
-            "project_number": quote.get("project_number"),
-            "sales_quote_id": quote_id,
-            "quote_number": quote.get("quote_number"),
-            "purchase_order_id": None,
-            "order_number": None,
-            "customer_id": quote.get("customer_id"),
-            "customer_name": quote.get("customer_name"),
-            "items": items,
-            "subtotal": subtotal,
-            "tax_amount": tax_amount,
-            "total_amount": total_amount,
-            "delivery_address": delivery_address,
-            "payment_terms": payment_terms,
-            "delivery_terms": delivery_terms,
-            "transport_costs": quote.get("transport_costs"),
-            "transport_provider": quote.get("transport_provider"),
-            "transport_calculation_data": quote.get("transport_calculation_data"),
-            "notes": quote.get("notes"),
-            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
-            "status": "draft",
-            "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id
-        }
-    
-        await db.order_confirmations.insert_one(confirmation)
+        # Dieselbe Fassung wie "Bestellt" (`helpers/ab_anlage.ab_aus_angebot`,
+        # eine AB je Angebot, seit 2026-11-26): alle freigegebenen Positionen
+        # mit der freigegebenen Menge, Fracht nach dem Warenwert, Kundendaten,
+        # Notizen, Verkaeufer. Die Nummer zieht sie - nach den Pruefungen oben.
+        confirmation = await ab_aus_angebot(db, quote, current_user.id, status="draft")
+        confirmation_number = confirmation["confirmation_number"]
     
     # Auto-upgrade: Interessent → Kunde bei Auftragsbestätigung
     customer_id = quote.get("customer_id")
@@ -1893,7 +2159,7 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
             new_number = await generate_customer_number()
             await db.customers.update_one(
                 {"id": customer_id},
-                {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc).isoformat()}}
+                {"$set": {"customer_type": "kunde", "customer_number": new_number, "updated_at": datetime.now(timezone.utc)}}
             )
     
     return {"message": "Auftragsbestätigung erstellt", "confirmation_id": confirmation["id"], "confirmation_number": confirmation_number}
@@ -1903,27 +2169,74 @@ async def convert_quote_to_confirmation(quote_id: str, current_user: User = Depe
 # SALES INQUIRY CONVERSION ROUTES
 # ============================================================================
 
+class AngebotsPreis(BaseModel):
+    """Der Verkaufspreis je 1.000, den der Vorab-Dialog fuer eine Position
+    der Anfrage ausdruecklich mitschickt."""
+    position_number: int
+    price_per_1000: Annotated[float, Field(ge=0)]
+
+
+class AngebotAusAnfrage(BaseModel):
+    """Rumpf von ``convert-to-quote`` - optional, aeltere Aufrufer schicken
+    keinen."""
+    items: List[AngebotsPreis] = []
+
+
+def _ausdrueckliche_preise(anfragepositionen: list, rumpf) -> dict:
+    """``{Positionsnummer: VK}`` aus dem Rumpf. Eine Nummer, die es in der
+    Anfrage nicht oder mehrfach gibt, ist ein 422 - der Preis gehoerte sonst
+    zu keiner oder zur falschen Position."""
+    if rumpf is None or not rumpf.items:
+        return {}
+    nummern = [p.get("position_number") for p in anfragepositionen]
+    preise = {}
+    for eintrag in rumpf.items:
+        anzahl = nummern.count(eintrag.position_number)
+        if anzahl != 1:
+            raise HTTPException(status_code=422, detail=(
+                f"Position {eintrag.position_number} gibt es in der Anfrage "
+                + ("nicht." if anzahl == 0 else "mehrfach - der Preis laesst sich nicht zuordnen.")))
+        preise[eintrag.position_number] = float(eintrag.price_per_1000)
+    return preise
+
+
 @router.post("/sales-inquiries/{inquiry_id}/convert-to-quote")
-async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends(get_current_user)):
-    """Convert a sales inquiry to a sales quote"""
+async def convert_inquiry_to_quote(inquiry_id: str, rumpf: Optional[AngebotAusAnfrage] = Body(None),
+                                   current_user: User = Depends(get_current_user)):
+    """Convert a sales inquiry to a sales quote.
+
+    **Aus der Verkaufsanfrage kommt kein Einkaufspreis als VK** (seit
+    2026-11-25, CLAUDE.md 5.1b): Der Preis einer Position ist der, den der
+    Aufrufer im Rumpf ausdruecklich mitschickt (Vorab-Dialog). Ohne ihn gilt
+    der gespeicherte Positionspreis nur, wenn er keinem RPT-Preis der Position
+    gleicht (`utils.rpt.ohne_ek_preis`) - sonst bleibt der Angebotspreis 0.
+    """
     import uuid as uuid_module
-    
+
     db = get_db()
     inquiry = await db.sales_inquiries.find_one({"id": inquiry_id}, {"_id": 0})
     if not inquiry:
         raise HTTPException(status_code=404, detail="Sales inquiry not found")
-    
+    ausdruecklich = _ausdrueckliche_preise(inquiry.get("items") or [], rumpf)
+
     quote_number = await generate_quote_number()
-    
+
     # Transform inquiry items to quote items (each position = 1 quote position)
     quote_items = []
     supplier_cache = {}
     for item in inquiry.get("items", []):
+        nummer = item.get("position_number")
+        preis = (ausdruecklich[nummer] if nummer in ausdruecklich
+                 else ohne_ek_preis(item.get("price_per_1000"), item))
         quote_items.append(await build_quote_item(
-            db, item,
+            db, {**item, "price_per_1000": preis},
             position_number=item.get("position_number", len(quote_items) + 1),
             supplier_cache=supplier_cache,
         ))
+
+    # Die Varianten hat die Anfrage schon verknuepft (`_auto_link_articles`
+    # beim Anlegen und Speichern der Verkaufsanfrage).
+    await ergaenze_kunden_artikelnummern(db, inquiry.get("customer_id"), quote_items)
 
     # New quote is draft status
     subtotal, tax_amount, total_amount = recalculate_quote_totals(
@@ -1943,12 +2256,21 @@ async def convert_inquiry_to_quote(inquiry_id: str, current_user: User = Depends
         "tax_amount": tax_amount,
         "total_amount": total_amount,
         "notes": inquiry.get("notes"),
+        # Die Referenz des Kunden aus seiner Anfrage (CLAUDE.md 5.5i).
+        "customer_reference": inquiry.get("customer_reference"),
+        # Intern bleibt intern und geht nicht verloren (CLAUDE.md 5.1d).
+        "internal_notes": interne_notiz(
+            inquiry.get("internal_notes"),
+            f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "draft",
         "created_at": datetime.now(timezone.utc),
-        "created_by": current_user.id
+        "created_by": current_user.id,
+        # Verkaeufer ist, wer die Anfrage angelegt hat (CLAUDE.md 5.11).
+        "seller_id": inquiry.get("created_by") or current_user.id,
     }
-    
+
     await db.sales_quotes.insert_one(quote)
+    await merke_kunden_artikelnummern(db, quote.get("customer_id"), quote_items, current_user.id)
     await db.sales_inquiries.update_one({"id": inquiry_id}, {"$set": {"status": "converted", "updated_at": datetime.now(timezone.utc)}})
     
     return {"message": "Inquiry converted to quote", "quote_id": quote["id"], "quote_number": quote_number}
@@ -1976,7 +2298,10 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             "order_number": item.get("order_number"),
             "date": item.get("date"),
             "quantity": item.get("quantity", 0),
-            "sales_price_per_1000": item.get("price_per_1000", 0) or 0,  # Map price_per_1000 to sales_price_per_1000
+            # Der VK der Anfrage - aber nie der Preis einer RPT-Angabe: der
+            # ist ein Einkaufspreis und bleibt in `rpt_infos` (CLAUDE.md
+            # 5.5g, seit 2026-11-25).
+            "sales_price_per_1000": ohne_ek_preis(item.get("price_per_1000"), item),
             "supplier_id": item.get("supplier_id"),
             "supplier_name": item.get("supplier_name"),
             "purchase_price_per_1000": None,
@@ -2013,8 +2338,11 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
             # 2026-10-21 hatte die Anfrageposition keine.
             "notes": item.get("notes"),
             "attachments": item.get("attachments", []),
+            # Die eigene Kopie der Einkaufsanfrage (CLAUDE.md 5.5g): ein dort
+            # geaenderter Preis gilt fuer Mail und Bestellung; zurueck in die
+            # Verkaufsanfrage geht nichts. Die parallele Liste
+            # `rpt_purchase_prices` gibt es seit 2026-11-26 nicht mehr.
             "rpt_infos": item.get("rpt_infos", []),
-            "rpt_purchase_prices": [],
             # Propagate dynamic product template values
             "template_id": item.get("template_id"),
             "template_version": item.get("template_version"),
@@ -2033,7 +2361,12 @@ async def convert_inquiry_to_purchase(inquiry_id: str, current_user: User = Depe
         "folder_id": None,
         "folder_name": None,
         "items": purchase_items,
+        # `notes` geht in die Mail an jeden angeschriebenen Lieferanten,
+        # `internal_notes` bleibt intern (CLAUDE.md 5.1d).
         "notes": inquiry.get("notes"),
+        "internal_notes": interne_notiz(
+            inquiry.get("internal_notes"),
+            f"Aus Verkaufsanfrage {inquiry.get('inquiry_number') or ''}"),
         "status": "pending",
         "created_at": datetime.now(timezone.utc),
         "created_by": current_user.id
@@ -2143,21 +2476,22 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
 
     ``belegart`` ist ``"quote"`` oder ``"confirmation"``.
 
-    Liefert ``(html, templates_map, customer_data)``; die Aufrufer im
-    Versandweg nutzen ``templates_map`` gleich für das PDF weiter. Die Mail
-    selbst braucht die Templates nicht mehr – sie führt keine Positionen.
+    Liefert ``(html, templates_map, customer_data, inline_anhaenge)``; die
+    Aufrufer im Versandweg nutzen ``templates_map`` gleich für das PDF
+    weiter. Die Mail selbst braucht die Templates nicht mehr – sie führt
+    keine Positionen. ``inline_anhaenge`` ist das Logo der Signatur
+    „Verkauf“ (CLAUDE.md 5.9c, „Mail-Signaturen“): der Versand gibt es an
+    ``send_email``, die Vorschau setzt es als ``data:`` ein.
     """
     from services import email_service
-    from services.email_service import signatur
     from .helpers import load_templates_for_items
+    from .helpers.signaturen import signatur_fuer_mail
 
     customer_data = None
     if doc.get("customer_id"):
         customer_data = await db.customers.find_one({"id": doc["customer_id"]}, {"_id": 0})
 
     company_settings = await db.company_settings.find_one({}, {"_id": 0})
-    if company_settings:
-        email_service.set_company_name(company_settings.get("company_name", "Business Central"))
 
     templates_map = await load_templates_for_items(doc.get("items") or [])
 
@@ -2168,12 +2502,13 @@ async def render_quote_email(db, doc: dict, language: str, message: str, *,
     if len(empfaenger) > 1:
         _, _, interne = await erlaubte_adressen(db)
 
+    signatur_html, inline_anhaenge = await signatur_fuer_mail(
+        db, belegart, current_user, language, company_settings=company_settings or {})
     html = email_service.generate_customer_email_html(
         belegart, customer_data, language=language, custom_message=message,
-        empfaenger=empfaenger, interne=interne,
-        signatur_html=signatur(current_user, company_settings),
+        empfaenger=empfaenger, interne=interne, signatur_html=signatur_html,
     )
-    return html, templates_map, customer_data
+    return html, templates_map, customer_data, inline_anhaenge
 
 
 @router.post("/sales-quotes/{quote_id}/email-preview")
@@ -2183,6 +2518,8 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
     Body: ``{"language": "de", "message": "...", "recipient_emails": [...]}`` –
     die Empfänger bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
@@ -2190,12 +2527,16 @@ async def preview_sales_quote_email(quote_id: str, preview_data: dict = Body(def
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(
+    html, _, _, inline_anhaenge = await render_quote_email(
         db, quote, language, message, belegart="quote", current_user=current_user,
         empfaenger=vorschau_empfaenger(preview_data))
     return {
         "subject": preview_data.get("subject") or f"Angebot {quote.get('quote_number', '')}",
-        "html": html,
+        # Das Logo der Signatur als data:-URI - ein cid: kann der Browser
+        # nicht aufloesen (CLAUDE.md 5.9c). Nur in der Vorschau.
+        "html": vorschau_mit_logo(html, inline_anhaenge),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Angebot_{quote.get('quote_number', '')}.pdf",
     }
@@ -2210,6 +2551,11 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
     if not quote:
         raise HTTPException(status_code=404, detail="Sales quote not found")
+
+    # Kein Angebot ohne Verkaufspreis zum Kunden (seit 2026-11-25) - als
+    # erste Pruefung, vor Empfaenger, Bremse und Rendern.
+    assert_verkaufspreise(quote, "Der Versand")
+    assert_mengen(quote, "Der Versand")
 
     # Empfaenger pruefen (AUDIT.md #7): Adressformat, und danach die Frage,
     # ob die Adresse ueberhaupt zu diesem Beleg gehoert.
@@ -2233,7 +2579,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(
+    html_content, templates_map, customer_data, inline_anhaenge = await render_quote_email(
         db, quote, language, message, belegart="quote", current_user=current_user,
         empfaenger=recipient_emails)
 
@@ -2269,11 +2615,17 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur geht inline mit (cid:), nicht in `attachments` - es gehoert
+    # nicht ins Versandprotokoll (CLAUDE.md 5.9c).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     # Erst pruefen, dann den Status setzen (AUDIT.md #16): sonst meldet die
@@ -2281,7 +2633,7 @@ async def send_sales_quote_email(quote_id: str, email_data: dict, current_user: 
     assert_mail_versendet(result, "Das Angebot")
     # Erst jetzt ins Protokoll: ein Eintrag heisst "ist rausgegangen".
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
+        db, absender=absender, herkuenfte=herkuenfte, belegart="sales_quote", beleg_id=quote_id,
         belegnummer=quote.get("quote_number"),
         betreff=subject, anhaenge=attachments,
         nutzer_id=current_user.id, kunde_id=quote.get("customer_id"))
@@ -2416,6 +2768,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
 
     # Process items and apply selected individual properties
     processed_items = []
+    # Positionen, deren Spezifikation die Uebernahmen unten geaendert haben
+    # (seit 2026-11-12, CLAUDE.md 5.1b) - sie bekommen den passenden Artikel.
+    umverknuepfen = []
     for item in source_items:
         processed_item = dict(item)
         processed_item["id"] = str(uuid_module.uuid4())
@@ -2459,11 +2814,23 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                     if alt.get("print_motif") is not None:
                         processed_item["print_motif"] = alt.get("print_motif", processed_item.get("print_motif"))
 
+        # Die Uebernahmen aus `selected_*` und den Alternativen koennen die
+        # Spezifikation aendern (die Oberflaeche schreibt diese Felder seit der
+        # Freigabe per PUT nicht mehr, per API geht es noch). Dann gehoert
+        # die Bestellposition zu einem anderen Artikel als die Angebots-
+        # position - sonst bleibt die `variant_id` des Angebots. Lagerware nie.
+        if (not item.get("is_stock_item") and not ohne_produkt(processed_item)
+                and spez_geaendert(item, processed_item)):
+            umverknuepfen.append(processed_item)
+
         # Remove alternatives and selection metadata from the order item
         keys_to_remove = [
             'material_alternatives', 'processing_alternatives', 'print_alternatives', 'packaging_alternatives',
             'selected_material_alt', 'selected_processing_alt', 'selected_print_alt', 'selected_packaging_alt',
-            'approved'
+            'approved',
+            # Die angebotene Hauptauswahl gehoert nur ans Angebot; die
+            # Bestellung traegt die gewaehlte (`utils.preiszeilen.NUR_IM_ANGEBOT`).
+            'offered_spec',
         ]
         keys_to_remove.extend([f"selected_{p}" for p in individual_properties])
         keys_to_remove.extend([f"selected_{p}_source" for p in individual_properties])
@@ -2489,28 +2856,17 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         variants = processed_item.get("variants", [])
         selected_qty = item.get("selected_quantity")
         if variants and selected_qty:
-            # Effektive Werte nach Anwendung der selected_ Overrides
-            eff_mat = processed_item.get("material")
-            eff_ps = processed_item.get("print_sides")
-            eff_cc = processed_item.get("color_count")
-            
-            # Finde passende Variante: Menge + Eigenschaften
-            best_variant = None
-            best_score = -1
-            for v in variants:
-                if v.get("quantity") != selected_qty:
-                    continue
-                score = 0
-                if eff_mat and v.get("material") == eff_mat:
-                    score += 1
-                if eff_ps and v.get("print_sides") == eff_ps:
-                    score += 1
-                if eff_cc and v.get("color_count") == eff_cc:
-                    score += 1
-                if score > best_score:
-                    best_score = score
-                    best_variant = v
-            
+            # Die Zeile waehlt dieselbe Regel wie Summe, AB und Rechnung
+            # (`utils.preiszeilen.gewaehlte_zeile`, seit 2026-11-27): die
+            # Position mit den wirksamen Werten nach den `selected_*`-
+            # Uebernahmen oben (dort sind die `selected_*`-Felder schon
+            # entfernt, deshalb die Menge ausdruecklich). Bis dahin zaehlte hier
+            # nur der Materialname - bei gleichem Material mit anderer Staerke
+            # ging die Bestellung an Lieferant und EK der Hauptzeile.
+            # Eine unlesbare Menge ist keine Freigabe (dann gaelte die Basiszeile).
+            best_variant = (gewaehlte_zeile({**processed_item, "selected_quantity": selected_qty})
+                            if zeilenmenge(selected_qty) is not None else None)
+
             if best_variant:
                 # Varianten-Daten in die Position übernehmen
                 processed_item["quantity"] = selected_qty
@@ -2531,25 +2887,35 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                     processed_item["purchase_price_per_1000"] = best_variant["purchase_price_per_1000"]
                 if best_variant.get("price_calculation"):
                     processed_item["price_calculation"] = best_variant["price_calculation"]
-                # Gesamtpreis berechnen (EK-basiert für Bestellungen)
-                ek_price = processed_item.get("purchase_price_per_1000") or processed_item.get("price_per_1000") or 0
-                qty = processed_item.get("quantity") or 0
-                if ek_price and qty:
-                    processed_item["total_price"] = round(ek_price * qty / 1000, 2)
-        
-        # Sicherstellen: total_price immer EK-basiert für Bestellungen
-        ek = float(processed_item.get("purchase_price_per_1000") or 0)
-        qty = float(processed_item.get("quantity") or 0)
-        if ek and qty:
-            processed_item["total_price"] = round(ek * qty / 1000, 2)
-        elif not processed_item.get("total_price"):
-            processed_item["total_price"] = 0
+
+        # Der Positionsbetrag ist immer EK x Menge, ohne EK 0 - nie der VK
+        # (`bestellposition_betrag`). Bis 2026-11-25 fiel er ohne EK auf
+        # `price_per_1000` (den VK) bzw. den mitgebrachten `total_price` des
+        # Angebots zurueck, und das Bestell-PDF zeigte dem Lieferanten den
+        # Kundenbetrag als „Betrag“.
+        processed_item["total_price"] = bestellposition_betrag(
+            processed_item.get("quantity"), processed_item.get("purchase_price_per_1000"))
         
         # Varianten und Staffelmengen nicht in die Bestellung übernehmen
         processed_item.pop("variants", None)
         processed_item.pop("staffed_prices", None)
 
+        # Klischee: die Bestellung rechnet mit dem **Einkauf**, nicht mit dem
+        # Kundenbetrag des Angebots (seit 2026-11-11, CLAUDE.md 5.4). Ist er
+        # unbekannt, bleibt der Betrag leer und die Position traegt den
+        # Hinweis "Klischee EK pruefen".
+        klischee, pruefen = klischee_fuer_bestellung(item)
+        processed_item["cliche_costs"] = klischee
+        if pruefen:
+            processed_item["cliche_ek_pruefen"] = True
+        else:
+            processed_item.pop("cliche_ek_pruefen", None)
+
         processed_items.append(processed_item)
+
+    # Erst nach allen Pruefungen: der Schritt legt Artikel im Produktstamm an.
+    if umverknuepfen:
+        await auto_link_articles(db, {"items": umverknuepfen})
 
     # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
     # hinten angehängt) und dann fortlaufend durchnummerieren. Wird Lagerware
@@ -2616,7 +2982,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             "items": processed_items,
             "total_amount": total_amount,
             "notes": quote.get("notes"),
-            "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+            "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
             "status": "draft",
             **_termine(processed_items),
             "created_at": datetime.now(timezone.utc),
@@ -2624,7 +2990,8 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
             **_herkunft_der_bestellung(quote),
         }
         await db.purchase_orders.insert_one(order)
-        created_orders.append({"order_id": order["id"], "order_number": order_number})
+        created_orders.append({"order_id": order["id"], "order_number": order_number,
+                               "_items": processed_items})
     else:
         # Multiple suppliers → split into multiple orders
         sub_index = 0
@@ -2650,7 +3017,7 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 "items": items_for_supplier,
                 "total_amount": sub_total,
                 "notes": quote.get("notes"),
-                "internal_notes": f"Aus Angebot: {quote['internal_notes']}" if quote.get("internal_notes") else None,
+                "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
                 "status": "draft",
                 **_termine(items_for_supplier),
                 "created_at": datetime.now(timezone.utc),
@@ -2658,12 +3025,23 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
                 **_herkunft_der_bestellung(quote),
             }
             await db.purchase_orders.insert_one(order)
-            created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant"})
+            created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant", "_items": items_for_supplier})
     
     # Das Angebot bleibt hier "Freigegeben": angelegt ist erst ein
     # Bestellentwurf. "Bestellt" wird es, wenn eine der Bestellungen wirklich
     # bestellt ist (`purchase.py`, Statuswechsel auf `ordered`). Vorher stand
     # das Angebot auf "Bestellt", waehrend beim Lieferanten noch nichts lag.
+
+    # Positionen, deren Klischee-Einkauf nicht bekannt ist - die Detailseite
+    # des Angebots meldet sie (wie `skipped_stock_items`).
+    cliche_ek_offen = [
+        {"order_number": eintrag["order_number"],
+         "position_number": pos.get("position_number"),
+         "article_name": pos.get("article_name")}
+        for eintrag in created_orders
+        for pos in eintrag.pop("_items")
+        if pos.get("cliche_ek_pruefen")
+    ]
 
     if len(created_orders) == 1:
         result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
@@ -2681,6 +3059,9 @@ async def convert_quote_to_purchase_order(quote_id: str, current_user: User = De
         if fehlt:
             hinweis += f", {fehlt} Stk. fehlten und wurden mitbestellt"
         result["message"] += hinweis
+    # Ebenso nur, wenn es etwas zu melden gibt.
+    if cliche_ek_offen:
+        result["cliche_ek_offen"] = cliche_ek_offen
     return result
 
 
@@ -2842,23 +3223,8 @@ async def get_project_documents(project_number: str, current_user: User = Depend
 # RUNNING SHEET PDF ROUTES
 # ============================================================================
 
-async def laufzettel_pdf_html(db, sheet: dict) -> str:
-    """HTML des Laufzettel-PDFs (CLAUDE.md 5.13) - fuer beide Abrufwege.
-
-    Die Vorlage folgt der Word-Vorlage des Betreibers: schwarz-weiss, ohne
-    Logo und ohne Fusszeile, deshalb ohne Firmendaten. Was ueber den
-    Laufzettel hinaus darauf steht (Betreuer, NK, Bestellungen, Masse,
-    Lieferzeit, Klischee, Fracht), sucht `helpers/laufzettel_pdf` zusammen.
-    """
-    from services import pdf_service
-    from .helpers.laufzettel_pdf import laufzettel_pdf_kontext
-
-    kontext = await laufzettel_pdf_kontext(db, sheet)
-    return pdf_service.generate_running_sheet_html(sheet, kontext)
-
-
-def _laufzettel_dateiname(sheet: dict) -> str:
-    return f"Laufzettel_{sheet.get('quote_number') or sheet.get('id', 'unknown')}.pdf"
+# HTML und Dateiname: `helpers/laufzettel_pdf` (oben importiert), denselben
+# Weg nimmt die Pickliste (`routes/logistics.py`).
 
 
 @router.get("/running-sheets/{sheet_id}/pdf")
@@ -2971,6 +3337,8 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
     Body: ``{"language", "message", "recipient_emails"}`` – die Empfänger
     bestimmen die Anrede wie beim Versand (CLAUDE.md 5.9c).
     """
+    from services.email_service import vorschau_mit_logo
+
     db = get_db()
     confirmation = await db.order_confirmations.find_one({"id": confirmation_id}, {"_id": 0})
     if not confirmation:
@@ -2978,13 +3346,15 @@ async def preview_order_confirmation_email(confirmation_id: str, preview_data: d
 
     language = preview_data.get("language", "de")
     message = preview_data.get("message", "")
-    html, _, _ = await render_quote_email(
+    html, _, _, inline_anhaenge = await render_quote_email(
         db, confirmation, language, message, belegart="confirmation",
         current_user=current_user, empfaenger=vorschau_empfaenger(preview_data))
     number = confirmation.get("confirmation_number", "")
     return {
         "subject": preview_data.get("subject") or f"Auftragsbestätigung {number}",
-        "html": html,
+        "html": vorschau_mit_logo(html, inline_anhaenge),
+        # Von wem die Mail kommt, wohin Antworten gehen (CLAUDE.md 5.9a).
+        "absender": absender_anzeige(await absender_des_nutzers(get_db(), current_user)),
         "language": language,
         "attachment_name": f"Auftragsbestaetigung_{number}.pdf",
     }
@@ -3020,7 +3390,7 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
         pdf_service.set_company_info(company_settings)
 
     # E-Mail-HTML über denselben Helper wie die Vorschau
-    html_content, templates_map, customer_data = await render_quote_email(
+    html_content, templates_map, customer_data, inline_anhaenge = await render_quote_email(
         db, confirmation, language, message, belegart="confirmation",
         current_user=current_user, empfaenger=recipient_emails)
 
@@ -3055,16 +3425,21 @@ async def send_order_confirmation_email(confirmation_id: str, email_data: dict, 
     if geprueft:
         attachments.append(geprueft)
     
+    # Absender: der versendende Mitarbeiter (CLAUDE.md 5.9a). Das Logo der
+    # Signatur inline (cid:), nicht in `attachments` (CLAUDE.md 5.9c).
+    absender = await absender_des_nutzers(db, current_user)
     result = await email_service.send_email(
+        absender=absender,
         to=recipient_emails,
         subject=subject,
         html_content=html_content,
-        attachments=attachments
+        attachments=attachments,
+        inline_attachments=inline_anhaenge,
     )
 
     assert_mail_versendet(result, "Die Auftragsbestaetigung")
     await protokolliere_viele(
-        db, herkuenfte=herkuenfte,
+        db, absender=absender, herkuenfte=herkuenfte,
         belegart="order_confirmation", beleg_id=confirmation_id,
         belegnummer=confirmation.get("confirmation_number"),
         betreff=subject,

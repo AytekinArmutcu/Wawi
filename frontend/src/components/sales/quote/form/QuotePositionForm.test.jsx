@@ -36,6 +36,15 @@ describe('QuotePositionForm – Kunden-Artikelnummer', () => {
     expect(formular.updatePosition).toHaveBeenCalledWith(0, 'customer_article_number', 'KD-4711');
   });
 
+  it('sagt, dass ein leeres Feld die gemerkte Nummer bekommt (2026-11-11)', () => {
+    render(<QuotePositionForm qf={qf()} posIndex={0}
+      position={{ article_id: 'p1', staffed_prices: [] }} />);
+    const hinweis = screen.getByTestId('quote-pos-customer-article-number-hint-0');
+    expect(hinweis).toHaveTextContent(
+      'Leer lassen: die zuletzt für diesen Kunden und Artikel verwendete Nummer wird eingesetzt.');
+    expect(hinweis).toHaveClass('text-xs', 'text-gray-500');
+  });
+
   it('steht auch bei Lagerware zur Verfügung', () => {
     render(<QuotePositionForm qf={qf()} posIndex={1}
       position={{ article_id: 'p1', is_stock_item: true, staffed_prices: [] }} />);

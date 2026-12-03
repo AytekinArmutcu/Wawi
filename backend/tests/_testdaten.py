@@ -20,9 +20,11 @@ Abgeraeumt wird in umgekehrter Reihenfolge, Belege also vor dem Kunden, und
 ueber die API. Was die API absichtlich nicht loescht, bleibt stehen: ein
 bestelltes Angebot (409, `NICHT_MEHR_LOESCHBAR`) und damit sein Kunde, der
 dann nur gesperrt wird (CLAUDE.md §5.12a). Auf der Wegwerf-Datenbank der CI
-egal; lokal traegt alles die Marke im Namen. Einzige Ausnahme: eine
+egal; lokal traegt alles die Marke im Namen. Ausnahmen: eine
 Bestellung, die die API ablehnt (bestellt, zusammengefuehrt, mit Folgebelegen),
-geht direkt ueber die Datenbank (`bestellungen_direkt_entfernen`).
+geht direkt ueber die Datenbank (`bestellungen_direkt_entfernen`); ebenso seit
+2026-11-12 eine AB mit Folgebelegen und ein Produkt mit Verweisen
+(`direkt_entfernen`).
 """
 import os
 import secrets
@@ -166,12 +168,15 @@ class Testdaten:
     @staticmethod
     def varianten(lieferant: dict, mengen=(10000, 25000, 50000), ek=(90.0, 80.0, 70.0)) -> list:
         """Varianten, wie `convert-to-quote` sie aus der Einkaufsanfrage
-        verlangt: je EK, Lieferant und Lieferzeit (routes/purchase.py)."""
+        verlangt: je EK, Lieferant und Lieferzeit (routes/purchase.py) - und
+        je ein VK (EK x 1,3, wie die Kalkulation). Ohne VK liesse sich seit
+        2026-11-26 keine Staffel freigeben (`sales.assert_verkaufspreise`)."""
         return [{
             "label": f"Staffel {menge}", "quantity": menge, "is_base": i == 0,
             "material": "pe", "material_thickness": 50,
             "supplier_id": lieferant["id"], "supplier_name": lieferant["name"],
             "purchase_price_per_1000": preis, "delivery_time_min": 3, "delivery_time_max": 4,
+            "selected_vk_per_1000": round(preis * 1.3, 2),
             "price_calculation": {"result": {"preise": [{"k": "VK", "v": round(preis * 1.3, 2)}]}},
         } for i, (menge, preis) in enumerate(zip(mengen, ek))]
 
@@ -253,7 +258,7 @@ class Testdaten:
                 "bestellung": self.lesen(f"/api/purchase-orders/{oid}"), "ab": ab}
 
     def lieferkette(self, kunde: dict | None = None, positionen: list | None = None,
-                    laufzettel: dict | None = None) -> dict:
+                    laufzettel: dict | None = None, angebot: dict | None = None) -> dict:
         """Die ganze Kette bis zum Lieferschein, wie im Betrieb:
 
         Angebot -> Freigabe -> Bestellung -> "bestellt" (legt die AB an) ->
@@ -264,9 +269,11 @@ class Testdaten:
 
         Die Positionen brauchen supplier_id (derselbe Lieferant fuer alle).
         `laufzettel` (Felder) legt einen Laufzettel zum Angebot an, bevor
-        bestellt wird - wie im ueblichen Ablauf.
+        bestellt wird - wie im ueblichen Ablauf. `angebot` nimmt ein schon
+        angelegtes Angebot im Entwurf (wie bei `bestellt`).
         """
-        vorgang = self.bestellt(kunde=kunde, positionen=positionen, laufzettel=laufzettel)
+        vorgang = self.bestellt(kunde=kunde, positionen=positionen, laufzettel=laufzettel,
+                                angebot=angebot)
         kunde, angebot, ab = vorgang["kunde"], vorgang["angebot"], vorgang["ab"]
         bestellung = vorgang["bestellung"]
         oid = bestellung["id"]
@@ -307,10 +314,67 @@ class Testdaten:
                 r = self.s.delete(f"{BASE_URL}{pfad}", timeout=TIMEOUT)
             except requests.RequestException:
                 continue  # Aufraeumen darf einen Testlauf nicht abbrechen
-            if r.status_code == 409 and pfad.startswith("/api/purchase-orders/"):
+            if r.status_code != 409:
+                continue
+            if pfad.startswith("/api/purchase-orders/"):
                 abgelehnt.append(pfad.rsplit("/", 1)[-1])
+            # AB und Produkt loescht die API seit 2026-11-12 nur noch ohne
+            # Folgebelege bzw. Verweise (CLAUDE.md 5.5e, 5.1a). Sie gehen hier
+            # sofort ueber die Datenbank - so wie vorher ueber die API -, damit
+            # die Pfade danach (Angebot, Kunde) wie bisher abgeraeumt werden.
+            elif pfad.startswith("/api/order-confirmations/"):
+                direkt_entfernen("order_confirmations", [pfad.rsplit("/", 1)[-1]])
+            elif pfad.startswith("/api/articles/"):
+                direkt_entfernen("articles", [pfad.rsplit("/", 1)[-1]])
         bestellungen_direkt_entfernen(abgelehnt)
         self._pfade.clear()
+
+
+def api_oder_direkt(antwort, sammlung: str, dok_id) -> None:
+    """Fuer eigene Teardowns: lehnte die API das Loeschen mit 409 ab (AB mit
+    Folgebelegen, Produkt mit Verweisen, seit 2026-11-12), geht das Dokument
+    ueber die Datenbank - wie vorher ueber die API."""
+    if getattr(antwort, "status_code", None) == 409:
+        direkt_entfernen(sammlung, [dok_id])
+
+
+#: Pfade, deren 409 beim Aufraeumen ueber die Datenbank geht (seit 2026-11-12).
+_DIREKT_NACH_409 = {"order-confirmations": "order_confirmations", "articles": "articles"}
+
+
+def nach_409_direkt(antwort, pfad: str) -> None:
+    """Wie `api_oder_direkt`, fuer Aufraeum-Schleifen ueber beliebige Pfade
+    (``/api/<art>/<id>``): nur AB und Produkt gehen bei 409 ueber die
+    Datenbank, alles andere bleibt, wie die API es entschieden hat."""
+    teile = [t for t in str(pfad).split("?")[0].split("/") if t]
+    if len(teile) == 3 and teile[0] == "api" and teile[1] in _DIREKT_NACH_409:
+        api_oder_direkt(antwort, _DIREKT_NACH_409[teile[1]], teile[2])
+
+
+def direkt_entfernen(sammlung: str, ids=None, filter_: dict | None = None) -> None:
+    """Dokumente eines Tests aus der Datenbank, die die API nicht mehr loescht -
+    eine AB mit Folgebelegen, ein Produkt mit Verweisen (seit 2026-11-12).
+
+    Ueber ihre ``ids`` oder einen ``filter_`` (etwa die Lagerpositionen der
+    eigenen Testprodukte). Nur genau das, nichts, was daran haengt; das
+    entspricht dem frueheren Loeschen ueber die API. Ohne erreichbare
+    Datenbank (`MONGO_URL`, `DB_NAME` wie beim Backend) bleibt alles stehen.
+    """
+    ids = [i for i in (ids or []) if isinstance(i, str) and i]
+    url = os.environ.get("MONGO_URL")
+    if not url or not (ids or filter_):
+        return
+    try:
+        from pymongo import MongoClient
+
+        client = MongoClient(url, serverSelectionTimeoutMS=3000)
+        try:
+            db = client[os.environ.get("DB_NAME", "business_central")]
+            db[sammlung].delete_many(filter_ if filter_ else {"id": {"$in": ids}})
+        finally:
+            client.close()
+    except Exception:  # noqa: BLE001 - Aufraeumen darf einen Testlauf nie kippen
+        pass
 
 
 def bestellungen_direkt_entfernen(order_ids) -> None:
@@ -340,6 +404,9 @@ def bestellungen_direkt_entfernen(order_ids) -> None:
             if ids:
                 for sammlung in ("order_confirmations", "packing_items", "delivery_notes"):
                     db[sammlung].delete_many({"purchase_order_id": {"$in": ids}})
+                # Seit 2026-11-26 haengen weitere Bestellungen in der Liste der
+                # AB (eine AB je Angebot, CLAUDE.md 5.5e).
+                db.order_confirmations.delete_many({"purchase_order_ids": {"$in": ids}})
                 db.purchase_orders.delete_many({"id": {"$in": ids}})
         finally:
             client.close()

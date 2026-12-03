@@ -428,14 +428,18 @@ def _funktion(datei: str, name: str) -> str:
 
 
 @pytest.mark.parametrize("datei,funktion,aufruf", [
+    # Das Angebot nennt seit 2026-11-26 den Verkaeufer, nicht den Anleger
+    # (CLAUDE.md 5.11) - ueber denselben Helfer.
     ("routes/helpers/angebot_pdf.py", "angebot_pdf_kontext",
-     'bearbeiter_des_belegs(db, angebot.get("created_by"))'),
+     'await verkaeufer_des_angebots(db, angebot) or angebot.get("created_by")'),
     ("routes/purchase.py", "bestell_pdf_html", 'bearbeiter_des_belegs(db, order.get("created_by"))'),
     ("routes/invoices.py", "_rechnungs_kontext",
      'bearbeiter_des_belegs(db, invoice.get("created_by"))'),
 ])
 def test_alle_drei_belege_ueber_einen_helfer(datei, funktion, aufruf):
-    assert aufruf in _funktion(datei, funktion)
+    quelle = _funktion(datei, funktion)
+    assert aufruf in quelle
+    assert "bearbeiter_des_belegs(" in quelle
 
 
 def test_kein_zweiter_helfer():

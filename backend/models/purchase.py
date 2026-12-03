@@ -1,13 +1,13 @@
 """
 Purchase Models für das ERP-System (Einkaufsanfragen, Bestellungen)
 """
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional, Dict, Any, Literal
 from datetime import datetime, timezone
 import uuid
 
 from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, OrdnerBasis
-from .sales import MaterialAlternative, PrintAlternative, StaffedPrice, QuoteItem
+from .sales import MaterialAlternative, PrintAlternative, RptInfo, StaffedPrice, QuoteItem
 
 
 # ============================================================================
@@ -108,6 +108,25 @@ class PurchaseInquiryItem(BaseModel):
     
     # Anhänge
     attachments: List[Attachment] = []
+
+    # RPT-Angaben (frühere Bestellungen) - die **eigene Kopie** der
+    # Einkaufsanfrage (seit 2026-11-26 im Modell, CLAUDE.md 5.5g). Die
+    # Umwandlung aus der Verkaufsanfrage kopiert sie; ein auf der Detailseite
+    # geänderter „Letzter Einkaufspreis“ steht in `price_per_1000` der Angabe
+    # und gilt für Mail und Bestellung. Vorher kannte das Modell das Feld
+    # nicht: Anlegen verwarf es, Lesen blendete es aus.
+    rpt_infos: List[RptInfo] = []
+
+    @model_validator(mode="before")
+    @classmethod
+    def _rpt_aus_altbestand(cls, daten):
+        """Altbestand: ``rpt_purchase_prices`` (paralleler Index) in die
+        Angaben uebernehmen (`utils.rpt.rpt_der_einkaufsposition`)."""
+        if isinstance(daten, dict) and daten.get("rpt_purchase_prices"):
+            from utils.rpt import rpt_der_einkaufsposition
+            daten = {**daten, "rpt_infos": rpt_der_einkaufsposition(daten)}
+            daten.pop("rpt_purchase_prices", None)
+        return daten
     
     # Preiskalkulation (gespeicherte Daten vom Kalkulations-Modal)
     price_calculation: Optional[dict] = None
@@ -138,7 +157,10 @@ class PurchaseInquiry(BaseModel):
     
     items: List[PurchaseInquiryItem] = []
     
+    # `notes` geht in die Mail an jeden angeschriebenen Lieferanten und ins
+    # Angebot; `internal_notes` bleibt intern (`helpers/notizen`, CLAUDE.md 5.1d).
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     
     status: str = "pending"
     
@@ -157,6 +179,7 @@ class PurchaseInquiryCreate(BaseModel):
     folder_id: Optional[str] = None
     items: List[PurchaseInquiryItem] = []
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
     status: str = "pending"
 
 
@@ -266,6 +289,10 @@ class ProductionPlanEntry(BaseModel):
     delivery_year: Optional[int] = None
     
     notes: Optional[str] = None
+    # Interne Notizen der Bestellung - dort steht seit 2026-11-25 auch der
+    # Vermerk einer KW-Verschiebung aus dem Wareneingang (vorher in `notes`,
+    # also auf Bestell-PDF und -Mail).
+    internal_notes: Optional[str] = None
     
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None

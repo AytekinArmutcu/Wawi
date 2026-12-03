@@ -49,7 +49,7 @@ export const CommissionModal = ({ show, onClose, onSubmit, commissionData, setCo
                   }, 0);
                   return (
                     <option key={invoice.id} value={invoice.id}>
-                      {invoice.invoice_number} - {(total || 0).toFixed(2)} &euro; ({getCustomerName(invoice.customer_id)})
+                      {invoice.invoice_number} - {(total || 0).toFixed(2)} &euro; ({getCustomerName(invoice)})
                     </option>
                   );
                 })}

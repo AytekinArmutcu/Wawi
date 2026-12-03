@@ -1,3 +1,4 @@
+import { masseText } from '../shared/masse';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import DOMPurify from 'dompurify';
 import { Package, ArrowDownToLine, PackageCheck, Truck, AlertTriangle, Check, X, Plus, ChevronDown, ChevronRight, Search, Send, Layers, StickyNote, FlaskConical } from 'lucide-react';
@@ -26,10 +27,8 @@ const TOLERANCE_COLORS = {
 };
 
 const formatDimensions = (item) => {
-  const parts = [];
-  if (item.width) parts.push(item.width);
-  if (item.length) parts.push(item.length);
-  let result = parts.length > 0 ? parts.join(' × ') + ' mm' : '-';
+  // Ohne Länge (Meterware) „Breite 400 mm“, kein Strich als Ersatz (shared/masse).
+  let result = masseText(item.width, item.length, { trenner: ' × ' }) || '-';
   const extras = [];
   if (item.bottom_width) extras.push(`Breite unten: ${item.bottom_width}`);
   if (item.bottom_fold) extras.push(`Bodenfalte: ${item.bottom_fold}`);
@@ -541,8 +540,8 @@ const WarenEingangTab = ({ apiClient }) => {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-4 items-end">
-        <div className="flex-1 max-w-xs">
+      <div className="knopfleiste gap-4 items-end">
+        <div className="flex-1 max-w-xs max-md:min-w-[10rem]">
           <label className="text-xs font-medium text-gray-500 mb-1 block">Lieferant</label>
           <select
             className="w-full h-9 rounded-md border border-gray-200 bg-white px-3 text-sm"
@@ -554,7 +553,7 @@ const WarenEingangTab = ({ apiClient }) => {
             {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </div>
-        <div className="flex-1 max-w-xs">
+        <div className="flex-1 max-w-xs max-md:min-w-[10rem]">
             <label className="text-xs font-medium text-gray-500 mb-1 block">Kalenderwoche</label>
             <select
               className="w-full h-9 rounded-md border border-gray-200 bg-white px-3 text-sm"
@@ -604,7 +603,7 @@ const WarenEingangTab = ({ apiClient }) => {
             <span>Toleranz: &lt;20.000 Stk = <strong>-10% / +20%</strong> | &ge;20.000 Stk = <strong>-10% / +10%</strong></span>
           </div>
 
-          <div className="border rounded-lg overflow-hidden">
+          <div className="border rounded-lg overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b">
@@ -623,7 +622,10 @@ const WarenEingangTab = ({ apiClient }) => {
                 {sort.sorted.map((group) => {
                   const isMulti = group.length > 1;
                   const orderNum = group[0].order_number;
-                  const custName = group[0].customer_name;
+                  // Eine Sammelbestellung kann Ware mehrerer Kunden tragen
+                  // (CLAUDE.md §5.1c): dann alle im Gruppenkopf, je Zeile der
+                  // eigene darunter.
+                  const custName = [...new Set(group.map((i) => i.customer_name).filter(Boolean))].join(', ');
                   const eligibleForSend = group.filter(i => !i.sent_to_logistics && i.delivered_quantity > 0);
                   const allSent = group.every(i => i.sent_to_logistics);
                   return (

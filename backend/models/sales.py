@@ -1,8 +1,8 @@
 """
 Sales Models für das ERP-System (Verkaufsanfragen, Angebote)
 """
-from pydantic import BaseModel, Field, field_validator
-from typing import List, Optional, Dict, Any
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_validator
+from typing import Annotated, List, Optional, Dict, Any
 from datetime import datetime, timezone
 import uuid
 
@@ -11,6 +11,32 @@ from .common import Attachment, ItemVariant, OrdnerAendern, OrdnerAnlegen, Ordne
 
 #: Hoechstlaenge der Kunden-Artikelnummer an einer Angebotsposition.
 KUNDEN_ARTIKELNUMMER_MAX = 60
+
+#: Hoechstlaenge der Kundenreferenz an Anfrage und Angebot.
+KUNDENREFERENZ_MAX = 200
+
+
+def kundenreferenz(wert) -> Optional[str]:
+    """Die Referenz des Kunden („Ihre Anfrage“ auf dem Angebot, seit
+    2026-11-26, CLAUDE.md 5.5i) - bereinigt oder ``None``.
+
+    Freier Text (die Anfragenummer des Kunden, „Mail vom 08.01.“), aussen
+    bereinigt, hoechstens ``KUNDENREFERENZ_MAX`` Zeichen; leer heisst
+    „keine“."""
+    if wert is None:
+        return None
+    if not isinstance(wert, str):
+        raise ValueError("Die Kundenreferenz ist ein Text.")
+    text = wert.strip()
+    if not text:
+        return None
+    if len(text) > KUNDENREFERENZ_MAX:
+        raise ValueError(f"Die Kundenreferenz ist höchstens {KUNDENREFERENZ_MAX} Zeichen lang.")
+    return text
+
+
+#: Feldtyp der Kundenreferenz (`kundenreferenz`).
+Kundenreferenz = Annotated[Optional[str], BeforeValidator(kundenreferenz)]
 
 
 def kunden_artikelnummer(wert) -> Optional[str]:
@@ -208,7 +234,14 @@ class SalesInquiry(BaseModel):
     
     items: List[InquiryItem] = []
     
+    # `notes` geht weiter an Einkaufsanfrage (Mail an jeden Lieferanten) und
+    # Angebot (PDF fuer den Kunden). `internal_notes` bleibt intern und laeuft
+    # bei jeder Umwandlung mit (`helpers/notizen`, CLAUDE.md 5.1d).
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
+    # Referenz des Kunden (seit 2026-11-26): laeuft ins Angebot („Ihre
+    # Anfrage“), nie zum Lieferanten.
+    customer_reference: Kundenreferenz = None
     
     status: str = "draft"
     
@@ -222,6 +255,8 @@ class SalesInquiryCreate(BaseModel):
     folder_id: Optional[str] = None
     items: List[InquiryItem] = []
     notes: Optional[str] = None
+    internal_notes: Optional[str] = None
+    customer_reference: Kundenreferenz = None
     status: str = "draft"
 
 
@@ -269,6 +304,23 @@ class ConfirmationFolderUpdate(OrdnerAendern):
 # SALES QUOTE MODELS
 # ============================================================================
 
+class AngeboteneSpezifikation(BaseModel):
+    """``offered_spec`` einer Angebotsposition: die sieben Spezifikationsfelder
+    der urspruenglichen Hauptauswahl (`utils.preiszeilen.SPEZ_FELDER`), mit
+    denselben Typen wie die Hauptfelder von ``QuoteItem``. Nur zum Pruefen
+    beim ``PUT`` (`helpers.updates.angebotene_spezifikation_bewahren`);
+    gespeichert wird ein dict mit den geschickten Schluesseln."""
+    model_config = ConfigDict(extra="forbid")
+
+    material: Optional[str] = None
+    material_thickness: Optional[float] = None
+    material_look: Optional[str] = None
+    compound_materials: Optional[List[Dict[str, Any]]] = None
+    print_sides: Optional[str] = None
+    color_count: Optional[str] = None
+    print_motif: Optional[str] = None
+
+
 class QuoteItem(BaseModel):
     """Position in einem Angebot"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
@@ -307,6 +359,9 @@ class QuoteItem(BaseModel):
     
     # Einkaufs-spezifische Felder
     cliche_costs: Optional[float] = None
+    # Klischee des Lieferanten (Einkauf), ungerundet - `cliche_costs` ist am
+    # Angebot der Kundenbetrag. Die Bestellung uebernimmt diesen Betrag
+    # (`utils/pricing.klischee_fuer_bestellung`, CLAUDE.md 5.4).
     cliche_costs_original: Optional[float] = None
     delivery_time_min: Optional[int] = None  # Lieferzeit von (Wochen)
     delivery_time_max: Optional[int] = None  # Lieferzeit bis (Wochen)
@@ -380,6 +435,12 @@ class QuoteItem(BaseModel):
     # Position approval status
     approved: Optional[bool] = None
     selected_quantity: Optional[int] = None
+    # Die urspruengliche Hauptauswahl, bevor die Freigabe die gewaehlte
+    # Alternative in die Hauptfelder schreibt (Material, Staerke, Optik,
+    # Verbund, Druckseiten, Farbanzahl, Motiv). Gelesen ueber
+    # `utils/preiszeilen.angebotene_spezifikation` (CLAUDE.md 5.4). Steht im
+    # Modell, sonst strippt das `response_model` es weg.
+    offered_spec: Optional[Dict[str, Any]] = None
 
     # Teillieferungen (Etappe 2). Jede Teillieferung = angekündigte Menge + Datum
     # (+ optional Notiz). delivered_quantity ist die Summe aller quantity-Werte
@@ -410,6 +471,13 @@ class QuoteItem(BaseModel):
     # Lagerware-Position. Die Auftragsbestätigung zeigt dafür die volle
     # Angebotsposition, nicht diesen Rest.
     is_stock_shortfall: Optional[bool] = False
+    # Nur an Bestellpositionen (seit 2026-11-11, CLAUDE.md 5.4): das Angebot
+    # berechnet dem Kunden Klischee, der Einkauf des Lieferanten ist nicht
+    # bekannt (`utils/pricing.klischee_fuer_bestellung`). Die Bestell-
+    # Detailseite zeigt "Klischee EK pruefen" und setzt das Kennzeichen auf
+    # False, sobald jemand den Betrag eintraegt. Steht im Modell, damit
+    # `PUT /purchase-orders` es aus dem Rumpf nimmt (`bewahre_serverfelder`).
+    cliche_ek_pruefen: Optional[bool] = None
     # Aus der Auftragsbestätigung heraus bereits ausgelagerte Menge. Teilmengen
     # sind erlaubt, deshalb kumulativ.
     picked_quantity: Optional[int] = None
@@ -443,6 +511,8 @@ class SalesQuote(BaseModel):
     merged_into: Optional[str] = None
     merged_from: List[str] = []
     folder_id: Optional[str] = None
+    # „Ihre Anfrage“ auf dem Angebots-PDF (seit 2026-11-26, CLAUDE.md 5.5i).
+    customer_reference: Kundenreferenz = None
     items: List[QuoteItem] = []
     subtotal: float = 0.0
     tax_rate: float = 19.0
@@ -461,6 +531,12 @@ class SalesQuote(BaseModel):
     delivery_address: Optional[dict] = None  # {id, name, company, street, postal_code, city, country, additional_info}
     payment_terms: Optional[str] = None    # Zahlungsbedingungen
     delivery_terms: Optional[str] = None   # Lieferbedingungen
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None
@@ -556,6 +632,9 @@ class SalesQuoteCreate(BaseModel):
     # Projekt, Freigabe von vorn).
     copied_from_quote_id: Optional[str] = None
     folder_id: Optional[str] = None
+    customer_reference: Kundenreferenz = None
+    # Verkaeufer; ohne Angabe der Anlegende (`helpers/verkaeufer`).
+    seller_id: Optional[str] = None
     items: List[SalesQuoteItemCreate] = []
     notes: Optional[str] = None
     internal_notes: Optional[str] = None
@@ -742,6 +821,12 @@ class OrderConfirmation(BaseModel):
     vorkasse_amount: Optional[float] = None          # Vorauszahlungs-Betrag
     vorkasse_paid: bool = False                      # Vorkasse bezahlt?
     vorkasse_paid_date: Optional[str] = None         # Datum der Vorkasse-Zahlung
+    # Verkaeufer (seit 2026-11-26, CLAUDE.md 5.11): Nutzer-ID, nicht der
+    # Anleger. Belegt `helpers/verkaeufer`; beim Lesen steht hier der
+    # wirksame Verkaeufer, auch fuer Altbestand ohne Feld, und der Name
+    # daneben (nie gespeichert, gesperrt im PUT).
+    seller_id: Optional[str] = None
+    seller_name: Optional[str] = None
     created_by: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: Optional[datetime] = None
