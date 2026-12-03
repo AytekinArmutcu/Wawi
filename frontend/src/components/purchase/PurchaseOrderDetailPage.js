@@ -586,9 +586,11 @@ const PurchaseOrderDetailPage = ({ apiClient }) => {
         onShowProjectModal={() => setShowProjectModal(true)}
       />
 
-      <div className="grid grid-cols-3 gap-6">
+      {/* Schmal (unter 768 px) eine Spalte, sonst wie bisher zwei Drittel und
+          ein Drittel. */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Left Column */}
-        <div className="col-span-2 space-y-6">
+        <div className="md:col-span-2 space-y-6">
           <OrderDetailsCard
             order={order}
             editing={editing}

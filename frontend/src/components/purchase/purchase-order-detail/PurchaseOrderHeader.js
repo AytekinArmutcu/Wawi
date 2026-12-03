@@ -28,13 +28,13 @@ const PurchaseOrderHeader = ({
   const bestellbar = !bereitsBestellt && !['merged', 'cancelled'].includes(order.status);
 
   return (
-    <div className="flex items-center justify-between">
+    <div className="seitenkopf">
       <div className="flex items-center gap-4">
         <Button variant="ghost" onClick={onNavigateBack}>
           <ArrowLeft className="h-4 w-4 mr-2" />
           Zurück
         </Button>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-2xl font-bold text-gray-900">
             Bestellung {order.order_number}
           </h1>
@@ -67,7 +67,7 @@ const PurchaseOrderHeader = ({
         </div>
       </div>
 
-      <div className="flex gap-2">
+      <div className="knopfleiste">
         {!editing ? (
           <>
             <Button variant="outline" onClick={onEdit}>

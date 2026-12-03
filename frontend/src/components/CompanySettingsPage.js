@@ -24,7 +24,7 @@ const CompanySettingsPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6" data-testid="company-settings-page">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Unternehmenseinstellungen</h1>
           <p className="text-gray-600">Verwalten Sie Ihre Unternehmensdaten für Belege und Rechnungen</p>

@@ -220,148 +220,156 @@ const StockTab = ({ toast, initialCriticalOnly = false }) => {
         </Button>
       </div>
 
-      {/* Tabellen-Header */}
-      <div className={`grid ${GRID_COLS} gap-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider`}>
-        <span></span>
-        <SortHeader label="Produkt" sortKey="article_name" sortConfig={sd.sortConfig} onSort={sd.requestSort} />
-        <SortHeader label="Artikel" sortKey="variant_number" sortConfig={sd.sortConfig} onSort={sd.requestSort} />
-        <SortHeader label="Festpreis" sortKey="preis" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
-        <SortHeader label="Eingelagert" sortKey="eingelagert" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
-        <SortHeader label="Geplant" sortKey="geplant" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
-        <SortHeader label="In Kommissionierung" sortKey="in_verpackung" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
-        <SortHeader label="Fertig" sortKey="fertig" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
-      </div>
-
-      {/* Artikel-Gruppen */}
-      <div className="space-y-1.5">
-        {sd.groups.length === 0 && (
-          <div className="text-center text-gray-400 py-10 border rounded" data-testid="stock-empty">
-            {sd.criticalOnly
-              ? 'Keine kritische Lagerware — alle Bestände sind ausreichend.'
-              : sd.plannedOnly
-                ? 'Keine geplanten Auslagerungen vorhanden.'
-                : 'Keine Lagerbestände vorhanden.'}
+      {/* Kopf und Zeilen teilen sich feste Spalten (`GRID_COLS`): schmal wird
+          die Liste als Ganzes gewischt, statt rechts abgeschnitten zu werden.
+          Ohne Zeilen keine Mindestbreite, sonst stuende der Leerhinweis
+          ausserhalb des Bildes. */}
+      <div className="max-md:overflow-x-auto">
+        <div className={`${sd.groups.length > 0 ? 'max-md:min-w-[60rem] ' : ''}space-y-4`}>
+          {/* Tabellen-Header */}
+          <div className={`grid ${GRID_COLS} gap-2 px-3 text-xs font-medium text-gray-500 uppercase tracking-wider`}>
+            <span></span>
+            <SortHeader label="Produkt" sortKey="article_name" sortConfig={sd.sortConfig} onSort={sd.requestSort} />
+            <SortHeader label="Artikel" sortKey="variant_number" sortConfig={sd.sortConfig} onSort={sd.requestSort} />
+            <SortHeader label="Festpreis" sortKey="preis" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
+            <SortHeader label="Eingelagert" sortKey="eingelagert" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
+            <SortHeader label="Geplant" sortKey="geplant" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
+            <SortHeader label="In Kommissionierung" sortKey="in_verpackung" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
+            <SortHeader label="Fertig" sortKey="fertig" sortConfig={sd.sortConfig} onSort={sd.requestSort} align="right" />
           </div>
-        )}
 
-        {sd.groups.map((g) => {
-          const isOpen = sd.expanded.has(g.key);
-          if (g.isPlanned) {
-            return (
-              <div key={g.key} className="border rounded-lg bg-amber-50/50 border-amber-200 shadow-sm" data-testid={`stock-planned-${g.id}`}>
-                <button
-                  type="button"
-                  onClick={() => sd.toggle(g.key)}
-                  className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-amber-50 text-left`}
-                  data-testid={`stock-toggle-${g.key}`}
-                >
-                  {isOpen ? <ChevronDown className="h-4 w-4 text-amber-500" /> : <ChevronRight className="h-4 w-4 text-amber-500" />}
-                  <span className="min-w-0">
-                    <span className="font-semibold text-gray-900 text-sm truncate block">{g.article_name}</span>
-                    <span className="text-[11px] text-amber-800 inline-flex items-center gap-1">
-                      <CalendarClock className="h-3 w-3" />
-                      GEPLANT KW {g.calendar_week}/{g.calendar_year} → {g.planned_customer_name || '—'}
-                    </span>
-                  </span>
-                  <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
-                  <span className="text-right text-sm text-gray-300">—</span>
-                  <span className="text-right text-sm text-gray-300">—</span>
-                  <span className="text-right tabular-nums text-sm font-semibold text-amber-700">{formatNum(g.quantity)}</span>
-                  <span className="text-right text-sm text-gray-300">—</span>
-                  <span className="text-right text-sm text-gray-300">—</span>
-                </button>
-
-                {isOpen && (
-                  <PlannedDetails
-                    planned={g}
-                    onCancelPlan={sd.cancelPlan}
-                  />
-                )}
+          {/* Artikel-Gruppen */}
+          <div className="space-y-1.5">
+            {sd.groups.length === 0 && (
+              <div className="text-center text-gray-400 py-10 border rounded" data-testid="stock-empty">
+                {sd.criticalOnly
+                  ? 'Keine kritische Lagerware — alle Bestände sind ausreichend.'
+                  : sd.plannedOnly
+                    ? 'Keine geplanten Auslagerungen vorhanden.'
+                    : 'Keine Lagerbestände vorhanden.'}
               </div>
-            );
-          }
-          const critical = g.stock_level === 'empty' || g.stock_level === 'low';
-          return (
-            <div
-              key={g.key}
-              className={`border rounded-lg shadow-sm ${critical ? 'bg-red-50/40 border-red-200' : 'bg-white'}`}
-              data-testid={`stock-group-${g.key}`}
-            >
-              <button
-                type="button"
-                onClick={() => sd.toggle(g.key)}
-                className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-gray-50 text-left`}
-                data-testid={`stock-toggle-${g.key}`}
-              >
-                {isOpen ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
-                <span className="min-w-0">
-                  <span className="font-semibold text-gray-900 text-sm truncate block">{g.article_name}</span>
-                  <StockLevelBadge
-                    level={g.stock_level}
-                    minStock={g.stock_article?.min_stock}
-                    testId={`stock-level-${g.key}`}
-                  />
-                  {/* Nachbestellt, aber noch nicht eingelagert (Bestellung auf
-                      das Lager, Liefer-KW aus der Bestellung). */}
-                  {zulaufZusammenfassung(g).menge > 0 && (
-                    <span
-                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap"
-                      title={zulaufTooltip(g)}
-                      data-testid={`stock-zulauf-${g.key}`}
-                    >
-                      {zulaufBadgeText(g)}
-                    </span>
-                  )}
-                  {/* Herkunft der eingelagerten Lose. Bei mehreren Kunden in
-                      einer Zeile steht hier „gemischt" — der Auslager-Dialog
-                      belegt dann bewusst nichts vor (§5.5a). */}
-                  {g.origin_customer ? (
-                    <span
-                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
-                      title="Für diesen Kunden produziert und über die Pickliste eingelagert"
-                      data-testid={`stock-origin-${g.key}`}
-                    >
-                      für {g.origin_customer.customer_name}
-                    </span>
-                  ) : (g.origin_customers || []).length > 1 && (
-                    <span
-                      className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200"
-                      title={(g.origin_customers || [])
-                        .map((o) => `${o.customer_name || 'ohne Herkunft'}: ${(o.quantity || 0).toLocaleString('de-DE')} Stk.`)
-                        .join('\n')}
-                      data-testid={`stock-origin-mixed-${g.key}`}
-                    >
-                      Herkunft gemischt
-                    </span>
-                  )}
-                </span>
-                <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
-                <span className="text-right tabular-nums text-sm text-gray-700">
-                  {formatPrice(g.stock_article?.price_per_1000)}
-                </span>
-                <span className="text-right tabular-nums text-sm font-semibold text-[#86154B]">{formatNum(g.offen)}</span>
-                <span className="text-right text-sm text-gray-300">—</span>
-                <span className="text-right tabular-nums text-sm">{formatNum(g.in_verpackung)}</span>
-                <span className="text-right tabular-nums text-sm">{formatNum(g.fertig)}</span>
-              </button>
+            )}
 
-              {isOpen && (
-                <StockGroupDetails
-                  group={g}
-                  onOpenPick={openPick}
-                  onCorrect={openCorrect}
-                  onDelete={sd.deletePosition}
-                  onBookIn={openBooking}
-                  onEditMaster={openEditArticle}
-                  onDeleteMaster={sd.deleteStockArticle}
-                  onCreateMaster={openArticleForGroup}
-                  onCreateQuote={createQuote}
-                  onReorder={openReorder}
-                />
-              )}
-            </div>
-          );
-        })}
+            {sd.groups.map((g) => {
+              const isOpen = sd.expanded.has(g.key);
+              if (g.isPlanned) {
+                return (
+                  <div key={g.key} className="border rounded-lg bg-amber-50/50 border-amber-200 shadow-sm" data-testid={`stock-planned-${g.id}`}>
+                    <button
+                      type="button"
+                      onClick={() => sd.toggle(g.key)}
+                      className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-amber-50 text-left`}
+                      data-testid={`stock-toggle-${g.key}`}
+                    >
+                      {isOpen ? <ChevronDown className="h-4 w-4 text-amber-500" /> : <ChevronRight className="h-4 w-4 text-amber-500" />}
+                      <span className="min-w-0">
+                        <span className="font-semibold text-gray-900 text-sm truncate block">{g.article_name}</span>
+                        <span className="text-[11px] text-amber-800 inline-flex items-center gap-1">
+                          <CalendarClock className="h-3 w-3" />
+                          GEPLANT KW {g.calendar_week}/{g.calendar_year} → {g.planned_customer_name || '—'}
+                        </span>
+                      </span>
+                      <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
+                      <span className="text-right text-sm text-gray-300">—</span>
+                      <span className="text-right text-sm text-gray-300">—</span>
+                      <span className="text-right tabular-nums text-sm font-semibold text-amber-700">{formatNum(g.quantity)}</span>
+                      <span className="text-right text-sm text-gray-300">—</span>
+                      <span className="text-right text-sm text-gray-300">—</span>
+                    </button>
+
+                    {isOpen && (
+                      <PlannedDetails
+                        planned={g}
+                        onCancelPlan={sd.cancelPlan}
+                      />
+                    )}
+                  </div>
+                );
+              }
+              const critical = g.stock_level === 'empty' || g.stock_level === 'low';
+              return (
+                <div
+                  key={g.key}
+                  className={`border rounded-lg shadow-sm ${critical ? 'bg-red-50/40 border-red-200' : 'bg-white'}`}
+                  data-testid={`stock-group-${g.key}`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => sd.toggle(g.key)}
+                    className={`w-full grid ${GRID_COLS} gap-2 px-3 py-3 items-center hover:bg-gray-50 text-left`}
+                    data-testid={`stock-toggle-${g.key}`}
+                  >
+                    {isOpen ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
+                    <span className="min-w-0">
+                      <span className="font-semibold text-gray-900 text-sm truncate block">{g.article_name}</span>
+                      <StockLevelBadge
+                        level={g.stock_level}
+                        minStock={g.stock_article?.min_stock}
+                        testId={`stock-level-${g.key}`}
+                      />
+                      {/* Nachbestellt, aber noch nicht eingelagert (Bestellung auf
+                          das Lager, Liefer-KW aus der Bestellung). */}
+                      {zulaufZusammenfassung(g).menge > 0 && (
+                        <span
+                          className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-sky-50 text-sky-700 border border-sky-200 whitespace-nowrap"
+                          title={zulaufTooltip(g)}
+                          data-testid={`stock-zulauf-${g.key}`}
+                        >
+                          {zulaufBadgeText(g)}
+                        </span>
+                      )}
+                      {/* Herkunft der eingelagerten Lose. Bei mehreren Kunden in
+                          einer Zeile steht hier „gemischt" — der Auslager-Dialog
+                          belegt dann bewusst nichts vor (§5.5a). */}
+                      {g.origin_customer ? (
+                        <span
+                          className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          title="Für diesen Kunden produziert und über die Pickliste eingelagert"
+                          data-testid={`stock-origin-${g.key}`}
+                        >
+                          für {g.origin_customer.customer_name}
+                        </span>
+                      ) : (g.origin_customers || []).length > 1 && (
+                        <span
+                          className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200"
+                          title={(g.origin_customers || [])
+                            .map((o) => `${o.customer_name || 'ohne Herkunft'}: ${(o.quantity || 0).toLocaleString('de-DE')} Stk.`)
+                            .join('\n')}
+                          data-testid={`stock-origin-mixed-${g.key}`}
+                        >
+                          Herkunft gemischt
+                        </span>
+                      )}
+                    </span>
+                    <span className="text-gray-600 text-sm truncate">{g.variant_number || '—'}</span>
+                    <span className="text-right tabular-nums text-sm text-gray-700">
+                      {formatPrice(g.stock_article?.price_per_1000)}
+                    </span>
+                    <span className="text-right tabular-nums text-sm font-semibold text-[#86154B]">{formatNum(g.offen)}</span>
+                    <span className="text-right text-sm text-gray-300">—</span>
+                    <span className="text-right tabular-nums text-sm">{formatNum(g.in_verpackung)}</span>
+                    <span className="text-right tabular-nums text-sm">{formatNum(g.fertig)}</span>
+                  </button>
+
+                  {isOpen && (
+                    <StockGroupDetails
+                      group={g}
+                      onOpenPick={openPick}
+                      onCorrect={openCorrect}
+                      onDelete={sd.deletePosition}
+                      onBookIn={openBooking}
+                      onEditMaster={openEditArticle}
+                      onDeleteMaster={sd.deleteStockArticle}
+                      onCreateMaster={openArticleForGroup}
+                      onCreateQuote={createQuote}
+                      onReorder={openReorder}
+                    />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       <LagerPickModal

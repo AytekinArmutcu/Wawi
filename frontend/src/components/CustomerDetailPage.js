@@ -47,17 +47,17 @@ const CustomerDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="outline" onClick={() => cd.navigate('/customers')} className="flex items-center">
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-3xl font-bold">
               {cd.isNewCustomer ? 'Neuer Kunde' : (cd.customer.company || `${cd.customer.first_name} ${cd.customer.last_name}`)}
             </h1>
             {!cd.isNewCustomer && (
-              <p className="text-gray-600 flex items-center gap-2">
+              <p className="text-gray-600 flex max-md:flex-wrap items-center gap-2">
                 Kundennummer: {cd.customer.customer_number}
                 {cd.customer.customer_type === 'interessent' ? (
                   <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 font-medium">Interessent</span>
@@ -68,7 +68,7 @@ const CustomerDetailPage = ({ apiClient }) => {
             )}
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           {cd.editing ? (
             <>
               <Button onClick={() => cd.isNewCustomer ? cd.navigate('/customers') : cd.setEditing(false)} variant="outline">
@@ -97,7 +97,7 @@ const CustomerDetailPage = ({ apiClient }) => {
       {/* Tabs */}
       {!cd.isNewCustomer && (
         <div className="border-b border-gray-200">
-          <nav className="-mb-px flex space-x-8">
+          <nav className="-mb-px reiterleiste space-x-8">
             {TABS.filter((tab) => !tab.recht || hatRecht(angemeldeterNutzer(), tab.recht)).map((tab) => {
               const Icon = tab.icon;
               return (

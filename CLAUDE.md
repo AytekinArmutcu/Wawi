@@ -6957,10 +6957,42 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     eine Breakpoint-Klasse setzt, nimmt als Grundwert keine Klasse aus App.css.
   - Ein auf dem Desktop eingeklapptes Menü zeigt im Overlay trotzdem die Namen.
     Nach X, Escape oder Klick daneben geht der Fokus zurück an den Menüknopf.
-  - **Nur der Rahmen.** Die Seiten selbst sind nicht durchgehend für schmale
-    Breiten gebaut (Knopfleisten im Seitenkopf, breite Tabellen); `<main>`
-    schneidet seitlich ab (`overflow-x-hidden`).
-  - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`.
+  - **Die Seiten** (seit 2026-12-03): `<main>` schneidet seitlich ab
+    (`overflow-x-hidden`), deshalb folgen alle Übersichten und Detailseiten
+    einem Muster. Die Bausteine stehen einmal in `index.css`
+    (`@layer components`):
+    - `seitenkopf` – Kopfzeile aus Titel und Knöpfen. Schmal bricht sie um,
+      jeder Teil darf schrumpfen, lange Wörter im Titel brechen; der
+      Titelblock einer Detailseite (neben „Zurück“) trägt `min-w-0`.
+    - `knopfleiste` – Knopfgruppe oder Filterzeile, schmal umbrechend. Die
+      Ausrichtung steht am Element (`knopfleiste items-center`). Ein Suchfeld
+      mit `flex-1` bekommt `max-md:min-w-[14rem]`, sonst schrumpft es auf
+      das Symbol.
+    - `reiterleiste` – Reiter wischbar (`overflow-x-auto`, Reiter
+      `shrink-0 whitespace-nowrap`), auch ab 768 px.
+    - **Jede Tabelle** in einem eigenen `overflow-x-auto`-Kasten (am
+      `card-body p-0` oder statt `overflow-hidden` am gerahmten Kasten).
+      Listen aus festen Spaltenrastern (Pickliste, Kommissionierung,
+      Warenausgang, Lagerbestand) wischen schmal als Ganzes:
+      `max-md:overflow-x-auto` mit `max-md:min-w-[60rem]`, ohne Zeilen keine
+      Mindestbreite (sonst stünde der Leerhinweis außerhalb des Bildes).
+    - Feste Raster der Detailseiten schmal einspaltig (Bestellung:
+      `grid-cols-1 md:grid-cols-3`).
+  - **Ab 768 px ändert sich nichts.** Umbruch, Schrumpfen und Mindestbreiten
+    hängen an `max-md:`, derselben Grenze wie die Overlay-Seitenleiste.
+    Belegt mit einem Pixelvergleich von 40 Seiten bei 1440×900 gegen den
+    Stand davor. Ohne die Grenze rutschten im Angebot- und AB-Detail die
+    Knöpfe in eine zweite Zeile (langer Kundenname), und der Scroll-Kasten
+    des Lagerbestands schnitt die Zeilenschatten ab. Zwischen 768 und etwa
+    1280 px (Tablet, schmales Fenster mit Seitenleiste) kann ein voller Kopf
+    deshalb weiter gequetscht werden wie vorher; Tabellen und Reiter wischen
+    dort schon.
+  - **Neue Seiten:** Kopf mit `seitenkopf`, Tabellen im Kasten.
+    `backend/tests/test_schmale_seiten.py` meldet eine `<h1>` unter einem
+    eigenen `justify-between` und Tabellen ohne Kasten; Dialoge sind
+    ausgenommen (`DIALOG_TABELLEN`), sie sind bei 390 px nicht geprüft.
+  - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`,
+    `backend/tests/test_schmale_seiten.py`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz

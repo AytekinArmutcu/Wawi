@@ -188,7 +188,7 @@ const DatevExportTab = ({ toast }) => {
             </div>
           )}
 
-          <div className="border rounded-lg overflow-hidden bg-white">
+          <div className="border rounded-lg overflow-x-auto bg-white">
             <table className="w-full text-xs" data-testid="datev-bookings-table">
               <thead>
                 <tr className="bg-gray-50 border-b">

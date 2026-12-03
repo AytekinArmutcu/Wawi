@@ -27,7 +27,7 @@ const LogistikPage = () => {
   return (
     <div className="p-6 max-w-[1400px] mx-auto">
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="seitenkopf mb-6">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Logistik</h1>
           <p className="text-sm text-gray-500 mt-0.5">Pickliste, Fracht & Lieferscheine</p>
@@ -36,7 +36,7 @@ const LogistikPage = () => {
 
       {/* Tabs */}
       <div className="border-b mb-6">
-        <div className="flex gap-1">
+        <div className="reiterleiste gap-1">
           {tabs.map(tab => (
             <button
               key={tab.key}

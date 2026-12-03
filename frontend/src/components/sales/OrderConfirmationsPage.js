@@ -133,7 +133,7 @@ const OrderConfirmationsPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Auftragsbestätigungen</h1>
           <p className="text-gray-600 mt-1">Automatisch erstellt wenn Bestellung auf &quot;bestellt&quot; gesetzt wird</p>
@@ -152,8 +152,8 @@ const OrderConfirmationsPage = ({ apiClient }) => {
       <OrdnerLeiste ordner={ordner} ausgeblendet={ausgeblendet} />
 
       {/* Search and Filter */}
-      <div className="flex gap-4 items-center">
-        <div className="relative flex-1">
+      <div className="knopfleiste gap-4 items-center">
+        <div className="relative flex-1 max-md:min-w-[14rem]">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
           <input
             type="text"

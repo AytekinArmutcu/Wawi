@@ -373,12 +373,12 @@ const SalesQuotesPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Verkaufsangebote</h1>
           <p className="text-gray-600">Angebote verwalten und freigeben</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="knopfleiste items-center">
           {combineMode ? (
             <>
               <button
@@ -454,8 +454,8 @@ const SalesQuotesPage = ({ apiClient }) => {
       <OrdnerLeiste ordner={ordner} ausgeblendet={ausgeblendet} />
 
       {/* Search Box and Status Filter */}
-      <div className="flex gap-4 items-center">
-        <div className="relative flex-1">
+      <div className="knopfleiste gap-4 items-center">
+        <div className="relative flex-1 max-md:min-w-[14rem]">
           <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-5 w-5 text-gray-400" />
           <input
             type="text"

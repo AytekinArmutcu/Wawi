@@ -22,7 +22,7 @@ const ProductSettingsPage = ({ apiClient }) => {
 
       {/* Tabs */}
       <div className="border-b border-gray-200">
-        <nav className="-mb-px flex space-x-8">
+        <nav className="-mb-px reiterleiste space-x-8">
           {[
             { id: 'properties', name: 'Eigenschaften' },
             { id: 'templates', name: 'Produkt-Templates' },

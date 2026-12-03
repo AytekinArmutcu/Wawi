@@ -131,12 +131,12 @@ const CommissionsPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6" data-testid="commissions-page">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900" data-testid="commissions-title">Provisionsliste</h1>
           <p className="text-gray-600">Vertriebspartner und Provisionen verwalten</p>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           <button onClick={() => setShowCommissionModal(true)} className="btn btn-secondary" data-testid="create-commission-btn">
             <TrendingUp className="h-4 w-4" /> Provision erstellen
           </button>

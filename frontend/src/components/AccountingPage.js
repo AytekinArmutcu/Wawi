@@ -70,7 +70,7 @@ const AccountingPage = ({ apiClient }) => {
       {/* Tabs */}
       <div className="card">
         <div className="card-body p-0">
-          <div className="flex border-b border-gray-200">
+          <div className="reiterleiste border-b border-gray-200">
             {tabs.map(({ key, label, icon: Icon }) => (
               <button key={key} onClick={() => setActiveTab(key)}
                 className={`px-6 py-3 font-medium text-sm ${activeTab === key ? 'border-b-2 border-primary text-primary bg-blue-50' : 'text-gray-500 hover:text-gray-700'}`}

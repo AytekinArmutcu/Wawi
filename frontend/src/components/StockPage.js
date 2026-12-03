@@ -22,7 +22,7 @@ const StockPage = ({ apiClient }) => {
 
       {/* Tab Navigation */}
       <div className="border-b border-gray-200">
-        <nav className="flex gap-6" data-testid="stock-tabs">
+        <nav className="reiterleiste gap-6" data-testid="stock-tabs">
           {TABS.map(tab => {
             const Icon = tab.icon;
             const isActive = activeTab === tab.key;

@@ -244,7 +244,7 @@ const DeliveryNoteTab = ({ toast }) => {
           <p className="text-sm">Keine Lieferscheine vorhanden</p>
         </div>
       ) : (
-        <div className="border rounded-lg overflow-hidden">
+        <div className="border rounded-lg overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-gray-50">
               <tr>

@@ -315,14 +315,14 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="ghost" size="sm" onClick={() => navigate('/sales/order-confirmations')}>
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">Auftragsbestätigung {confirmation.confirmation_number}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex max-md:flex-wrap items-center gap-2">
               <p className="text-sm text-gray-500">
                 Kunde: {confirmation.customer_name}
                 {confirmation.quote_number && (
@@ -343,7 +343,7 @@ const OrderConfirmationDetailPage = ({ apiClient }) => {
             </div>
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           {editing ? (
             <>
               <Button variant="ghost" onClick={() => { setEditing(false); setEditForm(confirmation); }}>Abbrechen</Button>

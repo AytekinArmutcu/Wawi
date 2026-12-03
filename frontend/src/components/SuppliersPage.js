@@ -85,12 +85,12 @@ const SuppliersPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Lieferanten</h1>
           <p className="text-gray-600">Verwalten Sie Ihre Geschäftspartner</p>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="knopfleiste items-center">
           {deleteMode ? (
             <>
               <button
