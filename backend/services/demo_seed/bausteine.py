@@ -576,11 +576,22 @@ async def lieferung(m: Motor, oid: str, index: int, *, ziel: datetime, menge: in
 
 
 async def eingang(m: Motor, oid: str, index: int, menge: int, *, ziel: datetime) -> None:
-    """Ist-Menge im Wareneingang erfassen (Lager)."""
+    """Ist-Menge im Wareneingang erfassen (Lager).
+
+    Das Eingangsdatum (``received_at``, schreibt der Endpunkt bei der ersten
+    Erfassung) wandert mit auf ``ziel`` - daran haengen Liefertreue,
+    Lieferzeit und die Wareneingaenge des Dashboards. Bei einer spaeteren
+    Korrektur der Menge steht es schon und bleibt, wo es ist."""
+    vorher = await m.db.purchase_orders.find_one({"id": oid}, {"_id": 0, "items.received_at": 1})
+    positionen = (vorher or {}).get("items") or []
+    erste_erfassung = not (index < len(positionen) and positionen[index].get("received_at"))
     antwort = await m.put("/api/warehouse/incoming/receive", als="lager", json={
         "items": [{"order_id": oid, "item_index": index, "delivered_quantity": menge}]})
     _pruefe_ergebnisse(antwort, "Wareneingang")
-    await m.datieren("purchase_orders", oid, ziel, felder=("updated_at",))
+    felder = ("updated_at",)
+    if erste_erfassung and menge > 0:
+        felder += (f"items[{index}].received_at",)
+    await m.datieren("purchase_orders", oid, ziel, felder=felder)
 
 
 async def muster_eingang(m: Motor, oid: str, index: int, menge: int, *, ziel: datetime,

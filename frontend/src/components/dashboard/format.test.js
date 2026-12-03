@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
-  formatAnzahl, formatEuro, formatProzent, formatStueck, formatTausend, formatWert,
+  formatAnzahl, formatEuro, formatProzent, formatStueck, formatTage, formatTausend, formatWert,
   monatKurz, veraenderungProzent, vorjahrVergleich,
 } from './format';
 
 describe('Formatierer des Dashboards', () => {
+  it('Tage mit hoechstens einer Nachkommastelle, genau eins in der Einzahl', () => {
+    expect(formatTage(2.4)).toBe('2,4 Tage');
+    expect(formatTage(12)).toBe('12 Tage');
+    expect(formatTage(1)).toBe('1 Tag');
+    expect(formatTage(0)).toBe('0 Tage');
+    expect(formatTage(null)).toBe('–');
+    expect(formatWert(23.44, 'tage')).toBe('23,4 Tage');
+  });
+
   it('Euro ganz, ab einer Million in Mio', () => {
     expect(formatEuro(84300)).toBe('84.300 €');
     expect(formatEuro(84300.6)).toBe('84.301 €');

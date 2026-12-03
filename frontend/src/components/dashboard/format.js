@@ -2,7 +2,7 @@
  * Zahlen des Dashboards in deutscher Schreibweise.
  *
  * Der Server liefert Rohwerte samt Einheit (`eur`, `stueck`, `prozent`,
- * `anzahl`); wie sie aussehen, entscheidet nur diese Datei. Ein fehlender
+ * `anzahl`, `tage`); wie sie aussehen, entscheidet nur diese Datei. Ein fehlender
  * Wert (`null`) ist keine 0, sondern „–".
  */
 
@@ -34,11 +34,21 @@ export const formatProzent = (wert) => {
 /** Eine Anzahl: „1.204". */
 export const formatAnzahl = (wert) => (istZahl(wert) ? zahl(Math.round(wert)) : LEER);
 
+/** Eine Dauer: „2,4 Tage", „12 Tage", genau eins ist „1 Tag". */
+export const formatTage = (wert) => {
+  if (!istZahl(wert)) return LEER;
+  const text = wert.toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  return `${text} ${text === '1' ? 'Tag' : 'Tage'}`;
+};
+
+// Die Einheiten des Servers (`dashboard_bereiche.EINHEITEN`); ein Test dort
+// hält beide Listen aneinander.
 const FORMATE = {
   eur: formatEuro,
   stueck: formatStueck,
   prozent: formatProzent,
   anzahl: formatAnzahl,
+  tage: formatTage,
 };
 
 /** Wert nach Einheit; eine unbekannte Einheit zählt wie `anzahl`. */

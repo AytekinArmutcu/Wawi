@@ -156,7 +156,7 @@ def assert_status_transition(payload: Mapping[str, Any], vorhanden: Mapping[str,
 #: hält die Liste gegen jeden Schreiber ``items.<i>.<feld>``.
 WARENEINGANG_FELDER = (
     "deliveries", "delivered_quantity", "ready_for_incoming",
-    "received_quantity", "sample_quantity", "sent_to_logistics",
+    "received_quantity", "received_at", "sample_quantity", "sent_to_logistics",
     "deviation_email_sent", "deviation_email_sent_at",
 )
 

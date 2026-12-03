@@ -1682,6 +1682,7 @@ bleibt der Endpunkt allgemein (Tests hängen daran).
 > der ersten.
 >
 > **Die Felder des Wareneingangs stehen in keinem Modell** (`received_quantity`,
+> `received_at` (seit 2026-12-03, §5.8),
 > `sent_to_logistics`, `sample_quantity`, `delivered_quantity`,
 > `quote_position_number` …). `PUT /purchase-orders/{id}` parst die Positionen
 > aber als `QuoteItem`, und Pydantic verwirft Unbekanntes. Deshalb läuft das
@@ -4478,6 +4479,44 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   - „Bestellt“ schreibt dafür `ordered_at` an die Bestellung; ohne das Feld
     zählt das Bestellvolumen nach `created_at`.
   - `tests/test_dashboard_bereiche.py`.
+  - **Aufbau und Umfang seit 2026-12-03:** oben die Kennzahlen als Karten,
+    ohne Überschrift; darunter „Zu erledigen“ als **Leiste**
+    (`dashboard/Leiste.jsx`): je Aufgabe mit Anzahl > 0 ein Feld mit Link,
+    Hinweis und Betrag stehen beim Überfahren (`title`). Erledigte Punkte
+    (0) stehen nicht mehr da, ohne offene Aufgabe „Nichts zu erledigen“. Der
+    Überblick zeigt dieselbe Leiste je Bereich.
+    - Eine Kennzahl trägt neben `wert`, `vorjahr` und `hinweis` eine
+      Zusatzzeile `zusatz` (fertiger Text, bei Monatswerten „Jahr: …“).
+      Neue Einheit `tage`; die Einheiten stehen in
+      `dashboard_bereiche.EINHEITEN` und `dashboard/format.js`, ein Test hält
+      beide aneinander.
+    - Je Bereich acht bis zwölf Kennzahlen (`BEREICHE`), dazu Verlauf über
+      zwölf Monate und Rangliste: Überblick Umsatz und Top-Kunden, Verkauf
+      Auftragseingang und Top-Kunden nach Auftragseingang, Einkauf
+      Bestellvolumen und Top-Lieferanten. Die Oberfläche kennt nur die
+      Feldnamen (`BereichAnsicht.VERLAEUFE`, `RANGLISTEN`).
+    - **Die Marge** ist Rohertrag durch den VK **derselben** Positionen
+      (`rohertrag_teile`), nicht durch den ganzen Auftragseingang: eine
+      Position ohne EK drückte sie sonst.
+    - **Der Auftragsbestand** ist je Vorgang (Angebot) AB-Netto minus Netto
+      seiner Rechnungen, nie unter 0 (`auftragsbestand`). Ein Entwurf zählt
+      als Rechnung, Storno-Beleg und stornierte Rechnung nicht.
+    - **Wareneingänge, Liefertreue, Lieferzeit und Toleranzabweichungen
+      brauchen `received_at`** an der Bestellposition. Das schreibt
+      `PUT /warehouse/incoming/receive` bei der **ersten** Erfassung mit
+      Menge > 0 (bedingt über `$expr`, eine Korrektur verschiebt es nicht);
+      es steht in `WARENEINGANG_FELDER`. Ältere Wareneingänge haben keines
+      und zählen nicht; gibt es noch gar keines, fehlt der Wert mit dem
+      Hinweis „noch kein Wareneingang mit Datum“ statt einer 0.
+    - **Toleranzabweichungen im Einkauf rechnen gegen die Bestellmenge**
+      (`quantity`), nicht wie die Spalte „Toleranz“ im Wareneingang gegen
+      die vom Lieferanten gemeldete Menge (`delivered_quantity`, §5.5). Dort
+      geht es um die Zählung, hier um den Lieferanten: 40.000 geliefert und
+      gezählt bei 50.000 bestellt ist im Wareneingang in Ordnung und im
+      Dashboard eine Abweichung. Die Grenzen sind dieselben
+      (`check_tolerance`).
+    - Der Demobestand datiert `received_at` mit zurück
+      (`demo_seed/bausteine.eingang`).
   - **Die Glocke im Kopf** (seit 2026-12-03) zeigt die dringenden Aufgaben:
     `GET /dashboard/glocke?nur_meine=` rechnet die Schlüssel aus `GLOCKE`
     über dieselben Einträge, Rechte und Bereichsgrenzen wie das Dashboard,
