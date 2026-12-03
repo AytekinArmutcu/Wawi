@@ -1360,6 +1360,19 @@ REIHENFOLGE = ("ueberblick", "verkauf", "einkauf", "buchhaltung", "lager")
 #: Bereiche, deren Aufgaben der Überblick zusammenzählt.
 AUFGABEN_BEREICHE = ("verkauf", "einkauf", "buchhaltung", "lager")
 
+#: Die dringenden Aufgaben für die Glocke im Kopf (seit 2026-12-03,
+#: ``GET /dashboard/glocke``): je Bereich eine Auswahl aus seinem „Zu
+#: erledigen“, in dieser Reihenfolge. Nur Schlüssel - Titel, Rechte und
+#: Rechnung kommen aus :data:`BEREICHE`, es gibt keine zweite Zählweise.
+GLOCKE = {
+    "verkauf": ("angebote_nachfassen", "freigegeben_ohne_ab", "lagerware_nicht_ausgelagert"),
+    "einkauf": ("freigegeben_nicht_bestellt", "lieferungen_ueberfaellig", "bestellentwuerfe",
+                "lagerware_unter_mindestbestand"),
+    "buchhaltung": ("versendet_nicht_berechnet", "ueberfaellige_rechnungen",
+                    "eingangsrechnungen_faellig"),
+    "lager": ("erfasst_nicht_an_logistik", "bereit_zur_abholung"),
+}
+
 
 def bereich_erlaubt(name: str, ist_admin: bool, darf: Callable[[str], bool]) -> bool:
     """Den Überblick sieht nur ein Administrator, die übrigen Bereiche jeder
@@ -1458,3 +1471,42 @@ async def bereich(db, name: str, *, nutzer_id: str | None, darf: Callable[[str],
         except Exception as fehler:  # noqa: BLE001 - gemeldet, nicht verschwiegen
             _fehler_melden(feld_, fehler)
     return antwort
+
+
+def glocken_eintraege(name: str) -> tuple:
+    """Die :class:`Eintrag`-Objekte der Glocke eines Bereichs, aus
+    :data:`BEREICHE` nachgeschlagen (ein Schlüssel, den es dort nicht gibt,
+    ist ein Programmierfehler und wirft)."""
+    nach_schluessel = {e.schluessel: e for e in BEREICHE[name].zu_erledigen}
+    return tuple(nach_schluessel[s] for s in GLOCKE[name])
+
+
+async def glocke(db, *, nutzer_id: str | None, ist_admin: bool, darf: Callable[[str], bool],
+                 nur_meine: bool = False, jetzt: datetime | None = None) -> dict:
+    """Die Antwort von ``GET /dashboard/glocke``: die Aufgaben aus
+    :data:`GLOCKE`, die gerade anstehen.
+
+    * Nur erlaubte Bereiche (:func:`bereich_erlaubt`) und je Zeile ihr Recht
+      wie im Dashboard (:func:`_zeilen`); ohne jedes Recht eine leere
+      Antwort, nie ein Fehler.
+    * Nur Zeilen mit Anzahl > 0, Bereiche ohne Zeile fallen weg.
+    * Ein :class:`Kontext` für alle Bereiche, die Belege werden also einmal
+      geladen. ``nur_meine`` wirkt wie im Dashboard nur im Verkauf.
+    * Eine Zahl, die scheitert, wird protokolliert und fehlt.
+    """
+    k = Kontext(db, nutzer_id=nutzer_id, darf=darf, jetzt=jetzt)
+    bereiche = []
+    for name in REIHENFOLGE:
+        if name not in GLOCKE or not bereich_erlaubt(name, ist_admin, darf):
+            continue
+        k.nur_meine = bool(nur_meine) and name == "verkauf"
+        zeilen = [z for z in await _zeilen(k, glocken_eintraege(name), "zu_erledigen")
+                  if z["anzahl"] > 0]
+        if zeilen:
+            bereiche.append({"bereich": name, "eintraege": zeilen})
+    return {
+        "stand": k.zeit.jetzt.isoformat(),
+        "nur_meine": bool(nur_meine),
+        "anzahl": sum(z["anzahl"] for b in bereiche for z in b["eintraege"]),
+        "bereiche": bereiche,
+    }

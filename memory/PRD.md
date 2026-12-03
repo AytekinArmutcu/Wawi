@@ -51,6 +51,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Dialoge auf schmalen Bildschirmen – 2026-12-03
 - Overlays der Dialoge beginnen nicht mehr 24 px zu tief – 2026-12-03
 - Dashboards je Bereich: Überblick, Verkauf, Einkauf, Buchhaltung, Lager & Logistik – 2026-12-02
+- Glocke im Kopf: dringende Aufgaben aus den Dashboards – 2026-12-03
 
 ## November 2026
 
