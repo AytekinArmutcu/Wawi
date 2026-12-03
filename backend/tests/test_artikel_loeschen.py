@@ -65,6 +65,7 @@ OHNE_ARTIKELBEZUG = {
     "customers": "-", "dunning_processes": "-", "dunning_runs": "-",
     "email_attachments": "-", "field_library": "-", "incoming_invoices": "-",
     "mail_signaturen": "-",
+    "demo_seed": "Marke des Demobestands (Version, Datum, Mengen)",
     "note_templates": "-", "number_counters": "-", "order_folders": "-",
     "product_settings": "-", "purchase_folders": "-", "quote_folders": "-",
     "sales_folders": "-", "sent_emails": "-", "settings": "-", "suppliers": "-",

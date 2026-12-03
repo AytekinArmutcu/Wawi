@@ -6716,7 +6716,7 @@ Felder, Weg durch die API mit PDF-Text über PyPDF2),
 
 ### 5.16 Demodaten
 
-Seit 2026-11-10. Ein vorführbarer Bestand „einmal für das ganze Programm“:
+Seit 2026-12-03 (gebaut ab 2026-11-10). Ein vorführbarer Bestand „einmal für das ganze Programm“:
 Demo-Firma (nur wenn die Firmendaten fehlen), 12 Kunden (ein Interessent,
 ein inaktiver), 6 Lieferanten (de/en/tr), 8 Produkte mit Templates, drei
 Lagerwaren, zwei Handelsvertreter, vier Demo-Mitarbeiter und 32 Vorgänge
@@ -6771,6 +6771,22 @@ ihren wesentlichen Status, jede Stufe des Vorgangsstands (§5.14). Code in
   `settings/DatabaseSettingsPage.js`, Dreierauswahl „Nach dem Zurücksetzen“
   (`reset-mode-none|basic|demo`, Vorauswahl basic). Der Lauf dauert rund 10 s;
   Caddy und nginx lassen 120 s, `apiClient` hat kein Timeout.
+- **Wie die Oberfläche heute** (seit 2026-12-03, Abgleich mit main). Was der
+  Browser baut und der Server nicht, baut die Demo nach – mit Spiegeltest
+  über Node gegen die echte Datei:
+  - **Preiszeilen der Einkaufsanfrage** (§5.4): `bausteine.preiszeilen_der_position`
+    = `shared/preiszeilenErzeugen.preiszeilenDerPosition(position, [])`,
+    Material × Druck × Menge mit voller Identität, Beschriftung über
+    `bausteine.beschriftung` (wie `utils/propertyResolver`). Der Hauptweg
+    (Kontor) hat 12 Zeilen; OPP 1-farbig kam ohne Preis und ist nicht
+    angeboten.
+  - **Freigabe** (`bausteine.freigabe_position` =
+    `quote/freigabeAuswahl.freigabePosition`, Auswahllisten): `offered_spec`,
+    `selected_*`, Template-Alternativen aufgelöst.
+  - **„Bestellt“** trägt vorher den Klischee-EK ein, wo die Bestellung
+    „Klischee EK prüfen“ zeigt (`klischee_ek_eintragen`, rund 80 % des
+    Kundenbetrags, §5.4), und datiert jede AB zurück, die der Schritt anlegt
+    (eine AB je Angebot, die Sammelbestellung bekommt zwei, §5.5e).
 - **Einen Vorgang ergänzen:** in `verkauf`, `auftraege`, `lager` oder
   `buchhaltung` eine Funktion `vorgang(m, alle) -> dict`, die ihre Schritte
   mit `m.schritt(m.tag(-n), "Name", aufruf)` beim Zeitplan anmeldet (alle
@@ -6779,10 +6795,16 @@ ihren wesentlichen Status, jede Stufe des Vorgangsstands (§5.14). Code in
   die ihn im Betrieb ausführt), dazu eine Zeile in `UEBERSICHT` des Moduls.
   Neue Stammdaten in `stammdaten` nur mit Demo-Adressen.
 
-Tests: `tests/test_demo_seed.py` (Rückdatierung, Sperre, Adressen, Rechte;
-gegen eine eigene Wegwerf-Datenbank Skript-Abbrüche, ein voller Lauf mit
-Attrappen für Mail und Netzwerk, Mengen, Status, Vorgangsstand, Listen,
-PDFs, Nummern, Daten), `tests/test_reset_demobestand.py` (`seed_mode`,
+Tests: `tests/test_demo_seed.py` (Rückdatierung, Sperre, Adressen, Rechte,
+Preiszeilen und Freigabe gegen die JS-Dateien; gegen eine eigene
+Wegwerf-Datenbank Skript-Abbrüche, ein voller Lauf mit Attrappen für Mail
+und Netzwerk, Mengen, Status, Vorgangsstand, Listen, PDFs, Nummern, Daten).
+**Die vollen Läufe nehmen den echten Zeitpunkt als Laufdatum** (`LAUF`), wie
+Reset und Skript: die Endpunkte vergleichen mit der echten Uhr (geplante
+Auslagerung „in der Zukunft“, Mahnlauf „fällig vor jetzt“). Mit dem festen
+Datum des Baus (10.11.) scheiterte der Lauf ab dem Tag danach; das feste
+`LAUFDATUM` gilt nur noch für die Tests ohne Datenbank.
+`tests/test_reset_demobestand.py` (`seed_mode`,
 Prüfung vor dem Leeren, Demo über den Reset mit und ohne Passwort, starke
 Bestätigung danach, 500 bei gescheitertem Schritt),
 `settings/DatabaseSettingsPage.test.jsx`.
