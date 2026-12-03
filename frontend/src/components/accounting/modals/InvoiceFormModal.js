@@ -79,7 +79,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
         <form onSubmit={onSubmit}>
           <div className="modal-body space-y-4">
             {/* Kunde + Zahlungsbedingungen */}
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-2 max-md:grid-cols-1 gap-4">
               <div className="form-group">
                 <label className="form-label">Kunde *</label>
                 <select className="form-input" value={formData.customer_id} required
@@ -97,7 +97,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
             </div>
 
             {/* Metadaten */}
-            <div className="grid grid-cols-3 gap-4">
+            <div className="grid grid-cols-3 max-md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <div className="form-group"><label className="form-label text-xs">Lieferschein-Nr.</label><input type="text" className="form-input" value={formData.delivery_note_number} onChange={(e) => setFormData({ ...formData, delivery_note_number: e.target.value })} /></div>
                 <div className="form-group"><label className="form-label text-xs">Referenz</label><input type="text" className="form-input" value={formData.internal_reference} onChange={(e) => setFormData({ ...formData, internal_reference: e.target.value })} /></div>
@@ -119,7 +119,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
             </div>
 
             {/* Lieferadresse */}
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-4 max-md:grid-cols-2 gap-3">
               <div className="form-group"><label className="form-label text-xs">Lieferung an (Name)</label><input type="text" className="form-input" value={formData.delivery_address_name} onChange={(e) => setFormData({ ...formData, delivery_address_name: e.target.value })} /></div>
               <div className="form-group"><label className="form-label text-xs">Straße</label><input type="text" className="form-input" value={formData.delivery_address_street} onChange={(e) => setFormData({ ...formData, delivery_address_street: e.target.value })} /></div>
               <div className="form-group"><label className="form-label text-xs">PLZ / Ort</label><input type="text" className="form-input" value={formData.delivery_address_city} onChange={(e) => setFormData({ ...formData, delivery_address_city: e.target.value })} /></div>
@@ -163,7 +163,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                         <div><label className="text-xs text-gray-500">Art.-Nr.</label><input type="text" className="form-input text-sm" value={item.article_number} onChange={(e) => updateItem(index, 'article_number', e.target.value)} data-testid={`item-article-number-${index}`} /></div>
                         <div className="col-span-2"><label className="text-xs text-gray-500">Artikelbezeichnung</label><input type="text" className="form-input text-sm" value={item.article_name} onChange={(e) => updateItem(index, 'article_name', e.target.value)} required data-testid={`item-article-name-${index}`} /></div>
                       </div>
-                      <div className="grid grid-cols-5 gap-2 mb-2">
+                      <div className="grid grid-cols-5 max-md:grid-cols-2 gap-2 mb-2">
                         <div><label className="text-xs text-gray-500">Menge (Stk.)</label><input type="number" className="form-input text-sm" step="1" value={item.quantity} onChange={(e) => updateItem(index, 'quantity', parseFloat(e.target.value) || 0)} required /></div>
                         <div><label className="text-xs text-gray-500">Preis/1.000</label><input type="number" className="form-input text-sm" step="0.01" value={item.price_per_1000} onChange={(e) => updateItem(index, 'price_per_1000', parseFloat(e.target.value) || 0)} required /></div>
                         <div><label className="text-xs text-gray-500">Gesamtpreis</label><input type="number" className="form-input text-sm bg-gray-50" step="0.01" value={item.total_price} onChange={(e) => updateItem(index, 'total_price', parseFloat(e.target.value) || 0)} /></div>
@@ -172,7 +172,7 @@ const InvoiceFormModal = ({ formData, setFormData, editingInvoice, onSubmit, onC
                             <option value="0">0%</option><option value="7">7%</option><option value="19">19%</option>
                           </select>
                         </div>
-                        <div className="flex items-end justify-end"><span className="text-sm font-bold" style={{ color: '#86154B' }}>Brutto: {totals.grossAmount.toFixed(2)} EUR</span></div>
+                        <div className="flex items-end justify-end max-md:col-span-2"><span className="text-sm font-bold" style={{ color: '#86154B' }}>Brutto: {totals.grossAmount.toFixed(2)} EUR</span></div>
                       </div>
                       <div className="form-group">
                         <label className="text-xs text-gray-500">Artikelbeschreibung</label>

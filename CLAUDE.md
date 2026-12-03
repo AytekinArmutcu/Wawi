@@ -6987,10 +6987,26 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
     1280 px (Tablet, schmales Fenster mit Seitenleiste) kann ein voller Kopf
     deshalb weiter gequetscht werden wie vorher; Tabellen und Reiter wischen
     dort schon.
-  - **Neue Seiten:** Kopf mit `seitenkopf`, Tabellen im Kasten.
+  - **Die Dialoge** (seit 2026-12-03, 22 Zustände bei 390 px gemessen):
+    dasselbe Muster. Tabellen im eigenen `overflow-x-auto`-Kasten, schmal
+    mit Mindestbreite (`max-md:min-w-[36rem]` … `[44rem]`), damit die
+    Spalten so breit stehen wie am Desktop – Gutschrift, Schlussrechnung,
+    Mahnlauf, Transportrechner, Laufzettel. Mehrspaltige Raster schmal
+    ein- oder zweispaltig (Laufzettel `grid-cols-3 max-md:grid-cols-1`,
+    Rechnungsformular `grid-cols-5 max-md:grid-cols-2`), Kopfzeilen
+    `max-md:flex-wrap`. **Ein Dialog als Flex-Kind des Overlays** wird von
+    breitem Inhalt über seinen Rand gedrückt (`min-width: auto`): dann
+    `max-md:min-w-0` am Dialog (Mahnlauf). Bündige Dialoge ohne Seitenrand
+    (Schlussrechnung, Zahlung, Fracht, Lager-Pick) sind gewollt so
+    geblieben.
+  - **Bekannt, offen:** ein Overlay, das innerhalb einer Seite mit
+    `space-y-6` gerendert wird, erbt `margin-top: 1.5rem` und beginnt 24 px
+    unter der Oberkante (auch am Desktop).
+  - **Neue Seiten und Dialoge:** Kopf mit `seitenkopf`, Tabellen im Kasten.
     `backend/tests/test_schmale_seiten.py` meldet eine `<h1>` unter einem
-    eigenen `justify-between` und Tabellen ohne Kasten; Dialoge sind
-    ausgenommen (`DIALOG_TABELLEN`), sie sind bei 390 px nicht geprüft.
+    eigenen `justify-between` und jede Tabelle ohne Kasten, auch in
+    Dialogen; `DIALOGE_SCHMAL` hält die tragenden Klassen der gerichteten
+    Dialoge fest.
   - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`,
     `backend/tests/test_schmale_seiten.py`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,

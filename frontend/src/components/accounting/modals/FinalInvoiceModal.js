@@ -105,8 +105,8 @@ const FinalInvoiceModal = ({ invoice, onConfirm, onClose }) => {
         {/* Positionen */}
         <div className="mb-4">
           <label className="text-xs font-medium text-gray-600 block mb-2">Positionen (Warenwert)</label>
-          <div className="border rounded-lg overflow-hidden">
-            <table className="w-full text-sm" data-testid="final-invoice-items-table">
+          <div className="border rounded-lg overflow-x-auto">
+            <table className="w-full text-sm max-md:min-w-[36rem]" data-testid="final-invoice-items-table">
               <thead>
                 <tr className="bg-gray-50 text-xs text-gray-600">
                   <th className="text-left p-2 font-medium">Artikel</th>

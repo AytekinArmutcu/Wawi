@@ -78,42 +78,44 @@ const DunningRunModal = ({ gruppe, vorauswahl = null, apiClient, toast, onClose,
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" data-testid="dunning-modal"
          onClick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
-      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl mx-4" onClick={(e) => e.stopPropagation()}>
+      <div className="bg-white rounded-xl shadow-xl w-full max-w-2xl mx-4 max-md:min-w-0" onClick={(e) => e.stopPropagation()}>
         <div className="p-5 border-b">
           <h3 className="text-lg font-semibold">Mahnlauf starten</h3>
           <p className="text-sm text-gray-500 mt-0.5">{gruppe?.customer_name}</p>
         </div>
         <form onSubmit={absenden}>
           <div className="p-5 space-y-4">
-            <table className="w-full text-sm" data-testid="dunning-run-invoices">
-              <thead>
-                <tr className="text-left text-xs text-gray-500 border-b">
-                  <th className="py-1 w-8"></th>
-                  <th className="py-1">Rechnung</th>
-                  <th className="py-1">Datum</th>
-                  <th className="py-1 text-right">Brutto</th>
-                  <th className="py-1 text-right">Tage offen</th>
-                  <th className="py-1 pl-4">Nächste Stufe</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rechnungen.map((r) => (
-                  <tr key={r.invoice_id} className="border-b last:border-0" data-testid={`dunning-run-row-${r.invoice_id}`}>
-                    <td className="py-1.5">
-                      <input type="checkbox" checked={gewaehlt.has(r.invoice_id)}
-                        onChange={() => umschalten(r.invoice_id)}
-                        aria-label={`Rechnung ${r.invoice_number} mahnen`}
-                        data-testid={`dunning-run-check-${r.invoice_id}`} />
-                    </td>
-                    <td className="py-1.5 font-mono">{r.invoice_number}</td>
-                    <td className="py-1.5">{datumText(r.invoice_date)}</td>
-                    <td className="py-1.5 text-right">{betragText(r.gross_total)} EUR</td>
-                    <td className="py-1.5 text-right">{r.days_open ?? r.days_overdue}</td>
-                    <td className="py-1.5 pl-4">{LEVEL_LABELS[r.suggested_next_level] || r.suggested_next_level}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm max-md:min-w-[40rem]" data-testid="dunning-run-invoices">
+                <thead>
+                  <tr className="text-left text-xs text-gray-500 border-b">
+                    <th className="py-1 w-8"></th>
+                    <th className="py-1">Rechnung</th>
+                    <th className="py-1">Datum</th>
+                    <th className="py-1 text-right">Brutto</th>
+                    <th className="py-1 text-right">Tage offen</th>
+                    <th className="py-1 pl-4">Nächste Stufe</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {rechnungen.map((r) => (
+                    <tr key={r.invoice_id} className="border-b last:border-0" data-testid={`dunning-run-row-${r.invoice_id}`}>
+                      <td className="py-1.5">
+                        <input type="checkbox" checked={gewaehlt.has(r.invoice_id)}
+                          onChange={() => umschalten(r.invoice_id)}
+                          aria-label={`Rechnung ${r.invoice_number} mahnen`}
+                          data-testid={`dunning-run-check-${r.invoice_id}`} />
+                      </td>
+                      <td className="py-1.5 font-mono whitespace-nowrap">{r.invoice_number}</td>
+                      <td className="py-1.5">{datumText(r.invoice_date)}</td>
+                      <td className="py-1.5 text-right whitespace-nowrap">{betragText(r.gross_total)} EUR</td>
+                      <td className="py-1.5 text-right">{r.days_open ?? r.days_overdue}</td>
+                      <td className="py-1.5 pl-4">{LEVEL_LABELS[r.suggested_next_level] || r.suggested_next_level}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             {rechnungen.length === 0 && (
               <p className="text-sm text-gray-500">Für diesen Kunden ist keine Rechnung mahnbar.</p>
             )}

@@ -4,7 +4,7 @@ import { useToast } from '../../../hooks/use-toast';
 import { openPdfInNewTab } from '../../../utils/downloadFile';
 
 const ReadOnlyField = ({ label, value }) => (
-  <div className="flex"><span className="w-28 text-gray-600 font-medium">{label}:</span><span className={label === 'Kundenname' ? 'font-semibold' : 'truncate'}>{value || '-'}</span></div>
+  <div className="flex max-md:gap-2"><span className="w-28 text-gray-600 font-medium max-md:shrink-0">{label}:</span><span className={label === 'Kundenname' ? 'font-semibold' : 'truncate'}>{value || '-'}</span></div>
 );
 
 const ViewRunningSheetModal = ({ sheet, onClose }) => {
@@ -20,8 +20,8 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" style={{ maxWidth: '98vw', width: '1600px' }} onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header border-b py-3 flex justify-between items-center">
-          <div className="flex items-center gap-3">
+        <div className="modal-header border-b py-3 flex justify-between items-center max-md:flex-wrap max-md:gap-3">
+          <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-y-1 max-md:min-w-0">
             <h3 className="modal-title text-xl font-bold">Laufzettel - {sheet.quote_number}</h3>
             <span className="text-sm text-gray-500">{new Date(sheet.date).toLocaleDateString('de-DE')}</span>
           </div>
@@ -31,7 +31,7 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
           </button>
         </div>
         <div className="modal-body p-5" style={{ maxHeight: 'calc(100vh - 160px)', overflowY: 'auto' }}>
-          <div className="grid grid-cols-3 gap-4 text-sm">
+          <div className="grid grid-cols-3 max-md:grid-cols-1 gap-4 text-sm">
             {/* Spalte 1: Kunde */}
             <div className="border rounded-lg p-4 bg-gray-50">
               <h4 className="font-bold text-sm text-gray-700 uppercase mb-3 border-b pb-2">Kunde</h4>
@@ -58,7 +58,7 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
                 <ReadOnlyField label="Versand" value={sheet.shipping_conditions} />
                 <ReadOnlyField label="Muster ENOL" value={sheet.sample_enol} />
                 {sheet.max_pallet_height && (
-                  <div className="flex"><span className="w-28 text-gray-600 font-medium">Max. Pal.-Höhe:</span><span className="font-semibold text-amber-700">{sheet.max_pallet_height} cm</span></div>
+                  <div className="flex max-md:gap-2"><span className="w-28 text-gray-600 font-medium max-md:shrink-0">Max. Pal.-Höhe:</span><span className="font-semibold text-amber-700">{sheet.max_pallet_height} cm</span></div>
                 )}
               </div>
             </div>
@@ -94,28 +94,30 @@ const ViewRunningSheetModal = ({ sheet, onClose }) => {
           {/* Produkt Tabelle */}
           <div className="border rounded-lg p-4 mt-4">
             <h4 className="font-bold text-sm text-gray-700 uppercase mb-3 border-b pb-2">Produkte</h4>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-gray-600 border-b-2">
-                  <th className="text-left py-2 px-2 font-semibold">Produktname / Format</th>
-                  <th className="text-left py-2 px-2 font-semibold">Material</th>
-                  <th className="text-left py-2 px-2 font-semibold">Info</th>
-                  <th className="text-right py-2 px-2 font-semibold w-32">Menge</th>
-                  <th className="text-right py-2 px-2 font-semibold w-32">Preis/1000 €</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sheet.articles?.map((art, i) => (
-                  <tr key={i} className="border-b">
-                    <td className="py-2 px-2">{art.article_name || '-'}</td>
-                    <td className="py-2 px-2">{art.material || '-'}</td>
-                    <td className="py-2 px-2">{art.info || '-'}</td>
-                    <td className="py-2 px-2 text-right">{art.quantity?.toLocaleString('de-DE')}</td>
-                    <td className="py-2 px-2 text-right font-semibold">{art.price?.toFixed(2)} €</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm max-md:min-w-[36rem]">
+                <thead>
+                  <tr className="text-gray-600 border-b-2">
+                    <th className="text-left py-2 px-2 font-semibold">Produktname / Format</th>
+                    <th className="text-left py-2 px-2 font-semibold">Material</th>
+                    <th className="text-left py-2 px-2 font-semibold">Info</th>
+                    <th className="text-right py-2 px-2 font-semibold w-32">Menge</th>
+                    <th className="text-right py-2 px-2 font-semibold w-32">Preis/1000 €</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {sheet.articles?.map((art, i) => (
+                    <tr key={i} className="border-b">
+                      <td className="py-2 px-2">{art.article_name || '-'}</td>
+                      <td className="py-2 px-2">{art.material || '-'}</td>
+                      <td className="py-2 px-2">{art.info || '-'}</td>
+                      <td className="py-2 px-2 text-right">{art.quantity?.toLocaleString('de-DE')}</td>
+                      <td className="py-2 px-2 text-right font-semibold">{art.price?.toFixed(2)} €</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
         <div className="modal-footer border-t py-3">
