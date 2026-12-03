@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ladefehler } from '../../utils/ladefehler';
+import {
+  SPEICHER_NUR_MEINE, SPEICHER_REITER, lesen, meldeAufgabenNeu, merkeNurMeine, merken,
+  startNurMeine,
+} from './speicher';
+
+// Weiter von hier erreichbar, wie vor dem Auslagern nach `speicher.js`.
+export { SPEICHER_NUR_MEINE, SPEICHER_REITER, startNurMeine };
 
 /**
  * Daten des Dashboards: welche Reiter es gibt, welcher gewählt ist und was
@@ -26,33 +33,11 @@ export const BEREICH_TITEL = {
 
 export const titelFuer = (bereich) => BEREICH_TITEL[bereich] || bereich;
 
-export const SPEICHER_REITER = 'wawi.dashboard.reiter';
-export const SPEICHER_NUR_MEINE = 'wawi.dashboard.nurMeine';
-
-const lesen = (schluessel) => {
-  try {
-    return window.localStorage.getItem(schluessel);
-  } catch {
-    return null; // Speicher gesperrt: Vorgabe statt Fehler
-  }
-};
-
-const merken = (schluessel, wert) => {
-  try {
-    window.localStorage.setItem(schluessel, wert);
-  } catch {
-    // Speicher voll oder gesperrt: die Wahl gilt dann bis zum Neuladen
-  }
-};
-
 /** Gemerkter Reiter, wenn es ihn noch gibt, sonst der erste. */
 export const startReiter = (bereiche) => {
   const gemerkt = lesen(SPEICHER_REITER);
   return bereiche.includes(gemerkt) ? gemerkt : (bereiche[0] || null);
 };
-
-/** „Nur meine" ist die Vorgabe; nur ein gemerktes `false` schaltet auf „Alle". */
-export const startNurMeine = () => lesen(SPEICHER_NUR_MEINE) !== 'false';
 
 /** Nur der Verkauf kennt „Nur meine | Alle". */
 export const MIT_NUR_MEINE = ['verkauf'];
@@ -135,7 +120,9 @@ const useDashboard = ({ apiClient, toast }) => {
 
   const setzeNurMeine = useCallback((wert) => {
     setNurMeine(wert);
-    merken(SPEICHER_NUR_MEINE, wert ? 'true' : 'false');
+    merkeNurMeine(wert);
+    // Die Glocke im Kopf zählt den Verkauf nach derselben Wahl.
+    meldeAufgabenNeu();
   }, []);
 
   /** „Erneut laden": die Reiter, wenn schon die fehlen, sonst den Bereich. */

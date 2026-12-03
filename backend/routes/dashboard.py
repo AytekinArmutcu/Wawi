@@ -200,3 +200,16 @@ async def get_dashboard_bereich(name: str, nur_meine: bool = False,
         raise HTTPException(status_code=403, detail="Keine Berechtigung für diesen Bereich")
     return await dashboard_bereiche.bereich(
         get_db(), name, nutzer_id=current_user.id, darf=darf, nur_meine=nur_meine)
+
+
+@router.get("/dashboard/glocke")
+async def get_dashboard_glocke(nur_meine: bool = False,
+                               current_user: User = Depends(get_current_user)):
+    """Die dringenden Aufgaben für die Glocke im Kopf (`dashboard_bereiche.GLOCKE`),
+    nur aus erlaubten Bereichen und je Zeile mit ihrem Recht. **Nie 403** - die
+    Glocke fragt auf jeder Seite, ohne Rechte kommt eine leere Antwort.
+    ``nur_meine`` wirkt nur im Verkauf."""
+    ist_admin, darf = _rechte_des(current_user)
+    return await dashboard_bereiche.glocke(
+        get_db(), nutzer_id=current_user.id, ist_admin=ist_admin, darf=darf,
+        nur_meine=nur_meine)
