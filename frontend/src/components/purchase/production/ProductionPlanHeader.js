@@ -20,12 +20,12 @@ const ProductionPlanHeader = ({
 }) => (
   <>
     {/* Title + Search */}
-    <div className="flex justify-between items-center">
+    <div className="seitenkopf">
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Produktionsplan</h1>
         <p className="text-gray-600">&Uuml;bersicht der geplanten Lieferungen</p>
       </div>
-      <div className="flex items-center gap-2">
+      <div className="knopfleiste items-center">
         {onCreateOrder && (
           <Button onClick={onCreateOrder} variant="default" data-testid="quick-create-order-btn" className="bg-emerald-600 hover:bg-emerald-700">
             + Neue Bestellung

@@ -170,38 +170,40 @@ const StockGroupDetails = ({
             <h4 className="text-[11px] font-semibold uppercase tracking-wider text-gray-500">
               Zulauf <span className="font-normal normal-case tracking-normal text-gray-400">{formatNum(zulaufSumme.menge)} Stk.</span>
             </h4>
-            <table className="w-full text-xs bg-white border rounded" data-testid="stock-zulauf-tabelle">
-              <thead>
-                <tr className="text-gray-500 text-left border-b">
-                  <th className="px-2 py-1 font-medium">Bestellung</th>
-                  <th className="px-2 py-1 font-medium">Lieferant</th>
-                  <th className="px-2 py-1 font-medium text-right">Menge</th>
-                  <th className="px-2 py-1 font-medium">KW</th>
-                  <th className="px-2 py-1 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {zulauf.map((z) => (
-                  <tr key={`${z.order_id}-${z.position_number}`}>
-                    <td className="px-2 py-1">
-                      {z.order_id ? (
-                        <Link
-                          to={`/purchase/orders/${z.order_id}`}
-                          onClick={(e) => e.stopPropagation()}
-                          className="text-[#86154B] hover:underline"
-                        >
-                          {z.order_number || 'Bestellung'}
-                        </Link>
-                      ) : (z.order_number || '—')}
-                    </td>
-                    <td className="px-2 py-1 text-gray-700">{z.supplier_name || '—'}</td>
-                    <td className="px-2 py-1 text-right tabular-nums">{formatNum(z.quantity)}</td>
-                    <td className="px-2 py-1 text-gray-700">{kwText(z.delivery_week, z.delivery_year)}</td>
-                    <td className="px-2 py-1 text-gray-700">{z.im_wareneingang ? 'im Wareneingang' : 'bestellt'}</td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs bg-white border rounded" data-testid="stock-zulauf-tabelle">
+                <thead>
+                  <tr className="text-gray-500 text-left border-b">
+                    <th className="px-2 py-1 font-medium">Bestellung</th>
+                    <th className="px-2 py-1 font-medium">Lieferant</th>
+                    <th className="px-2 py-1 font-medium text-right">Menge</th>
+                    <th className="px-2 py-1 font-medium">KW</th>
+                    <th className="px-2 py-1 font-medium">Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y">
+                  {zulauf.map((z) => (
+                    <tr key={`${z.order_id}-${z.position_number}`}>
+                      <td className="px-2 py-1">
+                        {z.order_id ? (
+                          <Link
+                            to={`/purchase/orders/${z.order_id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="text-[#86154B] hover:underline"
+                          >
+                            {z.order_number || 'Bestellung'}
+                          </Link>
+                        ) : (z.order_number || '—')}
+                      </td>
+                      <td className="px-2 py-1 text-gray-700">{z.supplier_name || '—'}</td>
+                      <td className="px-2 py-1 text-right tabular-nums">{formatNum(z.quantity)}</td>
+                      <td className="px-2 py-1 text-gray-700">{kwText(z.delivery_week, z.delivery_year)}</td>
+                      <td className="px-2 py-1 text-gray-700">{z.im_wareneingang ? 'im Wareneingang' : 'bestellt'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
         </div>

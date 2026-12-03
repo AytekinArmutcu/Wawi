@@ -37,17 +37,17 @@ const ArticleDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="ghost" size="sm" onClick={() => ad.navigate('/articles')}>
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">{ad.isNewArticle ? 'Neues Produkt' : ad.article.name}</h1>
             {!ad.isNewArticle && <p className="text-sm text-gray-500">{ad.article.name}</p>}
           </div>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="knopfleiste items-center">
           {ad.editing ? (
             <>
               <Button variant="ghost" onClick={() => { ad.isNewArticle ? ad.navigate('/articles') : (ad.setEditing(false), ad.setEditForm(ad.article)); }}>
@@ -73,7 +73,7 @@ const ArticleDetailPage = ({ apiClient }) => {
       {/* Tabs */}
       {!ad.isNewArticle && (
         <div className="border-b border-gray-200">
-          <nav className="-mb-px flex space-x-8">
+          <nav className="-mb-px reiterleiste space-x-8">
             {TABS.map((tab) => (
               <button key={tab.id} onClick={() => ad.setActiveTab(tab.id)}
                 className={`py-2 px-1 border-b-2 font-medium text-sm transition-colors ${

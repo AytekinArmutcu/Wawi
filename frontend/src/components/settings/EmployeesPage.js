@@ -264,7 +264,7 @@ const EmployeesPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Mitarbeiter-Verwaltung</h1>
           <p className="text-gray-600">Benutzer und Berechtigungen verwalten</p>

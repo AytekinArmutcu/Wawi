@@ -15,16 +15,31 @@ import {
   Warehouse,
   Truck,
   Calculator,
-  Factory
+  Factory,
+  X
 } from 'lucide-react';
 import { initialen, nutzerName } from '../utils/sessionUser';
 import {
   BILDZEICHEN_BIS, Firmenlogo, Markenzeichen, useFirmenauftritt, useLogoSeitenverhaeltnis,
 } from './shared/firmenauftritt';
 
-const Sidebar = ({ user, onLogout }) => {
+// Zwei Darstellungen (seit 2026-12-02, CLAUDE.md §7, „Schmale Bildschirme“):
+//
+// * Desktop (`mobil` falsch, Vorgabe): links im Fluss, über den Knopf oben auf
+//   Symbole einklappbar - unverändert.
+// * Schmal (`mobil`): ein Overlay über dem Inhalt, nur solange `offen`. Den
+//   Zustand hält der Seitenrahmen (AppLayout), geöffnet wird über den
+//   Menüknopf im Kopf. Geschlossen wird über X, Escape, einen Klick daneben
+//   oder einen Link. Eingeklappt ist es nie - ein auf dem Desktop
+//   eingeklapptes Menü zeigt hier trotzdem die Namen.
+//
+// `onSchliessen(fokusZurueck)`: mit `true` (X, Escape, daneben) gibt der
+// Seitenrahmen den Fokus an den Menüknopf zurück, nach einem Link nicht.
+const Sidebar = ({ user, onLogout, mobil = false, offen = false, onSchliessen }) => {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(false);
+  const eingeklappt = collapsed && !mobil;
+  const schliessen = (fokusZurueck) => { if (onSchliessen) onSchliessen(fokusZurueck); };
   // Name und Logo aus Einstellungen → Unternehmen, sonst das Standardzeichen.
   const { name: firmenname, logo: firmenlogo } = useFirmenauftritt();
   const anzeigename = firmenname || 'Business Central';
@@ -34,7 +49,19 @@ const Sidebar = ({ user, onLogout }) => {
   const seitenverhaeltnis = useLogoSeitenverhaeltnis(firmenlogo);
   const bildzeichen = Boolean(firmenlogo) && seitenverhaeltnis !== null
     && seitenverhaeltnis <= BILDZEICHEN_BIS;
-  const einklappKnopf = (
+  const einklappKnopf = mobil ? (
+    <button
+      type="button"
+      onClick={() => schliessen(true)}
+      aria-label="Menü schließen"
+      // Das Overlay entsteht beim Öffnen neu: der Fokus landet hier.
+      autoFocus
+      className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
+      data-testid="sidebar-schliessen"
+    >
+      <X className="h-5 w-5" />
+    </button>
+  ) : (
     <button
       onClick={() => setCollapsed(!collapsed)}
       className="p-1.5 rounded-md hover:bg-gray-100 text-gray-500 hover:text-gray-700 transition-colors flex-shrink-0"
@@ -50,6 +77,16 @@ const Sidebar = ({ user, onLogout }) => {
     einstellungen: false
   });
 
+  // Escape schließt das Overlay.
+  useEffect(() => {
+    if (!mobil || !offen) return undefined;
+    const taste = (e) => {
+      if (e.key === 'Escape' && onSchliessen) onSchliessen(true);
+    };
+    document.addEventListener('keydown', taste);
+    return () => document.removeEventListener('keydown', taste);
+  }, [mobil, offen, onSchliessen]);
+
   // Auto-expand parent menu when on a child route
   useEffect(() => {
     const path = location.pathname;
@@ -63,7 +100,7 @@ const Sidebar = ({ user, onLogout }) => {
   }, [location.pathname]);
 
   const toggleMenu = (menuName) => {
-    if (collapsed) {
+    if (eingeklappt) {
       setCollapsed(false);
       setExpandedMenus(prev => ({ ...prev, [menuName]: true }));
     } else {
@@ -131,10 +168,24 @@ const Sidebar = ({ user, onLogout }) => {
     },
   ];
 
-  return (
-    <div className={`bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${collapsed ? 'w-16' : 'w-64'}`}>
+  // Schmal und geschlossen: nichts. Die Hooks oben bleiben erhalten, die
+  // aufgeklappten Bereiche also auch.
+  if (mobil && !offen) return null;
+
+  const rahmen = mobil
+    ? 'fixed inset-y-0 left-0 z-50 w-64 max-w-[85vw] bg-white border-r border-gray-200 flex flex-col shadow-xl'
+    : `bg-white min-h-screen border-r border-gray-200 flex flex-col transition-all duration-200 ${eingeklappt ? 'w-16' : 'w-64'}`;
+
+  const leiste = (
+    <div
+      className={rahmen}
+      {...(mobil ? {
+        id: 'seitenleiste', role: 'dialog', 'aria-modal': true, 'aria-label': 'Navigation',
+        'data-testid': 'seitenleiste-overlay',
+      } : {})}
+    >
       {/* Logo */}
-      {!collapsed && firmenlogo && !bildzeichen ? (
+      {!eingeklappt && firmenlogo && !bildzeichen ? (
         // Mit Logo nur das Logo: es traegt den Namen meist selbst, daneben
         // stuende er doppelt. Der Name bleibt fuer Screenreader (sr-only) und
         // erscheint beim Draufzeigen.
@@ -154,7 +205,7 @@ const Sidebar = ({ user, onLogout }) => {
         </div>
       ) : (
         <div className="p-4 border-b border-gray-200 flex items-center justify-between">
-          {!collapsed && (
+          {!eingeklappt && (
             <div className="flex items-center min-w-0">
               {bildzeichen ? (
                 <Firmenlogo
@@ -189,24 +240,24 @@ const Sidebar = ({ user, onLogout }) => {
           const Icon = item.icon;
           
           if (item.submenu) {
-            const isExpanded = expandedMenus[item.key] && !collapsed;
+            const isExpanded = expandedMenus[item.key] && !eingeklappt;
             const hasActiveChild = isSubmenuActive(item.submenu);
             
             return (
               <div key={item.name}>
                 <button
                   onClick={() => toggleMenu(item.key)}
-                  title={collapsed ? item.name : undefined}
+                  title={eingeklappt ? item.name : undefined}
                   className={`
                     w-full flex items-center justify-between px-3 py-2 text-sm font-medium rounded-md transition-colors
                     ${hasActiveChild ? 'bg-[#86154B] text-white' : 'text-gray-700 hover:bg-[#86154B]/10 hover:text-[#86154B]'}
                   `}
                 >
                   <div className="flex items-center">
-                    <Icon className={`h-5 w-5 flex-shrink-0 ${collapsed ? '' : 'mr-3'}`} />
-                    {!collapsed && item.name}
+                    <Icon className={`h-5 w-5 flex-shrink-0 ${eingeklappt ? '' : 'mr-3'}`} />
+                    {!eingeklappt && item.name}
                   </div>
-                  {!collapsed && (isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
+                  {!eingeklappt && (isExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />)}
                 </button>
                 
                 {isExpanded && (
@@ -217,6 +268,7 @@ const Sidebar = ({ user, onLogout }) => {
                         <Link
                           key={sub.href}
                           to={sub.href}
+                          onClick={mobil ? () => schliessen(false) : undefined}
                           className={`
                             block px-3 py-1.5 text-sm rounded-md transition-colors
                             ${isChildActive(sub.href)
@@ -238,7 +290,8 @@ const Sidebar = ({ user, onLogout }) => {
             <Link
               key={item.name}
               to={item.href}
-              title={collapsed ? item.name : undefined}
+              onClick={mobil ? () => schliessen(false) : undefined}
+              title={eingeklappt ? item.name : undefined}
               className={`
                 flex items-center px-3 py-2 text-sm font-medium rounded-md transition-colors
                 ${isActive(item.href)
@@ -247,8 +300,8 @@ const Sidebar = ({ user, onLogout }) => {
                 }
               `}
             >
-              <Icon className={`h-5 w-5 flex-shrink-0 ${collapsed ? '' : 'mr-3'}`} />
-              {!collapsed && item.name}
+              <Icon className={`h-5 w-5 flex-shrink-0 ${eingeklappt ? '' : 'mr-3'}`} />
+              {!eingeklappt && item.name}
             </Link>
           );
         })}
@@ -256,7 +309,7 @@ const Sidebar = ({ user, onLogout }) => {
 
       {/* User section */}
       <div className="p-3 border-t border-gray-200">
-        {!collapsed && (
+        {!eingeklappt && (
           <div className="flex items-center mb-2">
             <div className="h-7 w-7 bg-primary rounded-full flex items-center justify-center flex-shrink-0">
               <span className="text-xs font-medium text-white">{initialen(user)}</span>
@@ -271,14 +324,28 @@ const Sidebar = ({ user, onLogout }) => {
         )}
         <button
           onClick={onLogout}
-          title={collapsed ? 'Abmelden' : undefined}
+          title={eingeklappt ? 'Abmelden' : undefined}
           className="flex items-center w-full px-3 py-2 text-sm font-medium text-gray-700 rounded-md hover:bg-gray-100 transition-colors"
         >
-          <LogOut className={`h-4 w-4 flex-shrink-0 ${collapsed ? '' : 'mr-3'}`} />
-          {!collapsed && 'Abmelden'}
+          <LogOut className={`h-4 w-4 flex-shrink-0 ${eingeklappt ? '' : 'mr-3'}`} />
+          {!eingeklappt && 'Abmelden'}
         </button>
       </div>
     </div>
+  );
+
+  if (!mobil) return leiste;
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-40 bg-black/40"
+        onClick={() => schliessen(true)}
+        aria-hidden="true"
+        data-testid="seitenleiste-hintergrund"
+      />
+      {leiste}
+    </>
   );
 };
 

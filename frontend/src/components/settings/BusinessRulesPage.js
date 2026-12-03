@@ -332,7 +332,7 @@ const BusinessRulesPage = ({ apiClient }) => {
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center gap-4">
           <Button variant="ghost" onClick={() => navigate('/settings')}><ArrowLeft className="h-4 w-4" /></Button>
           <div>
@@ -346,7 +346,7 @@ const BusinessRulesPage = ({ apiClient }) => {
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b">
+      <div className="reiterleiste border-b">
         {tabs.map(tab => (
           <button key={tab.key} onClick={() => setActiveTab(tab.key)}
             className={`px-5 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === tab.key ? 'border-primary text-primary' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'}`}
@@ -471,33 +471,35 @@ const BusinessRulesPage = ({ apiClient }) => {
               <CollapsibleContent>
                 <div className="card-body space-y-3">
                   <p className="text-sm text-gray-600">Wenn der Extra-Beutel-Wert einen Schwellenwert überschreitet, wird der zugehörige Webhook-Wert im Komma-Format mitgesendet. Der erste Treffer (absteigend sortiert) gewinnt.</p>
-                  <table className="w-full">
-                    <thead>
-                      <tr className="border-b">
-                        <th className="text-left py-2 px-3 text-sm font-medium text-gray-600">Schwellenwert (&gt;)</th>
-                        <th className="text-left py-2 px-3 text-sm font-medium text-gray-600">Webhook-Wert</th>
-                        <th className="w-10"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {(rules.extra_beutel_rules?.thresholds || [])
-                        .map((t, origIdx) => ({ ...t, origIdx }))
-                        .sort((a, b) => b.schwellenwert - a.schwellenwert)
-                        .map(({ schwellenwert, wert, origIdx }) => (
-                        <tr key={origIdx} className="border-b">
-                          <td className="py-1.5 px-3">
-                            <Input type="number" step="0.01" className="w-40 h-8" value={schwellenwert} onChange={(e) => updateExtraBeutelThreshold(origIdx, 'schwellenwert', e.target.value)} data-testid={`extra-beutel-threshold-${origIdx}`} />
-                          </td>
-                          <td className="py-1.5 px-3">
-                            <Input type="number" step="0.01" className="w-40 h-8" value={wert} onChange={(e) => updateExtraBeutelThreshold(origIdx, 'wert', e.target.value)} data-testid={`extra-beutel-value-${origIdx}`} />
-                          </td>
-                          <td className="py-1.5 px-3">
-                            <button onClick={() => removeExtraBeutelThreshold(origIdx)} className="text-red-500 hover:text-red-700" data-testid={`extra-beutel-remove-${origIdx}`}><X className="h-4 w-4" /></button>
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full">
+                      <thead>
+                        <tr className="border-b">
+                          <th className="text-left py-2 px-3 text-sm font-medium text-gray-600">Schwellenwert (&gt;)</th>
+                          <th className="text-left py-2 px-3 text-sm font-medium text-gray-600">Webhook-Wert</th>
+                          <th className="w-10"></th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {(rules.extra_beutel_rules?.thresholds || [])
+                          .map((t, origIdx) => ({ ...t, origIdx }))
+                          .sort((a, b) => b.schwellenwert - a.schwellenwert)
+                          .map(({ schwellenwert, wert, origIdx }) => (
+                          <tr key={origIdx} className="border-b">
+                            <td className="py-1.5 px-3">
+                              <Input type="number" step="0.01" className="w-40 h-8" value={schwellenwert} onChange={(e) => updateExtraBeutelThreshold(origIdx, 'schwellenwert', e.target.value)} data-testid={`extra-beutel-threshold-${origIdx}`} />
+                            </td>
+                            <td className="py-1.5 px-3">
+                              <Input type="number" step="0.01" className="w-40 h-8" value={wert} onChange={(e) => updateExtraBeutelThreshold(origIdx, 'wert', e.target.value)} data-testid={`extra-beutel-value-${origIdx}`} />
+                            </td>
+                            <td className="py-1.5 px-3">
+                              <button onClick={() => removeExtraBeutelThreshold(origIdx)} className="text-red-500 hover:text-red-700" data-testid={`extra-beutel-remove-${origIdx}`}><X className="h-4 w-4" /></button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   {(rules.extra_beutel_rules?.thresholds || []).length === 0 && (
                     <p className="text-sm text-gray-400 text-center py-2">Keine Schwellenwerte konfiguriert – Originalwert wird gesendet</p>
                   )}

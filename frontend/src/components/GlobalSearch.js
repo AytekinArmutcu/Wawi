@@ -12,7 +12,9 @@ const typeIcons = {
   order_confirmation: <ClipboardCheck className="h-4 w-4 text-emerald-600" />
 };
 
-const GlobalSearch = () => {
+// `className` setzt die Breite: im Desktop-Kopf fest 288 px (w-72), auf
+// schmalen Bildschirmen die ganze Zeile (Header, seit 2026-12-02).
+const GlobalSearch = ({ className = 'w-72' }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -54,7 +56,7 @@ const GlobalSearch = () => {
   };
 
   return (
-    <div ref={ref} className="relative w-72" data-testid="global-search">
+    <div ref={ref} className={`relative ${className}`} data-testid="global-search">
       <div className="relative">
         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
         <input

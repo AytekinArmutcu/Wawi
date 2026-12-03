@@ -19,13 +19,13 @@ const SalesInquiriesPage = ({ apiClient }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Verkaufsanfragen</h1>
           <p className="text-gray-600">Kundenanfragen erfassen und verwalten</p>
         </div>
         {!si.showForm && (
-          <div className="flex gap-2">
+          <div className="knopfleiste">
             <Button onClick={() => si.setShowForm(true)} data-testid="new-inquiry-btn">
               <Plus className="h-4 w-4 mr-2" />Neue Anfrage
             </Button>

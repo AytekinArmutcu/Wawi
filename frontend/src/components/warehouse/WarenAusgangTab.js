@@ -254,7 +254,7 @@ const WarenAusgangTab = ({ apiClient }) => {
     <div className="space-y-4">
       {/* Summary badges (clickable filter) + Search */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex gap-3">
+        <div className="knopfleiste gap-3">
           <button className={`${badgeClass('packed')} bg-gray-100`} onClick={() => toggleStatusFilter('packed')} data-testid="filter-packed">
             <PackageCheck className="h-4 w-4 text-gray-600" />
             <span className="text-gray-700 font-bold">{counts.packed}</span>
@@ -283,7 +283,7 @@ const WarenAusgangTab = ({ apiClient }) => {
             </button>
           )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="knopfleiste gap-3 items-center">
           <div className="relative w-64">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
             <Input
@@ -319,108 +319,112 @@ const WarenAusgangTab = ({ apiClient }) => {
           <p>Keine Ergebnisse für diesen Filter</p>
         </div>
       ) : (
-        <div className="space-y-3">
-          {filteredItems.map((item) => {
-            const cfg = STATUS_CONFIG[item.outgoing_status] || STATUS_CONFIG.packed;
-            const isUpdating = updatingItem === item.id;
-            const hasHistory = (item.outgoing_status_history || []).length > 0;
-            const docCount = (item.documents || []).length + (item.delivery_note_id ? 1 : 0);
+        <div className="max-md:overflow-x-auto">
+          {/* Jede Zeile ist ein festes Raster aus sieben Spalten: schmal wird
+              die Liste als Ganzes gewischt, statt zusammengedrueckt zu werden. */}
+          <div className="max-md:min-w-[60rem] space-y-3">
+            {filteredItems.map((item) => {
+              const cfg = STATUS_CONFIG[item.outgoing_status] || STATUS_CONFIG.packed;
+              const isUpdating = updatingItem === item.id;
+              const hasHistory = (item.outgoing_status_history || []).length > 0;
+              const docCount = (item.documents || []).length + (item.delivery_note_id ? 1 : 0);
 
-            return (
-              <div
-                key={item.id}
-                className={`border rounded-lg overflow-hidden ${item.outgoing_status === 'picked_up' ? 'bg-gray-50/50 opacity-60' : ''}`}
-                data-testid={`outgoing-item-${item.id}`}
-              >
-                <div className="flex items-center gap-3 p-3">
-                  <div className="flex-1 grid grid-cols-7 gap-3 text-sm items-center">
-                    <div>
-                      <p className="font-mono text-xs font-medium">{item.freight_number || '-'}</p>
-                      <p className="text-xs text-gray-400">{item.order_number || '-'}</p>
-                    </div>
-                    <div>
-                      <p className="font-medium text-gray-800">{item.customer_name || '-'}<GemischteKunden fracht={item} /></p>
-                      <p className="text-xs text-gray-400">{item.carrier || '-'}</p>
-                    </div>
-                    <div className="text-xs text-gray-600">
-                      <p>{item.content_description || '-'}</p>
-                      {item.pack_type === 'palette' && (
-                        <p className="text-gray-400">{item.palette_width||'-'}x{item.palette_length||'-'}x{item.palette_height||'-'} cm</p>
-                      )}
-                    </div>
-                    <div className="text-center">
-                      <p className="text-xs text-gray-600">{item.weight_kg ? `${item.weight_kg} kg` : '-'}</p>
-                      <p className="text-xs text-gray-400">{item.pickup_date ? new Date(item.pickup_date).toLocaleDateString('de-DE') : '-'}</p>
-                    </div>
-                    <div className="text-center">
-                      <span className="text-xs text-gray-500">{docCount} Dok.</span>
-                    </div>
-                    <div className="text-center">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${cfg.color}`}
-                        data-testid={`outgoing-status-${item.id}`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
-                        {cfg.label}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        className={`h-7 w-7 rounded flex items-center justify-center transition-colors ${
-                          hasHistory ? 'bg-gray-100 text-gray-600 hover:bg-gray-200' : 'bg-gray-50 text-gray-300'
-                        }`}
-                        onClick={() => setHistoryItem(item)}
-                        title="Statusverlauf"
-                        data-testid={`history-btn-${item.id}`}
-                      >
-                        <Clock className="h-3.5 w-3.5" />
-                      </button>
-                      {cfg.prev && (
+              return (
+                <div
+                  key={item.id}
+                  className={`border rounded-lg overflow-hidden ${item.outgoing_status === 'picked_up' ? 'bg-gray-50/50 opacity-60' : ''}`}
+                  data-testid={`outgoing-item-${item.id}`}
+                >
+                  <div className="flex items-center gap-3 p-3">
+                    <div className="flex-1 grid grid-cols-7 gap-3 text-sm items-center">
+                      <div>
+                        <p className="font-mono text-xs font-medium">{item.freight_number || '-'}</p>
+                        <p className="text-xs text-gray-400">{item.order_number || '-'}</p>
+                      </div>
+                      <div>
+                        <p className="font-medium text-gray-800">{item.customer_name || '-'}<GemischteKunden fracht={item} /></p>
+                        <p className="text-xs text-gray-400">{item.carrier || '-'}</p>
+                      </div>
+                      <div className="text-xs text-gray-600">
+                        <p>{item.content_description || '-'}</p>
+                        {item.pack_type === 'palette' && (
+                          <p className="text-gray-400">{item.palette_width||'-'}x{item.palette_length||'-'}x{item.palette_height||'-'} cm</p>
+                        )}
+                      </div>
+                      <div className="text-center">
+                        <p className="text-xs text-gray-600">{item.weight_kg ? `${item.weight_kg} kg` : '-'}</p>
+                        <p className="text-xs text-gray-400">{item.pickup_date ? new Date(item.pickup_date).toLocaleDateString('de-DE') : '-'}</p>
+                      </div>
+                      <div className="text-center">
+                        <span className="text-xs text-gray-500">{docCount} Dok.</span>
+                      </div>
+                      <div className="text-center">
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border ${cfg.color}`}
+                          data-testid={`outgoing-status-${item.id}`}
+                        >
+                          <span className={`h-1.5 w-1.5 rounded-full ${cfg.dot}`} />
+                          {cfg.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
-                          className="h-7 w-7 rounded flex items-center justify-center bg-gray-100 text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
-                          onClick={() => updateStatus(item, cfg.prev)}
-                          disabled={isUpdating}
-                          title={`Zurück zu "${STATUS_CONFIG[cfg.prev].label}"`}
-                          data-testid={`undo-btn-${item.id}`}
+                          className={`h-7 w-7 rounded flex items-center justify-center transition-colors ${
+                            hasHistory ? 'bg-gray-100 text-gray-600 hover:bg-gray-200' : 'bg-gray-50 text-gray-300'
+                          }`}
+                          onClick={() => setHistoryItem(item)}
+                          title="Statusverlauf"
+                          data-testid={`history-btn-${item.id}`}
                         >
-                          <Undo2 className="h-3.5 w-3.5" />
+                          <Clock className="h-3.5 w-3.5" />
                         </button>
-                      )}
-                      {cfg.next && (
-                        <Button
-                          size="sm"
-                          variant={cfg.next === 'picked_up' ? 'default' : 'outline'}
-                          className="h-7 text-xs"
-                          onClick={() => updateStatus(item, cfg.next)}
-                          disabled={isUpdating}
-                          data-testid={`outgoing-action-${item.id}`}
-                        >
-                          {isUpdating ? 'Aktualisiere...' : (
-                            <>
-                              {cfg.next === 'labeled' && <Tag className="h-3 w-3 mr-1" />}
-                              {cfg.next === 'ready' && <PackageCheck className="h-3 w-3 mr-1" />}
-                              {cfg.next === 'picked_up' && <CheckCircle2 className="h-3 w-3 mr-1" />}
-                              {cfg.nextLabel}
-                            </>
-                          )}
-                        </Button>
-                      )}
+                        {cfg.prev && (
+                          <button
+                            className="h-7 w-7 rounded flex items-center justify-center bg-gray-100 text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
+                            onClick={() => updateStatus(item, cfg.prev)}
+                            disabled={isUpdating}
+                            title={`Zurück zu "${STATUS_CONFIG[cfg.prev].label}"`}
+                            data-testid={`undo-btn-${item.id}`}
+                          >
+                            <Undo2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {cfg.next && (
+                          <Button
+                            size="sm"
+                            variant={cfg.next === 'picked_up' ? 'default' : 'outline'}
+                            className="h-7 text-xs"
+                            onClick={() => updateStatus(item, cfg.next)}
+                            disabled={isUpdating}
+                            data-testid={`outgoing-action-${item.id}`}
+                          >
+                            {isUpdating ? 'Aktualisiere...' : (
+                              <>
+                                {cfg.next === 'labeled' && <Tag className="h-3 w-3 mr-1" />}
+                                {cfg.next === 'ready' && <PackageCheck className="h-3 w-3 mr-1" />}
+                                {cfg.next === 'picked_up' && <CheckCircle2 className="h-3 w-3 mr-1" />}
+                                {cfg.nextLabel}
+                              </>
+                            )}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
+                  {/* Documents row */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {item.invoice_number && (
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 ml-3 mb-2 border border-green-200 rounded-lg text-xs text-green-700 bg-green-50" data-testid={`outgoing-invoice-${item.id}`}>
+                        <FileText className="h-3.5 w-3.5" />
+                        Rechnung: {item.invoice_number}
+                      </span>
+                    )}
+                  </div>
+                  <DocumentsSection item={item} apiClient={apiClient} toast={toast} />
                 </div>
-                {/* Documents row */}
-                <div className="flex flex-wrap items-center gap-2">
-                  {item.invoice_number && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 ml-3 mb-2 border border-green-200 rounded-lg text-xs text-green-700 bg-green-50" data-testid={`outgoing-invoice-${item.id}`}>
-                      <FileText className="h-3.5 w-3.5" />
-                      Rechnung: {item.invoice_number}
-                    </span>
-                  )}
-                </div>
-                <DocumentsSection item={item} apiClient={apiClient} toast={toast} />
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       )}
 

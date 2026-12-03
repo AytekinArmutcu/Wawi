@@ -203,7 +203,7 @@ const EmailAttachmentsPage = ({ apiClient, eingebettet = false }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div>
           {eingebettet ? null : <h1 className="text-2xl font-bold">E-Mail-Anlagen</h1>}
           <p className={eingebettet ? 'text-gray-600' : 'text-gray-600 mt-1'}>
@@ -232,7 +232,7 @@ const EmailAttachmentsPage = ({ apiClient, eingebettet = false }) => {
         </div>
       ) : (
         <div className="card">
-          <div className="card-body p-0">
+          <div className="card-body p-0 overflow-x-auto">
             <table className="data-table">
               <thead>
                 <tr>

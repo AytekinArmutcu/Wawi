@@ -91,7 +91,7 @@ const AuditLogCard = ({ log, templateId, templateVersion, apiClient }) => {
         {open ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
       </button>
       {open && (
-        <div className="border-t">
+        <div className="border-t overflow-x-auto">
           <table className="w-full text-xs">
             <thead className="bg-gray-50 text-gray-600">
               <tr>

@@ -374,7 +374,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
     <div className="space-y-4" data-testid="incoming-invoices-tab">
       {/* Badges + Search */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex gap-3">
+        <div className="knopfleiste gap-3">
           <button className={`${badgeClass(filterPaid === false)} bg-amber-50`} onClick={() => toggleFilter(false)} data-testid="filter-open">
             <DollarSign className="h-4 w-4 text-amber-600" />
             <span className="text-amber-700 font-bold">{openCount}</span>
@@ -391,7 +391,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
             </button>
           )}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="knopfleiste items-center">
           <div className="relative w-64">
             <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
             <Input className="pl-9 h-9 text-sm" placeholder="Suchen..." value={search} onChange={e => setSearch(e.target.value)} data-testid="incoming-invoice-search" />
@@ -649,7 +649,7 @@ const IncomingInvoicesTab = ({ toast, suppliers = [] }) => {
                         {posCount > 0 && (
                           <div>
                             <p className="text-xs text-gray-500 mb-1">Rechnungspositionen ({posCount})</p>
-                            <div className="border rounded overflow-hidden bg-white">
+                            <div className="border rounded overflow-x-auto bg-white">
                               <table className="w-full text-xs" data-testid={`positions-table-${inv.id}`}>
                                 <thead>
                                   <tr className="bg-gray-50 border-b">

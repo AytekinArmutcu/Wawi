@@ -640,7 +640,7 @@ const VerpackungTab = ({ apiClient }) => {
     <div className="space-y-4">
       {/* Summary + Search + Pallet group button */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex gap-4 items-center">
+        <div className="knopfleiste gap-4 items-center">
           <div className="bg-gray-50 rounded-lg px-4 py-2.5 text-sm">
             <span className="text-gray-500">In Kommissionierung:</span> <span className="font-bold">{items.length}</span> Positionen
           </div>
@@ -686,29 +686,35 @@ const VerpackungTab = ({ apiClient }) => {
         </div>
       ) : (
         <>
-          {/* Table header */}
-          <div className="grid grid-cols-7 gap-2 px-14 text-xs font-medium text-gray-500 uppercase tracking-wider">
-            <span>Bestellung</span>
-            <span>Kunde</span>
-            <span>Produkt</span>
-            <span className="text-right">Prod.-Menge</span>
-            <span className="text-right">Verpackt</span>
-            <span className="text-center">Fortschritt</span>
-            <span></span>
-          </div>
+          {/* Kopf und Zeilen teilen sich feste Spalten: schmal wird die Liste als
+              Ganzes gewischt, statt zusammengedrueckt zu werden. */}
+          <div className="max-md:overflow-x-auto">
+            <div className="max-md:min-w-[60rem] space-y-4">
+              {/* Table header */}
+              <div className="grid grid-cols-7 gap-2 px-14 text-xs font-medium text-gray-500 uppercase tracking-wider">
+                <span>Bestellung</span>
+                <span>Kunde</span>
+                <span>Produkt</span>
+                <span className="text-right">Prod.-Menge</span>
+                <span className="text-right">Verpackt</span>
+                <span className="text-center">Fortschritt</span>
+                <span></span>
+              </div>
 
-          {/* Freight groups */}
-          {Object.entries(freightGroups).map(([gid, gItems]) => renderFreightGroup(gid, gItems))}
+              {/* Freight groups */}
+              {Object.entries(freightGroups).map(([gid, gItems]) => renderFreightGroup(gid, gItems))}
 
-          {/* Standalone pallet groups (no freight group) */}
-          {Object.entries(ungroupedPalletGroups).map(([pgid, pgItems]) => renderPalletGroup(pgid, pgItems))}
+              {/* Standalone pallet groups (no freight group) */}
+              {Object.entries(ungroupedPalletGroups).map(([pgid, pgItems]) => renderPalletGroup(pgid, pgItems))}
 
-          {/* Truly ungrouped items */}
-          {trulyUngrouped.length > 0 && (
-            <div className="border rounded-lg overflow-hidden">
-              {trulyUngrouped.map(item => renderItemRow(item))}
+              {/* Truly ungrouped items */}
+              {trulyUngrouped.length > 0 && (
+                <div className="border rounded-lg overflow-hidden">
+                  {trulyUngrouped.map(item => renderItemRow(item))}
+                </div>
+              )}
             </div>
-          )}
+          </div>
 
           {hasEdits && (
             <div className="flex justify-end">
