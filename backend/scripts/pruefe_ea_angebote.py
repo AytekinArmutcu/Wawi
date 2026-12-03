@@ -40,6 +40,9 @@ This check:
       ohne Verkaufspreis (`utils.pricing.ohne_verkaufspreis`; nach der
       Freigabe zaehlt die gewaehlte Staffel; Lagerware und abgewaehlte
       Positionen nicht). Seitdem sperrt der Server Freigabe, Versand und AB.
+      Belege an das **eigene Lager** (`customers.is_internal_warehouse`)
+      bleiben aussen vor: eine Nachbestellung aufs Lager hat keinen
+      Verkaufspreis, ihre AB entsteht nur als Nebenprodukt von "Bestellt".
 
     Am Ende die Zahlen je Gruppe. Exit-Code 0 ohne Fund, 1 mit Fund.
 
@@ -128,7 +131,8 @@ async def pruefen(db, *, ausgabe=print) -> dict:
     async def kunde_von(kunde_id):
         if kunde_id and kunde_id not in kunden:
             kunden[kunde_id] = await db.customers.find_one(
-                {"id": kunde_id}, {"_id": 0, "customer_number": 1, "company": 1}) or {}
+                {"id": kunde_id},
+                {"_id": 0, "customer_number": 1, "company": 1, "is_internal_warehouse": 1}) or {}
         return kunden.get(kunde_id) or {}
 
     def melden(gruppe, zeile):
@@ -215,6 +219,8 @@ async def _gruppe_c(db, funde: list, kunde_von, versendet: set, ausgabe) -> None
         fehlend = positionen_ohne_verkaufspreis(ab.get("items") or [])
         if fehlend:
             kunde = await kunde_von(ab.get("customer_id"))
+            if kunde.get("is_internal_warehouse"):
+                continue   # ans eigene Lager: kein Verkaufspreis, kein Fund
             zeile = {"beleg": ab.get("confirmation_number"), "art": "AB", "status": ab.get("status"),
                      "kundennummer": kunde.get("customer_number"), "firma": kunde.get("company"),
                      "positionen": fehlend,
@@ -230,6 +236,8 @@ async def _gruppe_c(db, funde: list, kunde_von, versendet: set, ausgabe) -> None
         fehlend = positionen_ohne_verkaufspreis(angebot.get("items") or [])
         if fehlend:
             kunde = await kunde_von(angebot.get("customer_id"))
+            if kunde.get("is_internal_warehouse"):
+                continue
             hinweise = []
             if angebot.get("sent_at") or angebot.get("status") == "sent" or angebot.get("id") in versendet:
                 hinweise.append("versendet")
