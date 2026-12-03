@@ -6956,12 +6956,67 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Switch und Select ein unsichtbares Hilfsfeld mit `position: absolute` an.
   Ohne positionierten Vorfahren hängt es an der ganzen Seite, verlängert sie,
   und es stehen zwei Scrollbalken da (Seite und `<main>`); bei einem langen
-  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` in
-  `App.js` und der Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
+  Produkt-Template scrollten Menü und Kopfzeile mit. Deshalb trägt `<main>` im
+  Seitenrahmen (`components/AppLayout.jsx`, bis 2026-12-02 in `App.js`) und der
+  Wurzel-Container von `DynamicFormRenderer` `relative`. **Wer
   einen eigenen Scroll-Kasten mit solchen Feldern baut (Dialog), macht ihn
   `relative`.** Keine globale Regel auf `.overflow-y-auto`: die verschöbe die
-  `absolute` positionierten Auswahllisten. `src/AppLayout.test.js`,
+  `absolute` positionierten Auswahllisten. `components/AppLayout.test.jsx`,
   `shared/DynamicFormRenderer.test.jsx`.
+- **Schmale Bildschirme** (seit 2026-12-02). Unter 768 px (Tailwinds `md`)
+  ist die Seitenleiste ein Overlay: beim Start geschlossen, geöffnet über den
+  Menüknopf links im Kopf (`menue-knopf`), geschlossen über X
+  (`sidebar-schliessen`), Escape, einen Klick daneben, einen Link oder jeden
+  Seitenwechsel. Der Kopf stellt dort das Suchfeld über die ganze Breite in
+  eine zweite Zeile, `<main>` hat `p-4` statt `p-6`. Ab 768 px bleibt alles
+  wie vorher, samt Einklappen. Vorher blieb die Leiste auf einem Handy offen
+  und belegte 256 von 390 px.
+  - **Eine Stelle entscheidet:** `hooks/useIstDesktop` (`matchMedia('(min-width:
+    768px)')`, ohne `matchMedia` Desktop). Der Seitenrahmen
+    (`components/AppLayout.jsx`) hält den Zustand und gibt `mobil` an
+    `Sidebar` und `Header` weiter.
+  - **Bewusst über JavaScript, nicht `hidden md:flex`:** App.css steht hinter
+    Tailwind (siehe unten) und überschreibt `.hidden`, `.flex`, `.p-4` …; eine
+    Variante wie `md:flex` verlöre gegen `.hidden`. Wer im Rahmen trotzdem
+    eine Breakpoint-Klasse setzt, nimmt als Grundwert keine Klasse aus App.css.
+  - Ein auf dem Desktop eingeklapptes Menü zeigt im Overlay trotzdem die Namen.
+    Nach X, Escape oder Klick daneben geht der Fokus zurück an den Menüknopf.
+  - **Die Seiten** (seit 2026-12-03): `<main>` schneidet seitlich ab
+    (`overflow-x-hidden`), deshalb folgen alle Übersichten und Detailseiten
+    einem Muster. Die Bausteine stehen einmal in `index.css`
+    (`@layer components`):
+    - `seitenkopf` – Kopfzeile aus Titel und Knöpfen. Schmal bricht sie um,
+      jeder Teil darf schrumpfen, lange Wörter im Titel brechen; der
+      Titelblock einer Detailseite (neben „Zurück“) trägt `min-w-0`.
+    - `knopfleiste` – Knopfgruppe oder Filterzeile, schmal umbrechend. Die
+      Ausrichtung steht am Element (`knopfleiste items-center`). Ein Suchfeld
+      mit `flex-1` bekommt `max-md:min-w-[14rem]`, sonst schrumpft es auf
+      das Symbol.
+    - `reiterleiste` – Reiter wischbar (`overflow-x-auto`, Reiter
+      `shrink-0 whitespace-nowrap`), auch ab 768 px.
+    - **Jede Tabelle** in einem eigenen `overflow-x-auto`-Kasten (am
+      `card-body p-0` oder statt `overflow-hidden` am gerahmten Kasten).
+      Listen aus festen Spaltenrastern (Pickliste, Kommissionierung,
+      Warenausgang, Lagerbestand) wischen schmal als Ganzes:
+      `max-md:overflow-x-auto` mit `max-md:min-w-[60rem]`, ohne Zeilen keine
+      Mindestbreite (sonst stünde der Leerhinweis außerhalb des Bildes).
+    - Feste Raster der Detailseiten schmal einspaltig (Bestellung:
+      `grid-cols-1 md:grid-cols-3`).
+  - **Ab 768 px ändert sich nichts.** Umbruch, Schrumpfen und Mindestbreiten
+    hängen an `max-md:`, derselben Grenze wie die Overlay-Seitenleiste.
+    Belegt mit einem Pixelvergleich von 40 Seiten bei 1440×900 gegen den
+    Stand davor. Ohne die Grenze rutschten im Angebot- und AB-Detail die
+    Knöpfe in eine zweite Zeile (langer Kundenname), und der Scroll-Kasten
+    des Lagerbestands schnitt die Zeilenschatten ab. Zwischen 768 und etwa
+    1280 px (Tablet, schmales Fenster mit Seitenleiste) kann ein voller Kopf
+    deshalb weiter gequetscht werden wie vorher; Tabellen und Reiter wischen
+    dort schon.
+  - **Neue Seiten:** Kopf mit `seitenkopf`, Tabellen im Kasten.
+    `backend/tests/test_schmale_seiten.py` meldet eine `<h1>` unter einem
+    eigenen `justify-between` und Tabellen ohne Kasten; Dialoge sind
+    ausgenommen (`DIALOG_TABELLEN`), sie sind bei 390 px nicht geprüft.
+  - Tests: `components/AppLayout.test.jsx`, `hooks/useIstDesktop.test.js`,
+    `backend/tests/test_schmale_seiten.py`.
 - **Frontend/Backend-Spiegelungen**: Fingerprint, Conditional-Field-Auswertung,
   Gewichtsformel, Preis-Kalk-Listen, der Klischee-Faktor
   (`utils/pricing.py` ↔ `frontend/src/utils/clicheCosts.js`), der Steuersatz
@@ -7219,6 +7274,19 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   übrige Block alter Hilfsklassen** (`.flex`, `.hidden`, `.p-4`, `.w-full`,
   `.text-sm` …) steht noch und überschreibt ebenso, z. B. Varianten wie
   `md:p-6`; keine weiteren Tailwind-Namen dort ergänzen.
+  **Dasselbe gilt für CSS-Variablen** (seit 2026-12-03). `tailwind.config.js`
+  liest die Themenfarben als `hsl(var(--primary))`, `index.css` setzt dafür
+  HSL-Tripel. `App.css` setzte `--primary`, `--secondary` und `--accent` als
+  Hex-Wert und gewann; `hsl(#86154B)` ist ungültig, also war jede Klasse wie
+  `bg-primary`, `bg-secondary`, `focus:bg-accent` durchsichtig (Kürzel-Kreis
+  in Kopf und Seitenleiste, gesetzte Schalter und Checkboxen ohne eigenes
+  `bg-[#86154B]`, Hervorhebung in Select und Dropdown). Die eigenen Farben von
+  `App.css` heißen jetzt `--brand`, `--brand-dark`, `--brand-light`; die
+  Markenfarbe für Tailwind steht als `--primary` in `index.css`
+  (`331.3 72.9% 30.4%` = `#86154B`). **Keine Variable aus `index.css` in
+  `App.css` setzen** und an diesen Farben kein `bg-opacity-*`, sondern
+  `bg-primary/10` – `hsl(var(…))` kennt `--tw-bg-opacity` nicht.
+  `src/farbvariablen.test.js` prüft beides.
 - **Kein leerer `catch` im Frontend** (seit 2026-09-25, AUDIT.md #138). Wer eine
   Liste lädt, meldet den Fehler mit `.catch(ladefehler(toast, 'Lieferanten'))`
   (`utils/ladefehler.js`). Ein bewusster Rückfall schreibt seinen Grund als
@@ -7706,6 +7774,8 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)
 
 **Markenfarbe:** `#86154B` (Bordeaux/Violett) — für aktive Nav-Zustände und Akzente.
+In Tailwind `primary` (`bg-primary`, `text-primary`, `bg-primary/10`), in
+`App.css` `var(--brand)` (§7, „`App.css` steht hinter Tailwind“).
 
 **Vokabular UI ↔ Code** (Stand 2026-08-15). Die UI-Begriffe sind bewusst andere als
 die Bezeichner im Code; beim Ändern von Anzeigetexten nie den technischen Wert

@@ -23,12 +23,12 @@ const PurchaseInquiriesPage = ({ apiClient }) => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Einkaufsanfragen</h1>
           <p className="text-gray-600">Anfragen vom Einkauf verwalten</p>
         </div>
-        <div className="flex gap-2">
+        <div className="knopfleiste">
           {/* „Neuer Ordner" bleibt: der Dialog legt sich nur darüber, und das
               Formular hat ein Ordner-Feld — einen Ordner mittendrin anzulegen
               ist ein sinnvoller Griff (`useOrdner` lädt die Ordner neu). */}

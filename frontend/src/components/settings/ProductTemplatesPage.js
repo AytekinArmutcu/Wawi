@@ -531,7 +531,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
 
   return (
     <div className="space-y-6" data-testid="product-templates-page">
-      <div className="flex items-start justify-between">
+      <div className="seitenkopf items-start">
         {!embedded ? (
           <div>
             <h1 className="text-2xl font-semibold text-gray-900">Produkt-Templates</h1>
@@ -540,7 +540,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
             </p>
           </div>
         ) : <div />}
-        <div className="flex items-center gap-3">
+        <div className="knopfleiste gap-3 items-center">
           <label className="flex items-center gap-2 text-sm text-gray-600">
             <Switch
               checked={includeInactive}

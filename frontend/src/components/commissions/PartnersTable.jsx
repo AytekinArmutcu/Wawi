@@ -14,7 +14,7 @@ const AddressCell = ({ partner }) => {
 
 export const PartnersTable = ({ partners, onEdit, onDelete, onReport }) => (
   <div className="card">
-    <div className="card-body p-0">
+    <div className="card-body p-0 overflow-x-auto">
       <table className="table">
         <thead>
           <tr>

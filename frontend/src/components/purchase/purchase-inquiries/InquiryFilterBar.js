@@ -14,8 +14,8 @@ const InquiryFilterBar = ({
     <OrdnerLeiste ordner={ordner} ausgeblendet={ausgeblendet} />
 
     {/* Search & Status */}
-    <div className="flex gap-4">
-      <div className="flex-1">
+    <div className="knopfleiste gap-4">
+      <div className="flex-1 max-md:min-w-[14rem]">
         <Input placeholder="Suchen nach Anfrage-Nr. oder Kunde..." value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} />
       </div>
       <select className="border rounded px-3 py-2 w-40" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>

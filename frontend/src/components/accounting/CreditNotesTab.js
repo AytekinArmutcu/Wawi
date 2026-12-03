@@ -144,7 +144,7 @@ const CreditNotesTab = ({ apiClient, toast }) => {
       )}
 
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table" data-testid="credit-notes-table">
             <thead>
               <tr>

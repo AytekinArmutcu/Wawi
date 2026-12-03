@@ -29,12 +29,12 @@ const CustomersPage = ({ apiClient }) => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
+      <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900">Kunden</h1>
           <p className="text-gray-600">Verwalten Sie Ihre Kundendaten und Kommunikationshistorie</p>
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="knopfleiste items-center">
           {loeschModus ? (
             <>
               <button onClick={loeschModusBeenden} className="btn btn-secondary">

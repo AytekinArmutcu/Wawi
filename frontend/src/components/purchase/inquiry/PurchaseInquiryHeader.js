@@ -21,13 +21,13 @@ const PurchaseInquiryHeader = ({
   onOpenAllCalcReview,
   onOpenProjectModal,
 }) => (
-  <div className="flex items-center justify-between">
+  <div className="seitenkopf">
     <div className="flex items-center space-x-4">
       <Button variant="ghost" size="sm" onClick={onNavigateBack} data-testid="back-btn">
         <ArrowLeft className="h-4 w-4 mr-2" />
         Zur&uuml;ck
       </Button>
-      <div>
+      <div className="min-w-0">
         <h1 className="text-2xl font-bold text-gray-900">Einkaufsanfrage {purchaseInquiry.inquiry_number}</h1>
         <p className="text-sm text-gray-500">
           Kunde: {purchaseInquiry.customer_name}
@@ -56,7 +56,7 @@ const PurchaseInquiryHeader = ({
       </div>
     </div>
     
-    <div className="flex items-center space-x-2">
+    <div className="knopfleiste items-center">
       {editing ? (
         <>
           <Button variant="ghost" onClick={onCancelEdit} data-testid="cancel-btn">

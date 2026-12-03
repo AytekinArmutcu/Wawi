@@ -442,14 +442,14 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button variant="ghost" size="sm" onClick={() => navigate('/sales/quotes')}>
             <ArrowLeft className="h-4 w-4 mr-2" />Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">Angebot {quote.quote_number}</h1>
-            <div className="flex items-center gap-2">
+            <div className="flex max-md:flex-wrap items-center gap-2">
               <p className="text-sm text-gray-500">Kunde: {quote.customer_name}</p>
               {quote.project_number && (
                 <button onClick={() => setShowProjectModal(true)} className="inline-flex items-center gap-1 text-xs font-medium text-[#86154B] bg-[#86154B]/10 px-2 py-0.5 rounded-full hover:bg-[#86154B]/20 transition-colors" data-testid="project-number-badge">
@@ -510,7 +510,7 @@ const SalesQuoteDetailPage = ({ apiClient }) => {
             )}
           </div>
         </div>
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
           {editing ? (
             <>
               <Button variant="ghost" onClick={() => { setEditing(false); setEditForm(quote); }}>Abbrechen</Button>

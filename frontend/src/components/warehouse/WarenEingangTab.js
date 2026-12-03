@@ -540,8 +540,8 @@ const WarenEingangTab = ({ apiClient }) => {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-4 items-end">
-        <div className="flex-1 max-w-xs">
+      <div className="knopfleiste gap-4 items-end">
+        <div className="flex-1 max-w-xs max-md:min-w-[10rem]">
           <label className="text-xs font-medium text-gray-500 mb-1 block">Lieferant</label>
           <select
             className="w-full h-9 rounded-md border border-gray-200 bg-white px-3 text-sm"
@@ -553,7 +553,7 @@ const WarenEingangTab = ({ apiClient }) => {
             {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </div>
-        <div className="flex-1 max-w-xs">
+        <div className="flex-1 max-w-xs max-md:min-w-[10rem]">
             <label className="text-xs font-medium text-gray-500 mb-1 block">Kalenderwoche</label>
             <select
               className="w-full h-9 rounded-md border border-gray-200 bg-white px-3 text-sm"
@@ -603,7 +603,7 @@ const WarenEingangTab = ({ apiClient }) => {
             <span>Toleranz: &lt;20.000 Stk = <strong>-10% / +20%</strong> | &ge;20.000 Stk = <strong>-10% / +10%</strong></span>
           </div>
 
-          <div className="border rounded-lg overflow-hidden">
+          <div className="border rounded-lg overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
                 <tr className="bg-gray-50 border-b">

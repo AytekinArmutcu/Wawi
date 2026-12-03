@@ -16,13 +16,13 @@ const SalesInquiryHeader = ({
   onConvertToQuote,
   onOpenProjectModal,
 }) => (
-  <div className="flex items-center justify-between">
+  <div className="seitenkopf">
     <div className="flex items-center space-x-4">
       <Button variant="ghost" size="sm" onClick={onNavigateBack} data-testid="back-btn">
         <ArrowLeft className="h-4 w-4 mr-2" />
         Zur&uuml;ck
       </Button>
-      <div>
+      <div className="min-w-0">
         <h1 className="text-2xl font-bold text-gray-900">Anfrage {inquiry.inquiry_number}</h1>
         <p className="text-sm text-gray-500">
           Kunde: {inquiry.customer_name}
@@ -48,7 +48,7 @@ const SalesInquiryHeader = ({
       </div>
     </div>
 
-    <div className="flex items-center space-x-2">
+    <div className="knopfleiste items-center">
       {/* Weiterschicken */}
       {inquiry.status !== 'in_purchase' && (
         <div className="relative" ref={forwardMenuRef}>

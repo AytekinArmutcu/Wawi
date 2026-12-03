@@ -225,7 +225,7 @@ const SupplierDetailPage = ({ apiClient }) => {
   return (
     <div className="space-y-6 pb-10">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="seitenkopf">
         <div className="flex items-center space-x-4">
           <Button
             variant="ghost"
@@ -235,7 +235,7 @@ const SupplierDetailPage = ({ apiClient }) => {
             <ArrowLeft className="h-4 w-4 mr-2" />
             Zurück
           </Button>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-2xl font-bold text-gray-900">
               {isNewSupplier ? 'Neuer Lieferant' : supplier.name}
             </h1>
@@ -245,7 +245,7 @@ const SupplierDetailPage = ({ apiClient }) => {
           </div>
         </div>
         
-        <div className="flex items-center space-x-2">
+        <div className="knopfleiste items-center">
           {editing ? (
             <>
               <Button

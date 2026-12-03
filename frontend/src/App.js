@@ -46,8 +46,7 @@ import PurchaseOrdersPage from './components/purchase/PurchaseOrdersPage';
 import PurchaseOrderDetailPage from './components/purchase/PurchaseOrderDetailPage';
 import ProductionPlanPage from './components/purchase/ProductionPlanPage';
 
-import Sidebar from './components/Sidebar';
-import Header from './components/Header';
+import AppLayout from './components/AppLayout';
 
 // Public pages
 import LandingPage from './components/LandingPage';
@@ -60,22 +59,8 @@ import { schlankerNutzer } from './utils/sessionUser';
 // fuer die Basisadresse — und ohne den Response-Interceptor, der bei einem
 // abgelaufenen Token abmeldet.
 
-// AppLayout component for authenticated pages
-const AppLayout = ({ children, user, onLogout }) => (
-  <div className="min-h-screen bg-gray-50 flex">
-    <Sidebar user={user} onLogout={onLogout} />
-    <div className="flex-1 flex flex-col overflow-hidden">
-      <Header user={user} />
-      {/* relative: Radix legt zu Checkbox, Switch und Select ein unsichtbares
-          Hilfsfeld mit position:absolute an. Ohne positionierten Vorfahren
-          haengt es an der ganzen Seite, verlaengert sie, und es entstehen
-          zwei Scrollbalken (Seite und <main>). */}
-      <main className="relative flex-1 overflow-x-hidden overflow-y-auto bg-gray-50 p-6">
-        {children}
-      </main>
-    </div>
-  </div>
-);
+// Der Seitenrahmen der angemeldeten Seiten steht in components/AppLayout.jsx
+// (seit 2026-12-02, dort auch das Verhalten auf schmalen Bildschirmen).
 
 function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false);

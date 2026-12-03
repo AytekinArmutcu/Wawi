@@ -567,9 +567,9 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSe
   return (
     <>
       {/* Action Buttons */}
-      <div className="flex justify-between items-center mb-4">
+      <div className="seitenkopf mb-4">
         <JahrFilter jahr={jahr} onChange={setJahr} />
-        <div className="flex space-x-2">
+        <div className="knopfleiste">
         <button onClick={() => setShowFromOrderConfirmation(true)} className="btn btn-secondary" data-testid="create-from-order-confirmation-btn">
           <ClipboardList className="h-4 w-4" /> Aus Auftragsbestätigung
         </button>
@@ -584,7 +584,7 @@ const OutgoingInvoicesTab = ({ apiClient, toast, customers, suppliers, productSe
 
       {/* Invoices Table */}
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table" data-testid="outgoing-invoices-table">
             <thead>
               <tr>

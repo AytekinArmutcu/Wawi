@@ -79,7 +79,7 @@ export const CommissionsListTab = ({
       )}
 
       <div className="card">
-        <div className="card-body p-0">
+        <div className="card-body p-0 overflow-x-auto">
           <table className="table">
             <thead>
               <tr>

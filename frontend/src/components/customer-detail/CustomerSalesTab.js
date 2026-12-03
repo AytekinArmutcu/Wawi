@@ -118,25 +118,27 @@ const CustomerSalesTab = ({ salesData, productsData, fehler, onReload }) => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div>
             <h4 className="text-md font-medium mb-3">Je Jahr</h4>
-            <table className="min-w-full text-sm" data-testid="umsatz-jahre">
-              <tbody>
-                {jahre.map((j, i) => {
-                  const wert = s.yearly_sales[j];
-                  const vorjahr = s.yearly_sales[jahre[i + 1]];
-                  const delta = vorjahr ? ((wert - vorjahr) / Math.abs(vorjahr)) * 100 : null;
-                  return (
-                    <tr key={j} onClick={() => setGewaehlt(j)}
-                      className={`cursor-pointer border-b ${j === jahr ? 'bg-gray-100 font-semibold' : 'hover:bg-gray-50'}`}>
-                      <td className="py-2 px-2">{j}</td>
-                      <td className="py-2 px-2 text-right tabular-nums">{euro(wert)}</td>
-                      <td className={`py-2 px-2 text-right text-xs tabular-nums ${delta == null ? 'text-gray-400' : delta >= 0 ? 'text-green-700' : 'text-red-700'}`}>
-                        {delta == null ? '–' : `${delta >= 0 ? '+' : ''}${delta.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %`}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-sm" data-testid="umsatz-jahre">
+                <tbody>
+                  {jahre.map((j, i) => {
+                    const wert = s.yearly_sales[j];
+                    const vorjahr = s.yearly_sales[jahre[i + 1]];
+                    const delta = vorjahr ? ((wert - vorjahr) / Math.abs(vorjahr)) * 100 : null;
+                    return (
+                      <tr key={j} onClick={() => setGewaehlt(j)}
+                        className={`cursor-pointer border-b ${j === jahr ? 'bg-gray-100 font-semibold' : 'hover:bg-gray-50'}`}>
+                        <td className="py-2 px-2">{j}</td>
+                        <td className="py-2 px-2 text-right tabular-nums">{euro(wert)}</td>
+                        <td className={`py-2 px-2 text-right text-xs tabular-nums ${delta == null ? 'text-gray-400' : delta >= 0 ? 'text-green-700' : 'text-red-700'}`}>
+                          {delta == null ? '–' : `${delta >= 0 ? '+' : ''}${delta.toLocaleString('de-DE', { maximumFractionDigits: 1 })} %`}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </div>
           <div className="lg:col-span-2">
             <h4 className="text-md font-medium mb-3">Monate {jahr}</h4>
