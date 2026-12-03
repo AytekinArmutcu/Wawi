@@ -11,7 +11,7 @@ import PurchaseInquiryItemCard from './inquiry/PurchaseInquiryItemCard';
 import PurchaseInquiryEmailModal from './inquiry/PurchaseInquiryEmailModal';
 import PriceCalculationModal from './inquiry/PriceCalculationModal';
 import AllCalcModal from './inquiry/AllCalcModal';
-import { loadCalcMappings, buildItemCalcDefaults } from './inquiry/calcUtils';
+import { loadCalcMappings, buildItemCalcDefaults, positionsKalkulation } from './inquiry/calcUtils';
 import { preiszeilenDerPosition } from '../shared/preiszeilenErzeugen';
 import { fehlendeAngaben, keineAngeboten, mehrereDrucke, zeilenText } from '../shared/preiszeilenGruppen';
 import { bearbeitungsPositionen } from './inquiry/bearbeitungsPositionen';
@@ -338,8 +338,12 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
 
   // Price calculation
   const openPriceCalcModal = async (item, index) => {
-    const existingCalc = item.price_calculation || null;
-    setPriceCalcResult(existingCalc?.result || null);
+    // Mit Preiszeilen stehen die Werte der Position in den Zeilen
+    // (`positionsKalkulation`, seit 2026-12-04) - sonst zeigte die Ansicht nach
+    // jedem Lauf wieder die Vorgaben statt dessen, was geschickt wurde.
+    const zeilen = abgeglicheneZeilen(item);
+    const existingCalc = positionsKalkulation(item, zeilen) || item.price_calculation || null;
+    setPriceCalcResult(item.price_calculation?.result || null);
     const { printCosts, extraBeutelThresholds: ebt, mappings, templatesMap } = await loadCalcMappings(apiClient);
     setPrintCostDefaults(printCosts);
     setExtraBeutelThresholds(ebt);
@@ -353,7 +357,7 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
 
     // Die Preiszeilen der Position, wie die Karte sie zeigt (`item` ist die
     // Position der Karte: Einkaufsanfrage, ergänzt um die Verkaufsanfrage).
-    setSelectedItemVariants(abgeglicheneZeilen(item));
+    setSelectedItemVariants(zeilen);
 
     setShowPriceCalcModal(true);
   };
@@ -368,12 +372,15 @@ const PurchaseInquiryDetailPage = ({ apiClient }) => {
     const positionen = bearbeitungsPositionen(purchaseInquiry, salesInquiry);
     const forms = items.map((item, i) => {
       const salesItem = salesItems.find(si => si.position_number === item.position_number);
-      const existingCalc = item.price_calculation || null;
-      const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
-      const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplier?.fob_to_dap ?? false, templatesMap);
       // Die Preiszeilen wie auf der Karte (abgeglichen). Der Dialog speichert
       // den ganzen Satz zurück, auch die nicht angebotenen Zeilen.
-      defaults._variants = abgeglicheneZeilen(positionen[i] || item);
+      const zeilen = abgeglicheneZeilen(positionen[i] || item);
+      // Die Werte der Position aus dem letzten Lauf: mit Preiszeilen stehen
+      // sie in den Zeilen, sonst an der Position (seit 2026-12-04).
+      const existingCalc = positionsKalkulation(positionen[i] || item, zeilen) || item.price_calculation || null;
+      const supplier = suppliers.find(s => s.id === (item.supplier_id || salesItem?.supplier_id));
+      const defaults = buildItemCalcDefaults(item, salesItem, existingCalc, mappings, printCosts, supplier?.fob_to_dap ?? false, templatesMap);
+      defaults._variants = zeilen;
       defaults._itemIndex = i;
       return defaults;
     });
