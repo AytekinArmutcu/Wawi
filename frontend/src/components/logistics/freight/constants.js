@@ -2,11 +2,7 @@
 
 export const EURO_PALLET_HEIGHT = 14.4;
 
-export const STATUS_COLORS = {
-  angemeldet: 'bg-amber-100 text-amber-800',
-  abgeholt: 'bg-blue-100 text-blue-800',
-  zugestellt: 'bg-green-100 text-green-800',
-};
+// Wort und Farbe des Frachtstatus: `shared/logistikStatus.js` (seit 2026-12-04).
 
 // Map German/English country names/codes to transport-calculator country codes.
 export const COUNTRY_MAP = {

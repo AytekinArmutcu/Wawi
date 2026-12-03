@@ -35,7 +35,7 @@ describe('BelegStatus', () => {
     render(<BelegStatus status="pending" stufe="im_einkauf" belegart="Einkaufsanfrage" />);
     const pille = screen.getByTestId('status-badge');
     expect(pille.textContent).toBe('Entwurf');
-    expect(pille.className).toContain(TON.entwurf);
+    expect(pille.className).toContain(TON.grau);
   });
 
   it('Bestellung delivered: „Angeliefert", beim Kunden die Stufe „Geliefert"', () => {
@@ -68,7 +68,7 @@ describe('BelegStatus', () => {
     render(<BelegStatus status="irgendwas" />);
     const pille = screen.getByTestId('status-badge');
     expect(pille.textContent).toBe('irgendwas');
-    expect(pille.className).toContain(TON.entwurf);
+    expect(pille.className).toContain(TON.grau);
   });
 
   it('nur mit Stufe (Projektfenster): die Stufe, Tooltip ohne Belegangabe', () => {

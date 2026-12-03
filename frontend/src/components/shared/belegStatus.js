@@ -7,33 +7,64 @@
  * färbte jeden Status rot, den sie nicht kannte (auch „Angeboten"), und der
  * Kunden-Belegverlauf zeigte den internen Schlüssel („ordered").
  *
- * **Die Farbe sagt, wie weit der Vorgang ist - nicht, welche Belegart.**
- * Gleicher Status, gleiche Farbe, auf jeder Seite:
+ * **Gleiches Wort, gleiches Aussehen, auf jeder Seite - und jedes Wort sieht
+ * anders aus** (seit 2026-12-04). Bis dahin teilten sich 20 Wörter neun
+ * Farben: „Versendet", „Angeboten", „Im Angebot" und „Berechnet" waren alle
+ * blau und in der Liste der Einkaufsanfragen nicht zu unterscheiden.
  *
- *   entwurf           grau          noch nicht raus
- *   offen             gelb          wartet bei uns
- *   unterwegs         blau          liegt beim Kunden oder Lieferanten
- *   zugesagt          hellgrün      freigegeben, bestätigt, angenommen
- *   bestellt          petrol        beim Lieferanten bestellt
- *   geliefert         lila          Ware ist da bzw. raus
- *   erledigt          kräftig grün  abgeschlossen, bezahlt, weitergeführt
- *   zusammengefuehrt  orange        in einem anderen Beleg aufgegangen
- *   abgebrochen       rot           abgelehnt, storniert, überfällig
+ * In der hellen Pillenform lassen sich etwa neun Farbtöne sicher
+ * auseinanderhalten. Deshalb zwei Achsen:
+ *
+ * **Der Farbton ist das Thema:**
+ *
+ *   grau     noch nichts passiert bzw. abgelegt
+ *   gelb     wartet bei uns
+ *   blau     ist raus, liegt beim Kunden oder Lieferanten
+ *   pink     Angebot
+ *   grün     zugesagt, Geld da
+ *   petrol   Bestellung
+ *   lila     Ware
+ *   orange   in einem anderen Beleg aufgegangen
+ *   rot      abgelehnt, storniert, überfällig
+ *
+ * **Die Füllung ist die Stufe im Thema:**
+ *
+ *   Rahmen   teilweise oder aufgehoben   (Teilgeliefert, Storniert)
+ *   hell     läuft
+ *   mittel   läuft, einen Schritt weiter (Im Angebot, Berechnet)
+ *   kräftig  Endstand                    (Bezahlt, Geliefert, Überfällig ...)
+ *
+ * Nur echte Endstände sind kräftig - so mit dem Nutzer abgestimmt. Ein neues
+ * Wort bekommt einen Platz in dieser Tabelle, keinen zehnten Farbton.
+ * `shared/logistikStatus.js` nutzt dieselben Töne für Lager und Logistik.
  *
  * Ein unbekannter Status steht **grau** da, nie rot - Rot heißt „hier stimmt
  * etwas nicht" und darf nicht aus einem fehlenden Eintrag entstehen.
  */
 
+// Der Rahmen ist ein `ring` nach innen, kein `border`: so bleibt die Pille
+// genau so groß wie die anderen.
 export const TON = {
-  entwurf: 'bg-gray-100 text-gray-800',
-  offen: 'bg-yellow-100 text-yellow-800',
-  unterwegs: 'bg-blue-100 text-blue-800',
-  zugesagt: 'bg-green-100 text-green-800',
-  bestellt: 'bg-teal-100 text-teal-800',
-  geliefert: 'bg-purple-100 text-purple-800',
-  erledigt: 'bg-green-700 text-green-50',
-  zusammengefuehrt: 'bg-orange-100 text-orange-800',
-  abgebrochen: 'bg-red-100 text-red-800',
+  grau: 'bg-gray-100 text-gray-800',
+  grau_voll: 'bg-gray-600 text-gray-50',
+  gelb: 'bg-yellow-100 text-yellow-800',
+  gelb_mittel: 'bg-yellow-300 text-yellow-900',
+  blau: 'bg-blue-100 text-blue-800',
+  blau_mittel: 'bg-blue-300 text-blue-900',
+  pink: 'bg-pink-100 text-pink-800',
+  pink_mittel: 'bg-pink-300 text-pink-900',
+  gruen: 'bg-green-100 text-green-800',
+  gruen_voll: 'bg-green-700 text-green-50',
+  petrol: 'bg-teal-100 text-teal-800',
+  petrol_voll: 'bg-teal-700 text-teal-50',
+  lila_rahmen: 'bg-white text-purple-800 ring-1 ring-inset ring-purple-400',
+  lila: 'bg-purple-100 text-purple-800',
+  lila_voll: 'bg-purple-600 text-purple-50',
+  orange: 'bg-orange-100 text-orange-800',
+  orange_voll: 'bg-orange-600 text-orange-50',
+  rot_rahmen: 'bg-white text-red-800 ring-1 ring-inset ring-red-400',
+  rot: 'bg-red-100 text-red-800',
+  rot_voll: 'bg-red-600 text-red-50',
 };
 
 /**
@@ -43,30 +74,32 @@ export const TON = {
  * „angelegt, noch nicht raus" - dasselbe wie `draft` (seit 2026-12-01).
  */
 export const STATUS = {
-  draft: ['Entwurf', 'entwurf'],
-  pending: ['Entwurf', 'entwurf'],
-  in_review: ['In Prüfung', 'offen'],
-  sent: ['Versendet', 'unterwegs'],
+  draft: ['Entwurf', 'grau'],
+  pending: ['Entwurf', 'grau'],
+  // Kommt im Bestand kaum vor; wartet bei uns wie „Im Einkauf".
+  in_review: ['In Prüfung', 'gelb'],
+  sent: ['Versendet', 'blau'],
   // Gelb wie die Vorgangsstufe „Im Einkauf": wartet bei uns im Einkauf.
-  in_purchase: ['Im Einkauf', 'offen'],
-  quoted: ['Angeboten', 'unterwegs'],
-  approved: ['Freigegeben', 'zugesagt'],
-  accepted: ['Angenommen', 'zugesagt'],
-  confirmed: ['Bestätigt', 'zugesagt'],
-  ordered: ['Bestellt', 'bestellt'],
-  partially_delivered: ['Teilgeliefert', 'geliefert'],
+  in_purchase: ['Im Einkauf', 'gelb'],
+  quoted: ['Angeboten', 'pink'],
+  // Dieselbe Aussage an drei Belegen (Angebot, Altstatus, AB): zugesagt.
+  approved: ['Freigegeben', 'gruen'],
+  accepted: ['Angenommen', 'gruen'],
+  confirmed: ['Bestätigt', 'gruen'],
+  ordered: ['Bestellt', 'petrol'],
+  partially_delivered: ['Teilgeliefert', 'lila_rahmen'],
   // Nur bei der Bestellung: die Ware ist vom Lieferanten bei uns angekommen.
   // „Geliefert" ist die Vorgangsstufe - die Ware ist beim Kunden.
-  delivered: ['Angeliefert', 'geliefert'],
-  completed: ['Abgeschlossen', 'erledigt'],
-  converted: ['Konvertiert', 'erledigt'],
-  closed: ['Geschlossen', 'erledigt'],
-  paid: ['Bezahlt', 'erledigt'],
-  merged: ['Zusammengeführt', 'zusammengefuehrt'],
-  rejected: ['Abgelehnt', 'abgebrochen'],
-  cancelled: ['Storniert', 'abgebrochen'],
-  storniert: ['Storniert', 'abgebrochen'],
-  overdue: ['Überfällig', 'abgebrochen'],
+  delivered: ['Angeliefert', 'lila'],
+  completed: ['Abgeschlossen', 'petrol_voll'],
+  converted: ['Konvertiert', 'orange_voll'],
+  closed: ['Geschlossen', 'grau_voll'],
+  paid: ['Bezahlt', 'gruen_voll'],
+  merged: ['Zusammengeführt', 'orange'],
+  rejected: ['Abgelehnt', 'rot'],
+  cancelled: ['Storniert', 'rot_rahmen'],
+  storniert: ['Storniert', 'rot_rahmen'],
+  overdue: ['Überfällig', 'rot_voll'],
 };
 
 /**
@@ -79,18 +112,20 @@ export const STATUS = {
  * sein eigener Status (`belegAnzeige`).
  */
 export const VORGANG = {
-  angefragt: ['Entwurf', 'entwurf'],
+  angefragt: ['Entwurf', 'grau'],
   // Gelb: wartet bei uns im Einkauf.
-  im_einkauf: ['Im Einkauf', 'offen'],
-  im_angebot: ['Im Angebot', 'unterwegs'],
-  in_bestellung: ['In Bestellung', 'bestellt'],
-  teilgeliefert: ['Teilgeliefert', 'geliefert'],
-  geliefert: ['Geliefert', 'geliefert'],
-  berechnet: ['Berechnet', 'unterwegs'],
-  ueberfaellig: ['Überfällig', 'abgebrochen'],
-  bezahlt: ['Bezahlt', 'erledigt'],
-  abgelehnt: ['Abgelehnt', 'abgebrochen'],
-  zusammengefuehrt: ['Zusammengeführt', 'zusammengefuehrt'],
+  im_einkauf: ['Im Einkauf', 'gelb'],
+  // Mittel, nicht kräftig: kein Endstand, aber von „Angeboten" (Status der
+  // Einkaufsanfrage, hell) und „Versendet" zu unterscheiden.
+  im_angebot: ['Im Angebot', 'pink_mittel'],
+  in_bestellung: ['In Bestellung', 'petrol'],
+  teilgeliefert: ['Teilgeliefert', 'lila_rahmen'],
+  geliefert: ['Geliefert', 'lila_voll'],
+  berechnet: ['Berechnet', 'blau_mittel'],
+  ueberfaellig: ['Überfällig', 'rot_voll'],
+  bezahlt: ['Bezahlt', 'gruen_voll'],
+  abgelehnt: ['Abgelehnt', 'rot'],
+  zusammengefuehrt: ['Zusammengeführt', 'orange'],
 };
 
 /** Anzeigewort eines Status; ein unbekannter bleibt, wie er ist. */
@@ -100,7 +135,7 @@ export function statusLabel(status) {
 
 /** Tailwind-Klassen für Hintergrund und Schrift eines Status. */
 export function statusKlasse(status) {
-  return TON[STATUS[status]?.[1]] ?? TON.entwurf;
+  return TON[STATUS[status]?.[1]] ?? TON.grau;
 }
 
 /** Anzeigewort einer Vorgangsstufe; eine unbekannte bleibt, wie sie ist (wie beim Status). */
@@ -110,7 +145,7 @@ export function vorgangLabel(stufe) {
 
 /** Tailwind-Klassen einer Vorgangsstufe - dieselben Töne wie beim Belegstatus. */
 export function vorgangKlasse(stufe) {
-  return TON[VORGANG[stufe]?.[1]] ?? TON.entwurf;
+  return TON[VORGANG[stufe]?.[1]] ?? TON.grau;
 }
 
 const STUFEN = Object.keys(VORGANG);

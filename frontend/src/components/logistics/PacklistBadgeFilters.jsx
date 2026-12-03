@@ -1,5 +1,14 @@
 import React from 'react';
 import { Inbox, PackageCheck, CheckCircle2, Truck, CalendarClock, X } from 'lucide-react';
+import { PICKLISTE, logistikKachel, logistikLabel } from '../shared/logistikStatus';
+
+// Je Status eine Kachel im Farbton seiner Pille (`logistikStatus.js`).
+const KACHELN = [
+  { status: 'offen', Icon: Inbox },
+  { status: 'in_verpackung', Icon: PackageCheck },
+  { status: 'fertig', Icon: CheckCircle2 },
+  { status: 'versendet', Icon: Truck },
+];
 
 /** Generischer Badge-Stil – aktiver Filter erhält Ring + Schatten. */
 const badgeClass = (active) =>
@@ -30,49 +39,22 @@ const PacklistBadgeFilters = ({
 
   return (
     <div className="flex gap-3 flex-wrap items-center">
-      <button
-        type="button"
-        className={`${badgeClass(statusFilter === 'offen')} bg-amber-50`}
-        onClick={() => toggleStatus('offen')}
-        data-testid="packlist-filter-offen"
-      >
-        <Inbox className="h-4 w-4 text-amber-600" />
-        <span className="text-amber-700 font-bold">{counts.offen ?? 0}</span>
-        <span className="text-amber-600">Offen</span>
-      </button>
-
-      <button
-        type="button"
-        className={`${badgeClass(statusFilter === 'in_verpackung')} bg-blue-50`}
-        onClick={() => toggleStatus('in_verpackung')}
-        data-testid="packlist-filter-in_verpackung"
-      >
-        <PackageCheck className="h-4 w-4 text-blue-600" />
-        <span className="text-blue-700 font-bold">{counts.in_verpackung ?? 0}</span>
-        <span className="text-blue-600">Wird verpackt</span>
-      </button>
-
-      <button
-        type="button"
-        className={`${badgeClass(statusFilter === 'fertig')} bg-green-50`}
-        onClick={() => toggleStatus('fertig')}
-        data-testid="packlist-filter-fertig"
-      >
-        <CheckCircle2 className="h-4 w-4 text-green-600" />
-        <span className="text-green-700 font-bold">{counts.fertig ?? 0}</span>
-        <span className="text-green-600">Fertig</span>
-      </button>
-
-      <button
-        type="button"
-        className={`${badgeClass(statusFilter === 'versendet')} bg-gray-100`}
-        onClick={() => toggleStatus('versendet')}
-        data-testid="packlist-filter-versendet"
-      >
-        <Truck className="h-4 w-4 text-gray-600" />
-        <span className="text-gray-700 font-bold">{counts.versendet ?? 0}</span>
-        <span className="text-gray-600">Versendet</span>
-      </button>
+      {KACHELN.map(({ status, Icon }) => {
+        const farbe = logistikKachel(PICKLISTE, status);
+        return (
+          <button
+            key={status}
+            type="button"
+            className={`${badgeClass(statusFilter === status)} ${farbe.flaeche}`}
+            onClick={() => toggleStatus(status)}
+            data-testid={`packlist-filter-${status}`}
+          >
+            <Icon className={`h-4 w-4 ${farbe.symbol}`} />
+            <span className={`${farbe.zahl} font-bold`}>{counts[status] ?? 0}</span>
+            <span className={farbe.wort}>{logistikLabel(PICKLISTE, status)}</span>
+          </button>
+        );
+      })}
 
       <button
         type="button"

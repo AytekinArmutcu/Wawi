@@ -28,20 +28,71 @@ describe('belegStatus', () => {
 
   it('delivered (Bestellung) heißt „Angeliefert", „Geliefert" bleibt die Vorgangsstufe', () => {
     expect(statusLabel('delivered')).toBe('Angeliefert');
-    expect(statusKlasse('delivered')).toBe(TON.geliefert);
+    expect(statusKlasse('delivered')).toBe(TON.lila);
     expect(vorgangLabel('geliefert')).toBe('Geliefert');
   });
 
-  it('derselbe Fortschritt hat dieselbe Farbe', () => {
+  it('dieselbe Aussage hat dasselbe Aussehen', () => {
     expect(statusKlasse('approved')).toBe(statusKlasse('confirmed'));
-    expect(statusKlasse('sent')).toBe(statusKlasse('quoted'));
     expect(statusKlasse('cancelled')).toBe(statusKlasse('storniert'));
     // Blau hieß früher im Einkauf „Bestellt" - jetzt hat Bestellt seine eigene Farbe.
     expect(statusKlasse('ordered')).not.toBe(statusKlasse('sent'));
   });
 
+  // Seit 2026-12-04: Farbton = Thema, Füllung = Stufe. Vorher teilten sich 20
+  // Wörter neun Farben, „Versendet" und „Angeboten" sahen gleich aus.
+  describe('jedes Wort sieht anders aus', () => {
+    const wortZuTon = {};
+    for (const [wort, ton] of [...Object.values(STATUS), ...Object.values(VORGANG)]) {
+      (wortZuTon[wort] ||= new Set()).add(ton);
+    }
+    // Dieselbe Aussage an verschiedenen Belegen darf gleich aussehen.
+    const GLEICHE_AUSSAGE = [
+      ['Freigegeben', 'Angenommen', 'Bestätigt'],   // zugesagt: Angebot, Altstatus, AB
+      ['Bestellt', 'In Bestellung'],                // Status und Vorgangsstufe
+      ['Im Einkauf', 'In Prüfung'],                 // wartet bei uns
+    ];
+
+    it('ein Wort hat überall denselben Ton (Status und Vorgangsstufe)', () => {
+      for (const [wort, toene] of Object.entries(wortZuTon)) {
+        expect([wort, [...toene]]).toEqual([wort, [[...toene][0]]]);
+      }
+    });
+
+    it('zwei Wörter teilen kein Aussehen - außer bei derselben Aussage', () => {
+      const gruppe = (wort) => GLEICHE_AUSSAGE.find((g) => g.includes(wort))?.[0] ?? wort;
+      const jeTon = {};
+      for (const [wort, toene] of Object.entries(wortZuTon)) {
+        (jeTon[[...toene][0]] ||= new Set()).add(gruppe(wort));
+      }
+      for (const [ton, woerter] of Object.entries(jeTon)) {
+        expect([ton, [...woerter]]).toEqual([ton, [[...woerter][0]]]);
+      }
+    });
+
+    it('der gemeldete Fall: Versendet, Angeboten, Im Angebot und Berechnet sind vier Aussehen', () => {
+      const vier = [statusKlasse('sent'), statusKlasse('quoted'), vorgangKlasse('im_angebot'), vorgangKlasse('berechnet')];
+      expect(new Set(vier).size).toBe(4);
+    });
+
+    it('kräftig sind nur echte Endstände', () => {
+      const kraeftig = Object.entries(wortZuTon)
+        .filter(([, toene]) => [...toene][0].endsWith('_voll')).map(([wort]) => wort).sort();
+      expect(kraeftig).toEqual(['Abgeschlossen', 'Bezahlt', 'Geliefert', 'Geschlossen', 'Konvertiert', 'Überfällig']);
+    });
+
+    it('der Rahmen verändert die Größe der Pille nicht (ring nach innen, kein border)', () => {
+      for (const ton of ['lila_rahmen', 'rot_rahmen']) {
+        expect(TON[ton]).toContain('ring-inset');
+        expect(TON[ton]).not.toMatch(/\bborder\b/);
+      }
+      expect(statusKlasse('partially_delivered')).toBe(TON.lila_rahmen);
+      expect(statusKlasse('cancelled')).toBe(TON.rot_rahmen);
+    });
+  });
+
   it('ein unbekannter Status ist grau und behält sein Wort - nie rot', () => {
-    expect(statusKlasse('irgendwas')).toBe(TON.entwurf);
+    expect(statusKlasse('irgendwas')).toBe(TON.grau);
     expect(statusKlasse('irgendwas')).not.toContain('red');
     expect(statusLabel('irgendwas')).toBe('irgendwas');
     expect(statusLabel(undefined)).toBe('');
@@ -68,10 +119,10 @@ describe('Vorgangsstufen', () => {
     expect(vorgangLabel('im_einkauf')).toBe('Im Einkauf');
     expect(vorgangLabel('im_angebot')).toBe('Im Angebot');
     expect(vorgangLabel('in_bestellung')).toBe('In Bestellung');
-    expect(vorgangKlasse('angefragt')).toBe(TON.entwurf);
-    expect(vorgangKlasse('im_einkauf')).toBe(TON.offen);
-    expect(vorgangKlasse('im_angebot')).toBe(TON.unterwegs);
-    expect(vorgangKlasse('in_bestellung')).toBe(TON.bestellt);
+    expect(vorgangKlasse('angefragt')).toBe(TON.grau);
+    expect(vorgangKlasse('im_einkauf')).toBe(TON.gelb);
+    expect(vorgangKlasse('im_angebot')).toBe(TON.pink_mittel);
+    expect(vorgangKlasse('in_bestellung')).toBe(TON.petrol);
   });
 
   it('die Reihenfolge der Schlüssel ist die Treppe', () => {
@@ -89,7 +140,7 @@ describe('Vorgangsstufen', () => {
   it('eine unbekannte Stufe hat keinen Rang und steht grau mit ihrem Schlüssel da', () => {
     expect(vorgangRang('gibt_es_nicht')).toBeNull();
     expect(vorgangRang(undefined)).toBeNull();
-    expect(vorgangKlasse('gibt_es_nicht')).toBe(TON.entwurf);
+    expect(vorgangKlasse('gibt_es_nicht')).toBe(TON.grau);
     expect(vorgangLabel('gibt_es_nicht')).toBe('gibt_es_nicht');
     expect(vorgangLabel(undefined)).toBe('');
   });
@@ -148,7 +199,7 @@ describe('belegAnzeige', () => {
   });
 
   it('pending steht in der Pille wie überall als „Entwurf" (grau)', () => {
-    expect(belegAnzeige('Einkaufsanfrage', 'pending', null).klasse).toBe(TON.entwurf);
+    expect(belegAnzeige('Einkaufsanfrage', 'pending', null).klasse).toBe(TON.grau);
     expect(belegAnzeige('Einkaufsanfrage', 'pending', null).label).toBe(statusLabel('pending'));
   });
 

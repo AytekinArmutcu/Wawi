@@ -6,11 +6,7 @@ import apiClient from '../../utils/apiClient';
 
 import { useConfirm } from '../../hooks/useConfirm';
 import { openPdfInNewTab } from '../../utils/downloadFile';
-const statusColors = {
-  entwurf: 'bg-gray-100 text-gray-700',
-  erstellt: 'bg-blue-100 text-blue-800',
-  gedruckt: 'bg-green-100 text-green-800',
-};
+import { LIEFERSCHEIN, logistikKlasse, logistikLabel } from '../shared/logistikStatus';
 
 const DeliveryNoteTab = ({ toast }) => {
   const [notes, setNotes] = useState([]);
@@ -272,7 +268,7 @@ const DeliveryNoteTab = ({ toast }) => {
                     {note.delivery_date ? new Date(note.delivery_date).toLocaleDateString('de-DE') : note.created_at ? new Date(note.created_at).toLocaleDateString('de-DE') : '-'}
                   </td>
                   <td className="px-4 py-2 text-center">
-                    <span className={`text-xs px-2 py-0.5 rounded-full ${statusColors[note.status] || 'bg-gray-100'}`}>{note.status}</span>
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${logistikKlasse(LIEFERSCHEIN, note.status)}`}>{logistikLabel(LIEFERSCHEIN, note.status)}</span>
                   </td>
                   <td className="px-4 py-2 text-center">
                     {note.is_anonymous ? (

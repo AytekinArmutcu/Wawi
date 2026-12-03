@@ -9,6 +9,7 @@ import ScheduledSendModal from './ScheduledSendModal';
 import SplitOffModal from './SplitOffModal';
 import SampleBookingModal from '../warehouse/SampleBookingModal';
 import PacklistBadgeFilters from './PacklistBadgeFilters';
+import { PICKLISTE, logistikKlasse, logistikLabel } from '../shared/logistikStatus';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import { boxenAnzahlText, boxenText } from '../../utils/boxen';
 
@@ -50,19 +51,7 @@ const isPastDue = (item) => {
   return year < currentYear || (year === currentYear && kw < currentWeek);
 };
 
-const statusColors = {
-  offen: 'bg-amber-100 text-amber-800',
-  in_verpackung: 'bg-blue-100 text-blue-800',
-  fertig: 'bg-green-100 text-green-800',
-  versendet: 'bg-gray-100 text-gray-600',
-};
-
-const statusLabels = {
-  offen: 'Offen',
-  in_verpackung: 'Wird verpackt',
-  fertig: 'Fertig',
-  versendet: 'Versendet',
-};
+// Wort und Farbe der Status: `shared/logistikStatus.js` (seit 2026-12-04).
 
 /** Formatiert ein ISO/Date für die Badge-Anzeige (DD.MM.YYYY HH:MM). */
 const formatScheduled = (value) => {
@@ -175,8 +164,8 @@ const ExpandedItemForm = ({ item, toast, updateItem, onSendToWarehouse, onSchedu
         </div>
         <div>
           <label className="text-xs text-gray-500">Status</label>
-          <div className={`h-8 flex items-center px-2 text-sm rounded ${statusColors[item.status] || 'bg-gray-100'}`}>
-            {statusLabels[item.status] || item.status}
+          <div className={`h-8 flex items-center px-2 text-sm rounded ${logistikKlasse(PICKLISTE, item.status)}`}>
+            {logistikLabel(PICKLISTE, item.status)}
           </div>
         </div>
         <div>
@@ -722,8 +711,8 @@ const PacklistTab = ({ toast }) => {
             <span className="text-center">{item.order_number || '-'}</span>
             <span className="text-center" title={dw.source}>KW {dw.kw} <span className="text-xs text-gray-400">({dw.source})</span></span>
             <span className="text-right">{item.quantity_packed}/{item.quantity_production}</span>
-            <span className={`text-center text-xs px-2 py-0.5 rounded-full w-fit mx-auto ${statusColors[item.status] || 'bg-gray-100'}`}>
-              {statusLabels[item.status] || item.status}
+            <span className={`text-center text-xs px-2 py-0.5 rounded-full w-fit mx-auto ${logistikKlasse(PICKLISTE, item.status)}`}>
+              {logistikLabel(PICKLISTE, item.status)}
             </span>
             <div className="flex items-center justify-end gap-1">
               {item.is_anonymous && (
