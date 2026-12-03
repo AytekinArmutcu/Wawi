@@ -60,7 +60,7 @@ const CreditNoteModal = ({ selectedInvoice, creditNoteData, setCreditNoteData, o
         <div className="modal-header"><h3 className="modal-title">Rechnungskorrektur erstellen für {selectedInvoice.invoice_number}</h3></div>
         <form onSubmit={onSubmit}>
           <div className="modal-body space-y-4">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 max-md:grid-cols-1 gap-3">
               <div className="form-group">
                 <label className="form-label">Grund *</label>
                 <select className="form-input" value={creditNoteData.reason}
@@ -93,8 +93,8 @@ const CreditNoteModal = ({ selectedInvoice, creditNoteData, setCreditNoteData, o
             {/* Positionen */}
             <div>
               <label className="form-label mb-2">Positionen</label>
-              <div className="border rounded-lg overflow-hidden">
-                <table className="w-full text-sm" data-testid="credit-note-items-table">
+              <div className="border rounded-lg overflow-x-auto">
+                <table className="w-full text-sm max-md:min-w-[40rem]" data-testid="credit-note-items-table">
                   <thead>
                     <tr className="bg-gray-50 text-xs text-gray-600">
                       <th className="text-left p-2 font-medium">Artikel</th>

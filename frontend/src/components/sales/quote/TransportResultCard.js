@@ -64,10 +64,10 @@ const TransportResultCard = ({
   return (
     <div className="border rounded-lg overflow-hidden" data-testid={`transport-combo-${ki}`}>
       {/* Header */}
-      <div className={`px-4 py-2.5 flex justify-between items-center cursor-pointer select-none ${isFree ? 'bg-green-100 hover:bg-green-200' : allTargetInvalid ? 'bg-red-50' : 'bg-blue-50 hover:bg-blue-100'}`}
+      <div className={`px-4 py-2.5 flex justify-between items-center max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-1 cursor-pointer select-none ${isFree ? 'bg-green-100 hover:bg-green-200' : allTargetInvalid ? 'bg-red-50' : 'bg-blue-50 hover:bg-blue-100'}`}
         onClick={() => setTransportExpandedCombos(prev => ({ ...prev, [ki]: !prev[ki] }))}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 max-md:flex-wrap max-md:gap-y-1 max-md:min-w-0">
           <ChevronDown className={`h-4 w-4 transition-transform ${isExp ? 'rotate-180' : ''}`} />
           <span className="font-semibold text-sm">{kombi.titel}</span>
           <span className="text-xs font-mono text-gray-500">{cw.toLocaleString('de-DE')} kg</span>

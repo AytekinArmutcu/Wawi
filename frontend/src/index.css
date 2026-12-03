@@ -160,6 +160,18 @@ main {
   overflow-y: auto;
 }
 
+/* Overlays erben keinen Abstand (seit 2026-12-03). Die eigenen Dialoge
+   stehen meist direkt in einer Seite mit space-y-6; Tailwinds
+   `.space-y-6 > :not([hidden]) ~ :not([hidden])` gab dem Overlay
+   margin-top: 1.5rem - es begann 24 px unter der Oberkante, der Kopf blieb
+   hell, auf jeder Breite. Spezifitaet (0,4,0), eins ueber den space-Regeln
+   (0,3,0): auch ueber deren Varianten (sm:space-x-4 ...), die Tailwind ans
+   Ende des Stylesheets setzt, also hinter alles hier. Ein margin: 0 an
+   .fixed.inset-0 (0,2,0) allein verliert. */
+:is([class*="space-y-"], [class*="space-x-"]) > :is(.fixed.inset-0, .modal-overlay):not([hidden]) {
+  margin: 0;
+}
+
 /* Table containers */
 .overflow-x-auto {
   overflow-x: auto;
