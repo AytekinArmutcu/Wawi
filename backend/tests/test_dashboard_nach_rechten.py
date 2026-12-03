@@ -60,9 +60,11 @@ def test_ohne_recht_wird_nichts_ausgerechnet():
 
 
 def test_die_oberflaeche_zeigt_nur_gelieferte_kacheln():
-    quelle = (BACKEND.parent / "frontend" / "src" / "components" / "Dashboard.js").read_text(
-        encoding="utf-8")
-    assert "stats[stat.feld] !== undefined" in quelle
+    """Die Oberflaeche kennt keine feste Kennzahlenliste: sie zeigt, was der
+    Server je Bereich liefert (`dashboard/Kennzahlen.jsx`, seit 2026-12-02)."""
+    quelle = (BACKEND.parent / "frontend" / "src" / "components" / "dashboard"
+              / "Kennzahlen.jsx").read_text(encoding="utf-8")
+    assert "kennzahlen.map(" in quelle
 
 
 @pytest.fixture(scope="module")
