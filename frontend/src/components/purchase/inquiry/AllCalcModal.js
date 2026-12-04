@@ -3,7 +3,7 @@ import { Button } from '../../ui/button';
 import { Input } from '../../ui/input';
 import { Calculator, X, ChevronDown, ChevronUp } from 'lucide-react';
 import { useToast } from '../../../hooks/use-toast';
-import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, zeilenEingaben, zeilenEingabenVollstaendig, zeilenPayload, kalkulierteZeile, zeilenDruck } from './calcUtils';
+import { priceCalcOptions, buildCalcPayload, PRICE_CALC_ENDPOINT, loadCalcMappings, zeilenEingaben, zeilenEingabenVollstaendig, zeilenPayload, kalkulierteZeile, zeilenDruck, MASS_OPTIONEN } from './calcUtils';
 import { basiszeile, istAngeboten, materialSchluessel } from '../../../utils/preiszeilen';
 
 /** Die Kalkulationseingaben aller Zeilen aller Positionen, je Position ein
@@ -349,19 +349,17 @@ const AllCalcModal = ({
                         <div><label className="text-xs text-gray-500">Druckkosten</label><Input type="number" className="text-sm" value={form.druckkosten} onChange={e => updateForm(idx, 'druckkosten', e.target.value)} /></div>
                       </div>
                       <div className="flex flex-wrap gap-4 text-sm">
+                        {/* Die Maße (`MASS_OPTIONEN`) gehen aus Haken und Zahl auch
+                            als `masse_…` raus - damit rechnet Make. */}
                         {[
                           { key: 'fob_zu_dap', label: 'FOB→DAP' },
                           { key: 'verschnitt', label: 'Verschnitt', wert: 'verschnitt_wert' },
                           { key: 'extra_beutel', label: 'Extra Beutel', wert: 'extra_beutel_wert' },
-                          { key: 'seitentasche', label: 'Seitentasche', wert: 'seitentasche_wert' },
-                          { key: 'bodenfalte', label: 'Bodenfalte', wert: 'bodenfalte_wert' },
-                          { key: 'falten', label: 'Falten', wert: 'falten_wert' },
-                          { key: 'header', label: 'Header', wert: 'header_wert' },
-                          { key: 'breite_unten', label: 'Breite Unten', wert: 'breite_unten_wert' },
+                          ...MASS_OPTIONEN,
                         ].map(({ key, label, wert }) => (
                           <label key={key} className="flex items-center gap-1 text-xs">
-                            <input type="checkbox" checked={form[key]} onChange={e => updateForm(idx, key, e.target.checked)} />{label}
-                            {wert && form[key] && <Input type="number" className="w-16 text-xs h-6" value={form[wert]} onChange={e => updateForm(idx, wert, e.target.value)} />}
+                            <input type="checkbox" checked={!!form[key]} data-testid={`all-calc-${idx}-${key}`} onChange={e => updateForm(idx, key, e.target.checked)} />{label}
+                            {wert && form[key] && <Input type="number" className="w-16 text-xs h-6" data-testid={`all-calc-${idx}-${wert}`} value={form[wert] ?? ''} onChange={e => updateForm(idx, wert, e.target.value)} />}
                           </label>
                         ))}
                       </div>

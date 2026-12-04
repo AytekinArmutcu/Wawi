@@ -3,6 +3,7 @@ import { Button } from '../../ui/button';
 import { Calculator, X, ChevronDown, ChevronUp, Eye } from 'lucide-react';
 import { druckText } from '../../shared/preiszeilenErzeugen';
 import { volleIdentitaet } from '../../../utils/preiszeilen';
+import { MASS_OPTIONEN } from './calcUtils';
 
 const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, variants, onClose, resolveProperty = (v) => v }) => {
   const form = initialForm;
@@ -13,6 +14,13 @@ const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, varia
   const hasAnyData = result || form?.folientyp || (hasVariants && variants.some(v => v.price_calculation?.result));
 
   const renderValue = (val) => val || '-';
+  // Was an Zusatzoptionen gesetzt war: Verschnitt, Extra Beutel und die Maße
+  // mit Haken (`MASS_OPTIONEN`, mit der Klappe).
+  const optionen = form ? [
+    form.extra_beutel && `Extra Beutel: ${form.extra_beutel_wert}`,
+    form.verschnitt && `Verschnitt: ${form.verschnitt_wert}`,
+    ...MASS_OPTIONEN.map(({ key, wert, label }) => form[key] && `${label}: ${form[wert]}`),
+  ].filter(Boolean) : [];
   // Material, Stärke und Menge der Zeile sind die angefragte Zeile; was der
   // Dialog „Alle kalkulieren“ geschickt hat, steht seit 2026-11-27 getrennt in
   // `price_calculation.eingaben` (CLAUDE.md §5.4) - beides nicht verwechseln.
@@ -106,12 +114,12 @@ const PriceCalculationModal = ({ selectedItem, initialForm, initialResult, varia
                     </div>
                   )}
                   {/* Extra options */}
-                  {[form.extra_beutel && `Extra Beutel: ${form.extra_beutel_wert}`, form.verschnitt && `Verschnitt: ${form.verschnitt_wert}`, form.seitentasche && `Seitentasche: ${form.seitentasche_wert}`, form.bodenfalte && `Bodenfalte: ${form.bodenfalte_wert}`, form.falten && `Falten: ${form.falten_wert}`, form.header && `Header: ${form.header_wert}`, form.breite_unten && `Breite Unten: ${form.breite_unten_wert}`].filter(Boolean).length > 0 && (
-                    <div>
+                  {optionen.length > 0 && (
+                    <div data-testid="price-calc-optionen">
                       <span className="text-xs text-gray-500">Zusätzliche Optionen</span>
                       <div className="flex flex-wrap gap-1.5 mt-0.5">
-                        {[form.extra_beutel && `Extra Beutel: ${form.extra_beutel_wert}`, form.verschnitt && `Verschnitt: ${form.verschnitt_wert}`, form.seitentasche && `Seitentasche: ${form.seitentasche_wert}`, form.bodenfalte && `Bodenfalte: ${form.bodenfalte_wert}`, form.falten && `Falten: ${form.falten_wert}`, form.header && `Header: ${form.header_wert}`, form.breite_unten && `Breite Unten: ${form.breite_unten_wert}`].filter(Boolean).map((opt, i) => (
-                          <span key={i} className="bg-blue-50 border border-blue-200 rounded px-2 py-0.5 text-xs">{opt}</span>
+                        {optionen.map((opt) => (
+                          <span key={opt} className="bg-blue-50 border border-blue-200 rounded px-2 py-0.5 text-xs">{opt}</span>
                         ))}
                       </div>
                     </div>

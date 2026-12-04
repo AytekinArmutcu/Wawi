@@ -232,3 +232,57 @@ describe('AllCalcModal – Druck je Zeile, ohne Menge, nicht angeboten', () => {
     expect(z.price_calculation.eingaben.menge).toBe(15000);
   });
 });
+
+describe('AllCalcModal – Maße mit Haken gehen als masse_… raus', () => {
+  // Der Fall vom 2026-12-04: Seitentasche 80 abgewählt, Falten 40 ergänzt -
+  // Make rechnete trotzdem mit Seitentasche 80 und ohne Falten, weil
+  // `masse_…` beim Öffnen aus dem Produkt kam und sich nie änderte.
+  const mitMassen = (apiClient, varianten) => render(
+    <AllCalcModal apiClient={apiClient} inquiryId="ea1"
+      initialForms={[{ ...formular(varianten), seitentasche: true, seitentasche_wert: '80',
+        falten: false, falten_wert: '', klappe: false, klappe_wert: '',
+        // Altbestand: so stand es bis 2026-12-04 zusätzlich in der Kalkulation
+        masse_seitentasche: 80, masse_falten: '' }]}
+      materialMappings={ZUORDNUNG} onClose={() => {}} onSaved={() => {}} />);
+  const haken = (testid) => fireEvent.click(screen.getByTestId(testid));
+  const payloads = (apiClient) => apiClient.post.mock.calls.map((c) => c[1].positions[0]);
+
+  it('abgewählte Seitentasche und ergänzte Falten gelten für jede Zeile', async () => {
+    const apiClient = apiClientAttrappe();
+    mitMassen(apiClient, zeilen());
+    haken('all-calc-0-seitentasche');
+    haken('all-calc-0-falten');
+    aendern('all-calc-0-falten_wert', '40');
+    aendern('all-calc-zeile-0-1-quotation', '55');
+    const rumpf = await berechnen(apiClient);
+    expect(payloads(apiClient)).toHaveLength(2);
+    payloads(apiClient).forEach((pl) => {
+      expect([pl.seitentasche, pl.seitentasche_wert, pl.masse_seitentasche]).toEqual([false, '0', '0']);
+      expect([pl.falten, pl.falten_wert, pl.masse_falten]).toEqual([true, '40', '40']);
+    });
+    // gespeichert steht, was geschickt wurde - daraus liest das nächste Öffnen
+    expect(rumpf.map((z) => [z.price_calculation.seitentasche, z.price_calculation.falten,
+      z.price_calculation.falten_wert])).toEqual([[false, true, '40'], [false, true, '40']]);
+  });
+
+  it('die Klappe hat ein Feld und geht als masse_klappe raus', async () => {
+    const apiClient = apiClientAttrappe();
+    mitMassen(apiClient, zeilen().slice(0, 1));
+    haken('all-calc-0-klappe');
+    aendern('all-calc-0-klappe_wert', '35.5');
+    await berechnen(apiClient);
+    expect(payloads(apiClient)[0].masse_klappe).toBe('35,5');
+    // ohne Haken 0
+    expect(payloads(apiClient)[0].masse_bodenfalte).toBe('0');
+  });
+
+  it('eine Zeile ohne Stärke zeigt die der Position; geschickt wird, was im Feld steht', async () => {
+    const apiClient = apiClientAttrappe();
+    const ohneStaerke = [{ ...zeilen()[0], material_thickness: null, price_calculation: null }];
+    mitMassen(apiClient, ohneStaerke);
+    expect(screen.getByTestId('all-calc-zeile-0-0-staerke')).toHaveValue(50);
+    aendern('all-calc-zeile-0-0-staerke', '');
+    await berechnen(apiClient);
+    expect(payloads(apiClient)[0].material_staerke).toBe('0');
+  });
+});
