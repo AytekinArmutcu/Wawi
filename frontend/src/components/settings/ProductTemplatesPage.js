@@ -14,7 +14,7 @@ import {
   FileText, Library, Check, Copy
 } from 'lucide-react';
 import DynamicFormRenderer from '../shared/DynamicFormRenderer';
-import { SPRACHEN, feldTexte, feldTextePayload } from './feldTexte';
+import { SPRACHEN, feldTexte, feldTextePayload, nameInDerMail } from './feldTexte';
 
 const FIELD_TYPES = [
   { value: 'text', label: 'Textfeld' },
@@ -797,6 +797,16 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
                           {f.required && (
                             <Badge className="text-xs bg-red-100 text-red-700">Pflicht</Badge>
                           )}
+                          {!nameInDerMail(f) && (
+                            <Badge
+                              variant="outline"
+                              className="text-xs text-gray-500"
+                              title="In der Mail der Einkaufsanfrage steht nur der Wert, ohne die Bezeichnung davor."
+                              data-testid={`field-mail-label-badge-${f.id}`}
+                            >
+                              Mail ohne Bezeichnung
+                            </Badge>
+                          )}
                           {f.condition && f.condition.field_key && (() => {
                             const parent = selected.fields.find((p) => p.key === f.condition.field_key);
                             const labelFor = (val) => {
@@ -1280,6 +1290,31 @@ export const FieldEditor = ({ draft, setDraft, needsOptions, addOption, updateOp
         </div>
       )}
     </div>
+
+    {/* Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert? Ein
+        Ja/Nein-Feld zeigt ihn immer - „Ja“ allein sagt nichts. */}
+    {draft.type !== 'toggle' && (
+      <div
+        className="border-t border-gray-100 pt-3 flex items-start justify-between gap-4"
+        data-testid="field-mail-label-block"
+      >
+        <div>
+          <Label>Bezeichnung in der Mail zeigen</Label>
+          <p className="text-[11px] text-gray-500">
+            {draft.show_label_in_mail !== false
+              ? `In der Mail der Einkaufsanfrage steht „${draft.label || 'Bezeichnung'}: Wert“.`
+              : 'In der Mail der Einkaufsanfrage steht nur der Wert.'}
+            {' '}Auf den PDFs steht die Bezeichnung immer.
+          </p>
+        </div>
+        <Switch
+          checked={draft.show_label_in_mail !== false}
+          onCheckedChange={(v) => setDraft((d) => ({ ...d, show_label_in_mail: v }))}
+          className="data-[state=checked]:bg-[#86154B] shrink-0"
+          data-testid="field-mail-label-toggle"
+        />
+      </div>
+    )}
 
     {/* Feldname in den Sprachen der Mails und Belege. Leer gilt der deutsche. */}
     <div className="border-t border-gray-100 pt-3" data-testid="field-translations">

@@ -31,7 +31,8 @@ const Editor = ({ start, onDraft }) => {
 const feld = (mehr = {}) => ({
   label: 'Karton', key: 'karton', type: 'number', required: false,
   allow_alternatives: false, allow_multiple: false, options: [], default_value: null,
-  condition: null, translations: {}, unit: '', unit_translations: {}, ...mehr,
+  condition: null, translations: {}, unit: '', unit_translations: {},
+  show_label_in_mail: true, ...mehr,
 });
 
 describe('FieldEditor – Feldname in anderen Sprachen', () => {
@@ -72,5 +73,30 @@ describe('FieldEditor – Einheit', () => {
 
     fireEvent.change(screen.getByTestId('field-unit-en'), { target: { value: 'pcs' } });
     expect(letzter.unit_translations).toEqual({ en: 'pcs' });
+  });
+});
+
+describe('FieldEditor – Bezeichnung in der Mail zeigen', () => {
+  it('ist an und lässt sich abschalten, auch am Zahlenfeld', () => {
+    let letzter = null;
+    render(<Editor start={feld()} onDraft={(d) => { letzter = d; }} />);
+    const schalter = screen.getByTestId('field-mail-label-toggle');
+    expect(schalter.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getByTestId('field-mail-label-block').textContent).toContain('„Karton: Wert“');
+
+    fireEvent.click(schalter);
+    expect(letzter.show_label_in_mail).toBe(false);
+    expect(screen.getByTestId('field-mail-label-toggle').getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByTestId('field-mail-label-block').textContent).toContain('nur der Wert');
+  });
+
+  it('zeigt einen gespeicherten abgeschalteten Stand', () => {
+    render(<Editor start={feld({ type: 'date', show_label_in_mail: false })} />);
+    expect(screen.getByTestId('field-mail-label-toggle').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('gibt es am Ja/Nein-Feld nicht', () => {
+    render(<Editor start={feld({ type: 'toggle', show_label_in_mail: false })} />);
+    expect(screen.queryByTestId('field-mail-label-block')).toBeNull();
   });
 });

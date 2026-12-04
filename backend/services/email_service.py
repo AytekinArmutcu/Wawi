@@ -983,7 +983,7 @@ class EmailService:
         stehen, ``je_position`` die abweichenden je Position.
 
         Aufgeteilt wird **je Feld** (`template_renderer.split_group_specs`
-        ueber `_template_paare`): weicht nur die Stanzung ab, steht nur sie bei
+        ueber `_template_zeilen`): weicht nur die Stanzung ab, steht nur sie bei
         der Position. Bis 2026-12-04 stand bei der kleinsten Abweichung die
         ganze Wertezeile ohne Feldnamen je Position, bei Gleichheit dieselben
         Werte zweimal - einmal ohne und einmal mit Namen.
@@ -993,27 +993,32 @@ class EmailService:
             positionen, lambda p: self._format_material_line(p, language, ps))
         druck = self._gruppen_zeile(
             positionen, lambda p: self._format_print_line(p, language, ps))
+        # Je Feld-Schluessel die fertige Zeile: ein Feld ohne Namen in der Mail
+        # liesse sich ueber den (leeren) Namen nicht zuordnen.
         common, per_pos_diff = template_renderer.split_group_specs(
             positionen, self._templates_map, language,
-            zeilen=lambda p: self._template_paare(p, language))
-        gemeinsam = [self._feldzeile(name, wert) for name, wert in common.items()]
-        je_position = [[self._feldzeile(name, wert) for name, wert in eigene.items()]
-                       for eigene in per_pos_diff]
-        return material, druck, gemeinsam, je_position
+            zeilen=lambda p: self._template_zeilen(p, language))
+        return material, druck, list(common.values()), [list(e.values()) for e in per_pos_diff]
 
     def _format_print_line(self, item: dict, language: str, product_settings: dict) -> str:
         primary = self._format_print_chunk(item, language, product_settings)
         alts = [self._format_print_chunk(a, language, product_settings) for a in (item.get("print_alternatives") or [])]
         return self._with_alternatives_html(primary, alts, language)
 
-    def _template_paare(self, item: dict, language: str) -> list:
-        """``(Feldname, Wert)`` je Template-Feld einer Position, in der Sprache
-        der Mail (`template_renderer.build_template_lines`)."""
-        return template_renderer.build_template_lines(
-            item, self._templates_map, language,
-            alternative_word=self._tr_word("alternativ", language),
-            decorations=item.get("decorations"),
-        )
+    def _template_zeilen(self, item: dict, language: str) -> list:
+        """``(Feld-Schluessel, fertige Zeile)`` je Template-Feld einer
+        Position, in der Sprache der Mail
+        (`template_renderer.build_template_lines_keyed`). Die Zeile ist
+        „Feldname: Wert“ oder, wenn das Feld seinen Namen in der Mail nicht
+        zeigt (je Feld im Template-Editor), nur der Wert."""
+        return [
+            (key, self._feldzeile(name, wert))
+            for key, name, wert in template_renderer.build_template_lines_keyed(
+                item, self._templates_map, language,
+                alternative_word=self._tr_word("alternativ", language),
+                decorations=item.get("decorations"),
+            )
+        ]
 
     @staticmethod
     def _feldzeile(name: str, wert: str) -> str:
@@ -1028,8 +1033,7 @@ class EmailService:
         („Luftloch 5 / 500 / Ja“) - eine Zahl, ein Schalter oder ein Datum
         sagte dem Lieferanten so nichts.
         """
-        return "".join(f"<div>{self._feldzeile(name, wert)}</div>"
-                       for name, wert in self._template_paare(item, language))
+        return "".join(f"<div>{zeile}</div>" for _key, zeile in self._template_zeilen(item, language))
     
     def text_to_html_email(self, text: str, language: str = "de") -> str:
         """Convert plain text to HTML email format, preserving line breaks and basic formatting"""

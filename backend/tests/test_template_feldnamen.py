@@ -25,9 +25,11 @@ from models.product_template import (  # noqa: E402
 )
 from services.template_renderer import (  # noqa: E402
     build_template_lines,
+    build_template_lines_keyed,
     build_template_specs,
     field_label,
     field_unit,
+    name_in_der_mail,
     split_group_specs,
 )
 
@@ -229,6 +231,125 @@ def test_leere_position():
 
 
 # ---------------------------------------------------------------------------
+# Je Feld: steht der Name in der Mail? (`show_label_in_mail`)
+# ---------------------------------------------------------------------------
+
+def _tpl_ohne_namen(*schluessel):
+    """Das Template von oben, bei den genannten Feldern der Name abgeschaltet."""
+    tpl = _tpl()
+    for feld in tpl["fields"]:
+        if feld["key"] in schluessel:
+            feld["show_label_in_mail"] = False
+    return tpl
+
+
+def test_name_in_der_mail_vorgabe_an():
+    assert name_in_der_mail({"type": "number"}) is True
+    assert name_in_der_mail({"type": "number", "show_label_in_mail": None}) is True   # Altbestand
+    assert name_in_der_mail({"type": "number", "show_label_in_mail": True}) is True
+    assert name_in_der_mail({"type": "number", "show_label_in_mail": False}) is False
+    assert name_in_der_mail({"type": "date", "show_label_in_mail": False}) is False
+    # Ein Schalter-Feld zeigt seinen Namen immer - "Ja" allein sagt nichts.
+    assert name_in_der_mail({"type": "toggle", "show_label_in_mail": False}) is True
+    assert name_in_der_mail(None) is True
+
+
+def test_feld_ohne_namen_zeigt_nur_den_wert():
+    tmap = _tmap(_tpl_ohne_namen("stanzung", "termin"))
+    zeilen = build_template_lines(_item(VOLL), tmap, "de")
+    assert zeilen == [
+        ("", "Luftloch, Durchmesser 5 mm"),      # das Unterfeld behaelt seinen Namen
+        ("Karton", "500 Stück"),
+        ("Neutrale Verpackung", "Ja"),
+        ("", "12.03.2027"),
+        ("Hinweis", "Bitte flach packen"),
+    ]
+    # Die Schluessel bleiben - zwei Felder ohne Namen sind unterscheidbar.
+    assert [k for k, _n, _w in build_template_lines_keyed(_item(VOLL), tmap, "de")] == [
+        "stanzung", "karton", "neutral", "termin", "hinweis"]
+
+
+def test_unterfeld_ohne_namen():
+    zeilen = dict(build_template_lines(_item(VOLL), _tmap(_tpl_ohne_namen("durchmesser")), "de"))
+    assert zeilen["Stanzung"] == "Luftloch, 5 mm"
+
+
+def test_schalter_behaelt_den_namen_auch_abgeschaltet():
+    zeilen = dict(build_template_lines(_item(VOLL), _tmap(_tpl_ohne_namen("neutral")), "de"))
+    assert zeilen["Neutrale Verpackung"] == "Ja"
+
+
+def test_pdf_zeigt_den_namen_immer():
+    """Der Schalter gilt nur fuer die Mail der Einkaufsanfrage."""
+    tmap = _tmap(_tpl_ohne_namen("stanzung", "karton", "termin"))
+    assert dict(build_template_specs(_item(VOLL), tmap, "de"))["Karton"] == "500 Stück"
+    assert "Stanzung" in dict(build_template_specs(_item(VOLL), tmap, "de"))
+
+
+def test_mail_ohne_namen():
+    from services.email_service import EmailService
+
+    dienst = EmailService()
+    dienst.set_templates_data(_tmap(_tpl_ohne_namen("stanzung", "karton")))
+    anfrage = {"items": [
+        {"id": "p1", "position_number": 1, "article_name": "Flachbeutel", **_item(VOLL)},
+    ]}
+    for html in (dienst.generate_purchase_inquiry_positions_html(anfrage, language="de"),
+                 dienst.generate_purchase_inquiry_email_html(anfrage, {"name": "L"}, "de")):
+        # Die Zeile bleibt, nur der Name davor faellt weg.
+        assert "<div>Luftloch, Durchmesser 5 mm</div>" in html, html
+        assert "<div>500 Stück</div>" in html
+        assert "Stanzung:" not in html and "Karton:" not in html
+        assert "<div>Liefertermin: 12.03.2027</div>" in html
+
+
+def test_mail_gruppe_mit_zwei_feldern_ohne_namen():
+    """Ohne Namen laesst sich ein Feld nur ueber seinen Schluessel zuordnen:
+    zwei namenlose Felder duerfen in der Gruppe nicht zusammenfallen."""
+    from services.email_service import EmailService
+
+    dienst = EmailService()
+    dienst.set_templates_data(_tmap(_tpl_ohne_namen("stanzung", "karton", "hinweis")))
+    anfrage = {"items": [
+        {"id": "p1", "position_number": 1, "article_name": "Flachbeutel", "group_id": "g",
+         "width": 200, "length": 300, **_item(VOLL)},
+        {"id": "p2", "position_number": 2, "article_name": "Flachbeutel", "group_id": "g",
+         "width": 250, "length": 350, **_item({**VOLL, "karton": 250})},
+    ]}
+    html = dienst.generate_purchase_inquiry_positions_html(anfrage, language="de")
+    # Gemeinsam und namenlos: beide einmal oben, jedes in seiner Zeile.
+    assert html.count("<div>Luftloch, Durchmesser 5 mm</div>") == 1, html
+    assert html.count("<div>Bitte flach packen</div>") == 1
+    # Abweichend und namenlos: bei der Position.
+    assert html.count("500 Stück") == 1 and html.count("250 Stück") == 1
+    assert "<div>500 Stück</div>" not in html
+
+
+def test_modell_und_routen_kennen_den_schalter():
+    from routes.product_templates import _build_field_from_create, _einheit_nur_an_zahlen
+
+    # Vorgabe an; Altbestand ohne das Feld oder mit null ebenfalls.
+    assert ProductTemplateField(key="k", label="K").show_label_in_mail is True
+    assert ProductTemplateField(key="k", label="K", show_label_in_mail=None).show_label_in_mail is True
+    assert FieldLibraryItem(label="K", key="k", show_label_in_mail=False).show_label_in_mail is False
+
+    aus = _build_field_from_create(
+        ProductTemplateFieldCreate(label="Stanzung", type="select", show_label_in_mail=False), order=0)
+    assert aus.show_label_in_mail is False
+    # Ein Schalter-Feld zeigt den Namen immer, auch wenn der Aufruf es anders will.
+    schalter = _build_field_from_create(
+        ProductTemplateFieldCreate(label="Neutral", type="toggle", show_label_in_mail=False), order=1)
+    assert schalter.show_label_in_mail is True
+    # Typwechsel auf Schalter: der Name kommt zurueck.
+    assert _einheit_nur_an_zahlen({"type": "toggle", "show_label_in_mail": False})["show_label_in_mail"] is True
+    assert _einheit_nur_an_zahlen({"type": "text", "show_label_in_mail": False})["show_label_in_mail"] is False
+
+    # Aendern: nur was genannt ist.
+    assert ProductTemplateFieldUpdate(show_label_in_mail=False).dict(exclude_unset=True) == {
+        "show_label_in_mail": False}
+
+
+# ---------------------------------------------------------------------------
 # PDFs (`build_template_specs`)
 # ---------------------------------------------------------------------------
 
@@ -368,4 +489,5 @@ def test_einheit_nur_an_zahlen():
 
     # Typwechsel: die Einheit geht mit.
     feld = {"type": "date", "unit": "Stück", "unit_translations": {"en": "pcs"}}
-    assert _einheit_nur_an_zahlen(feld) == {"type": "date", "unit": None, "unit_translations": {}}
+    assert _einheit_nur_an_zahlen(feld) == {
+        "type": "date", "unit": None, "unit_translations": {}, "show_label_in_mail": True}

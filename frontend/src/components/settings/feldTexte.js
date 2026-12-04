@@ -1,10 +1,16 @@
-// Übersetzter Feldname und Einheit eines Template-Felds (seit 2026-12-04).
+// Übersetzter Feldname, Einheit und „Bezeichnung in der Mail zeigen“ eines
+// Template-Felds (seit 2026-12-04).
 //
 // `translations` ist der Feldname je Sprache (EN/TR), wie bei den Optionen;
 // `unit` die Einheit eines Zahlenfelds („Stück“), `unit_translations` ihre
 // Übersetzung. Gelesen wird beides im Backend (`template_renderer.field_label`,
 // `field_unit`) für Mail und PDF, die Einheit auch in der App
 // (`shared/templateValueFormat`).
+//
+// `show_label_in_mail`: steht der Feldname in der Mail der Einkaufsanfrage vor
+// dem Wert („Karton: 500 Stück“) oder nur der Wert? Vorgabe an. Ein
+// Ja/Nein-Feld zeigt ihn immer – „Ja“ allein sagt dem Lieferanten nichts
+// (`template_renderer.name_in_der_mail`). Auf den PDFs steht der Name immer.
 //
 // Eine Stelle für den Formular-Entwurf und jeden Payload: Feld anlegen,
 // ändern, duplizieren, aus der Bibliothek übernehmen. Fehlte hier ein Weg,
@@ -23,11 +29,16 @@ const texte = (wert) => {
   return aus;
 };
 
-/** Die drei Angaben eines Felds für den Formular-Entwurf (Einheit nie `null`). */
+/** Zeigt das Feld seinen Namen in der Mail? Ein Ja/Nein-Feld immer. */
+export const nameInDerMail = (feld) => feld?.type === 'toggle' || feld?.show_label_in_mail !== false;
+
+/** Die Angaben eines Felds für den Formular-Entwurf (Einheit nie `null`). */
 export const feldTexte = (feld) => ({
   translations: { ...(feld?.translations || {}) },
   unit: feld?.unit || '',
   unit_translations: { ...(feld?.unit_translations || {}) },
+  // Altbestand ohne das Feld (oder mit null): der Name steht da.
+  show_label_in_mail: feld?.show_label_in_mail !== false,
 });
 
 /**
@@ -42,5 +53,6 @@ export const feldTextePayload = (feld) => {
     translations: texte(feld?.translations),
     unit: einheit || null,
     unit_translations: einheit ? texte(feld?.unit_translations) : {},
+    show_label_in_mail: nameInDerMail(feld),
   };
 };

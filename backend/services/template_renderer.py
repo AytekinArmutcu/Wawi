@@ -102,6 +102,18 @@ def field_unit(field: Optional[dict], language: str) -> str:
     return _uebersetzt(field.get("unit_translations"), language) or einheit.strip()
 
 
+def name_in_der_mail(field: Optional[dict]) -> bool:
+    """Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert?
+
+    Je Feld im Template-Editor waehlbar (``show_label_in_mail``, Vorgabe an).
+    Ein Schalter-Feld zeigt ihn immer: "Ja" allein sagt dem Lieferanten
+    nichts. Gilt nur fuer die Mail - auf den PDFs steht der Name immer.
+    """
+    if not field or field.get("type") == "toggle":
+        return True
+    return field.get("show_label_in_mail") is not False
+
+
 def resolve_template_schema(templates_map: dict, template_id, template_version) -> Optional[dict]:
     """Find the template schema for an item.
 
@@ -387,8 +399,28 @@ def build_template_lines(
     decorations: Optional[dict] = None,
     schalter_aus_zeigen: bool = False,
 ) -> List[Tuple[str, str]]:
-    """Je Feld **eine Zeile** ``(Feldname, Wert)`` - die Darstellung der
-    Einkaufsanfrage-Mail (seit 2026-12-04).
+    """Je Feld eine Zeile ``(Feldname, Wert)``; ohne Namen in der Mail
+    (`name_in_der_mail`) ist der Feldname ``""``. Siehe
+    :func:`build_template_lines_keyed`."""
+    return [(name, wert) for _key, name, wert in build_template_lines_keyed(
+        item, templates_map, language, alternative_word=alternative_word,
+        decorations=decorations, schalter_aus_zeigen=schalter_aus_zeigen)]
+
+
+def build_template_lines_keyed(
+    item: dict,
+    templates_map: dict,
+    language: str,
+    alternative_word: str = "alternativ",
+    decorations: Optional[dict] = None,
+    schalter_aus_zeigen: bool = False,
+) -> List[Tuple[str, str, str]]:
+    """Je Feld **eine Zeile** ``(Schluessel, Feldname, Wert)`` - die
+    Darstellung der Einkaufsanfrage-Mail (seit 2026-12-04).
+
+    Der Schluessel ist der des Felds: zwei Felder ohne Namen in der Mail
+    haetten sonst denselben leeren Namen, und eine Gruppe „Weitere Maße“
+    koennte sie nicht auseinanderhalten.
 
     Vorher standen dort alle Werte ohne Feldnamen in einer Zeile
     (``Luftloch 5 / 500 / Ja``); eine Zahl, ein Schalter oder ein Datum sagte
@@ -400,6 +432,9 @@ def build_template_lines(
     Regeln:
       • Feldname und Einheit in der Sprache der Mail (`field_label`,
         `field_unit`), Optionen wie bisher.
+      • Der Feldname steht nur da, wenn das Feld ihn in der Mail zeigt
+        (`name_in_der_mail`, je Feld im Editor); sonst ist er ``""`` und die
+        Zeile traegt nur den Wert. Unterfelder entscheiden fuer sich.
       • Bedingte Unterfelder stehen in der Zeile ihres Elternfelds, mit Komma
         und eigenem Namen: ``Luftloch, Durchmesser 5 mm``.
       • Mehrere Eintraege (``allow_multiple``) in einer Zeile, mit `` / ``.
@@ -420,11 +455,11 @@ def build_template_lines(
 
     schema = resolve_template_schema(templates_map or {}, template_id, item.get('template_version'))
     if not schema:
-        roh: List[Tuple[str, str]] = []
+        roh: List[Tuple[str, str, str]] = []
         for k, v in template_values.items():
             rendered = format_template_value(None, v, language, show_alternatives=False)
             if rendered:
-                roh.append((_escape(k), apply_decoration(rendered, decorations, decoration_key(k))))
+                roh.append((k, _escape(k), apply_decoration(rendered, decorations, decoration_key(k))))
         return roh
 
     fields = sorted(schema.get('fields') or [], key=lambda f: f.get('order') or 0)
@@ -462,15 +497,20 @@ def build_template_lines(
         wert = render_field_alt_aware(cf, value)
         if not wert:
             return ""
+        if not name_in_der_mail(cf):
+            return wert
         name = _escape(field_label(cf, language) or cf.get('key') or "")
         trenner = ": " if cf.get('type') == 'toggle' else " "
         return f"{name}{trenner}{wert}" if name else wert
+
+    def zeilenname(f, key) -> str:
+        return _escape(field_label(f, language) or key) if name_in_der_mail(f) else ""
 
     def mit_unterfeldern(f, value, unterfelder: List[str]) -> str:
         """Der Wert, dahinter mit Komma seine Unterfelder."""
         return render_field_alt_aware(f, value, extra_suffix=", ".join(unterfelder), trenner=", ")
 
-    out_lines: List[Tuple[str, str]] = []
+    out_lines: List[Tuple[str, str, str]] = []
     for f in fields:
         key = f.get('key')
         if key not in template_values:
@@ -517,7 +557,7 @@ def build_template_lines(
                 if rendered:
                     instance_parts.append(rendered)
             if instance_parts:
-                out_lines.append((_escape(field_label(f, language) or key), " / ".join(instance_parts)))
+                out_lines.append((key, zeilenname(f, key), " / ".join(instance_parts)))
             continue
 
         # Plain field – conditional sub-fields are not nested (handled via own iteration);
@@ -543,7 +583,7 @@ def build_template_lines(
         rendered = mit_unterfeldern(f, main_val, suffix_parts)
         rendered = apply_decoration(rendered, decorations, decoration_key(key))
         if rendered:
-            out_lines.append((_escape(field_label(f, language) or key), rendered))
+            out_lines.append((key, zeilenname(f, key), rendered))
 
     return out_lines
 

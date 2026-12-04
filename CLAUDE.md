@@ -211,6 +211,17 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
     mit „alternativ“. In einer Gruppe „Weitere Maße“ steht ein Feld einmal
     oben, wenn es für alle gilt, sonst bei seiner Position
     (`split_group_specs` je Feld). Vorschau und Mail nutzen dieselben Zeilen.
+  - **Der Name ist je Feld abschaltbar** (`show_label_in_mail`, Vorgabe an;
+    im Editor „Bezeichnung in der Mail zeigen“). Abgeschaltet bleibt die
+    Zeile, nur der Name davor fällt weg („Euroloch“ statt „Stanzung:
+    Euroloch“); ein Unterfeld entscheidet für sich („Luftloch, 5 mm“).
+    Entschieden wird nur in `template_renderer.name_in_der_mail`. Ein
+    **Ja/Nein-Feld zeigt den Namen immer** („Ja“ allein sagt nichts): der
+    Editor bietet den Schalter dort nicht an, der Server setzt ihn zurück.
+    **Gilt nur für die Mail der Einkaufsanfrage**, die PDFs zeigen den Namen
+    immer. Gruppen ordnen deshalb über den Feld-Schlüssel zu
+    (`build_template_lines_keyed`), nicht über den Namen: zwei Felder ohne
+    Namen fielen sonst zusammen.
   - **Ein ausgeschalteter Schalter fällt in der Mail weg**, außer an ihm hängt
     ein sichtbares Unterfeld. Nie angefasst stand er schon immer nicht da,
     „Nein“ kam nur nach An- und Ausschalten. Die PDFs zeigen „Nein“ weiter.

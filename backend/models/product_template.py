@@ -109,10 +109,22 @@ class _FeldTexte(BaseModel):
     Einheit eines Zahlenfelds ("Stück"), ``unit_translations`` ihre
     Uebersetzung. Gelesen wird beides in ``services/template_renderer``
     (``field_label``, ``field_unit``).
+
+    ``show_label_in_mail``: steht der Feldname in der Mail der Einkaufsanfrage
+    vor dem Wert ("Karton: 500 Stück") oder nur der Wert? Vorgabe an; auf den
+    PDFs steht der Name immer. Ein Schalter-Feld zeigt ihn immer - "Ja" allein
+    sagt nichts (``template_renderer.name_in_der_mail``).
     """
     translations: dict = Field(default_factory=dict)
     unit: Optional[str] = None
     unit_translations: dict = Field(default_factory=dict)
+    show_label_in_mail: bool = True
+
+    @field_validator("show_label_in_mail", mode="before")
+    @classmethod
+    def _name_zeigen(cls, v):
+        # Altbestand ohne das Feld oder mit null: der Name steht da.
+        return True if v is None else v
 
     @field_validator("translations", "unit_translations", mode="before")
     @classmethod
@@ -131,6 +143,7 @@ class _FeldTexteAendern(BaseModel):
     translations: Optional[dict] = None
     unit: Optional[str] = None
     unit_translations: Optional[dict] = None
+    show_label_in_mail: Optional[bool] = None
 
     @field_validator("translations", "unit_translations", mode="before")
     @classmethod
