@@ -132,7 +132,9 @@ def main():
     print("\n===== DE HTML =====\n", html_de)
     # Maße inkl. Zusatzmaße
     assert "100 x 200" in html_de
-    assert "BF 30" in html_de and "BU 50" in html_de
+    # Seit 2026-12-04 nur Zahlen, darunter die Legende (vorher „BF 30 + BU 50“).
+    assert "100 x 200 mm + 50 mm + 30 mm" in html_de
+    assert "Breite x Länge + Breite unten + Bodenfalte" in html_de
     # Material + Alternative
     assert "LDPE" in html_de and "50 µ" in html_de
     assert "<b>alternativ</b>" in html_de

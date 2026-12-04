@@ -164,14 +164,17 @@ def test_masse_escaped():
     assert "Breite &lt;b&gt;x&lt;/b&gt; mm" in text and "<b>x</b>" not in text
 
 
-@pytest.mark.parametrize("sprache, text", [("de", "Breite 400 + BF 30 mm"),
-                                            ("en", "Width 400 + BF 30 mm"),
-                                            ("tr", "En 400 + AK 30 mm")])
-def test_mail_einkaufsanfrage(sprache, text):
+@pytest.mark.parametrize("sprache, legende", [("de", "Breite + Bodenfalte"),
+                                               ("en", "Width + Bottom gusset"),
+                                               ("tr", "En + Taban körüğü")])
+def test_mail_einkaufsanfrage(sprache, legende):
+    """Seit 2026-12-04 stehen in der Masszeile nur Zahlen; das Wort „Breite“
+    steht in der Legende darunter (vorher „Breite 400 + BF 30 mm“)."""
     from services.email_service import EmailService
     anfrage = {"inquiry_number": "EA-1", "items": [dict(FOLIE, bottom_fold=30)]}
     html = EmailService().generate_purchase_inquiry_email_html(anfrage, None, sprache)
-    assert text in html
+    assert "<div>400 mm + 30 mm</div>" in html
+    assert legende in html
     _ohne_strich(html)
 
 

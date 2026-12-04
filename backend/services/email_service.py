@@ -4,7 +4,7 @@ Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
 Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
 plain text mails
 """
-from utils.format import masse_text
+from utils.format import MASS_WOERTER, mass_fehlt, masse_text
 from utils.mail_guard import clean_text_block, nur_domain
 import logging
 import os
@@ -16,6 +16,7 @@ from typing import Optional, List
 from datetime import datetime
 
 from services import template_renderer
+from services.pdf_service import EXTRA_DIM_FIELDS, extra_dim_label
 from utils.attachments import attachment_label, filter_attachments_by_file_ids
 from utils.rpt import TRENNER as RPT_TRENNER, rpt_teile
 
@@ -778,13 +779,6 @@ class EmailService:
         "alternativ": {"de": "alternativ", "en": "alternatively", "tr": "alternatif"},
         "motiv": {"de": "Motiv", "en": "Motif", "tr": "Motif"},
         "farben": {"de": "Farben", "en": "colors", "tr": "renk"},
-        # Zusatzmaß-Codes (branchenüblich kurz)
-        "bottom_fold": {"de": "BF", "en": "BF", "tr": "AK"},
-        "bottom_width": {"de": "BU", "en": "BG", "tr": "TG"},
-        "header_size": {"de": "H", "en": "H", "tr": "B"},
-        "side_pocket": {"de": "ST", "en": "SG", "tr": "YK"},
-        "folds": {"de": "F", "en": "F", "tr": "K"},
-        "flap": {"de": "K", "en": "FL", "tr": "KP"},
     }
 
     def _tr_word(self, key: str, language: str = "de") -> str:
@@ -816,31 +810,74 @@ class EmailService:
         except (ValueError, TypeError):
             return _e(v)
 
-    def _format_extra_dims(self, item: dict, language: str = "de") -> str:
-        """Build `BF 30 + BU 50 + H 20` (translated codes)."""
-        parts = []
-        for key in ("bottom_fold", "bottom_width", "header_size", "side_pocket", "folds", "flap"):
-            v = item.get(key)
-            if v not in (None, "", 0):
-                parts.append(f"{self._tr_word(key, language)} {self._fmt_dim(v)}")
-        return " + ".join(parts)
+    def _weitere_masse(self, item: dict) -> list:
+        """``[(feld, zahl)]`` der gesetzten weiteren Masse einer Position, in
+        der Reihenfolge des Formulars und der PDFs (`EXTRA_DIM_FIELDS`):
+        Breite unten, Bodenfalte, Header, Seitentasche, Falten, Klappe."""
+        return [(feld, self._fmt_dim(item.get(feld))) for feld, _labels in EXTRA_DIM_FIELDS
+                if item.get(feld) not in (None, "", 0)]
 
     def _format_dimensions_full(self, item: dict, language: str = "de") -> str:
-        """`100 x 200 + BF 30 + BU 50 mm`, ohne Laenge `Breite 400 + BF 30 mm`.
+        """Die Masszeile der Einkaufsanfrage-Mail: nur Zahlen, jedes Mass mit
+        eigenem „mm“ (seit 2026-12-04, vom Nutzer so festgelegt).
+
+        * ohne weiteres Mass wie bisher: ``200 x 300 mm``, ``Breite 400 mm``
+        * mit weiteren Massen: ``200 x 300 mm + 35 mm + 42 mm``
+        * ohne Laenge (Rollenware) mit weiteren Massen: ``400 mm + 30 mm``
+
+        Was die Zahlen bedeuten, sagt `_masse_legende` in der Zeile darunter.
+        Bis dahin stand ``200 x 300 + BF 30 + K 42 mm`` da - mit Kuerzeln, die
+        nirgends erklaert waren und je Sprache anders hiessen („K“ war deutsch
+        die Klappe, tuerkisch die Falten).
 
         Breite und Laenge ueber `utils/format.masse_text` (dieselbe Regel wie
         PDF und Oberflaeche, kein Strich als Ersatz, seit 2026-11-26), die
         Zahlen aber ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
         `_fmt_dim` escaped Text, der keine Zahl ist, selbst."""
-        dims = masse_text(item.get('width'), item.get('length'), language,
-                          zahl=self._fmt_dim, einheit="")
-        if not dims:
+        breite, laenge = item.get('width'), item.get('length')
+        weitere = self._weitere_masse(item)
+        if not weitere:
+            return masse_text(breite, laenge, language, zahl=self._fmt_dim)
+        hat_breite, hat_laenge = not mass_fehlt(breite), not mass_fehlt(laenge)
+        if hat_breite and hat_laenge:
+            haupt = masse_text(breite, laenge, language, zahl=self._fmt_dim)
+        elif hat_breite or hat_laenge:
+            # Das Wort „Breite“ wandert in die Legende.
+            haupt = f"{self._fmt_dim(breite if hat_breite else laenge)} mm"
+        else:
             return ""
-        extras = self._format_extra_dims(item, language)
-        if extras:
-            dims += " + " + extras
-        dims += " mm"
-        return dims
+        return haupt + "".join(f" + {zahl} mm" for _feld, zahl in weitere)
+
+    def _masse_legende(self, item: dict, language: str = "de") -> str:
+        """Was die Zahlen der Masszeile der Reihe nach bedeuten, in der
+        Sprache der Mail: ``Breite x Länge + Falten + Klappe``.
+
+        * **Genau ein** weiteres Mass neben Breite und Laenge: keine Legende
+          (``200 x 300 mm + 42 mm`` - beim Produkt meist eindeutig, so vom
+          Nutzer entschieden).
+        * Ab zwei weiteren Massen: immer.
+        * Ohne Laenge oder ohne Breite (Rollenware) schon ab einem weiteren
+          Mass: ``Breite + Bodenfalte`` - die Masszeile nennt das Wort dann
+          nicht mehr selbst.
+        """
+        weitere = self._weitere_masse(item)
+        hat_breite = not mass_fehlt(item.get('width'))
+        hat_laenge = not mass_fehlt(item.get('length'))
+        if not weitere or not (hat_breite or hat_laenge):
+            return ""
+        wort_breite, wort_laenge = MASS_WOERTER.get(language) or MASS_WOERTER["de"]
+        if hat_breite and hat_laenge:
+            if len(weitere) < 2:
+                return ""
+            haupt = f"{wort_breite} x {wort_laenge}"
+        else:
+            haupt = wort_breite if hat_breite else wort_laenge
+        return " + ".join([haupt] + [_e(extra_dim_label(feld, language)) for feld, _zahl in weitere])
+
+    @staticmethod
+    def _legende_html(legende: str) -> str:
+        """Die Legende der Masszeile, klein und grau, oder nichts."""
+        return f'<div style="color:#888;font-size:0.85em;">{legende}</div>' if legende else ""
 
     def _format_material_chunk(self, src: dict, language: str, product_settings: dict) -> str:
         """`LDPE 50 µ, glossy + PET 12 µ` – Material, Staerke, Optik und Verbund.
@@ -1168,6 +1205,10 @@ class EmailService:
                     items_only, lambda p: self._anhaenge_html(p, visible_file_ids, t))
 
                 common_html = "".join(f'<div>{zeile}</div>' for zeile in gemeinsame_felder)
+                # Die Legende der Masse einmal ueber der Liste, wenn sie fuer
+                # alle Groessen gilt, sonst klein unter jeder Groesse.
+                gemeinsame_legende, eigene_legenden = self._gruppen_zeile(
+                    items_only, lambda p: self._masse_legende(p, language))
 
                 # Build grouped position HTML - common specs on top
                 position_html = f"""
@@ -1177,7 +1218,7 @@ class EmailService:
                 {f'<div>{shared_material}</div>' if shared_material else ''}
                 {f'<div>{shared_print}</div>' if shared_print else ''}
                 {common_html}
-                <div style="margin-top: 8px;">"""
+                <div style="margin-top: 8px;">{self._legende_html(gemeinsame_legende)}"""
 
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Dimensions
@@ -1202,6 +1243,7 @@ class EmailService:
                     if g_rpt:
                         dim_line += f" <span style='color: #888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    dim_line += self._legende_html(eigene_legenden[di])
                     if eigene_notizen[di]:
                         dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_notizen[di]}</div>"
                     if eigene_anhaenge[di]:
@@ -1289,6 +1331,7 @@ class EmailService:
                 {f'<div style="color: #888; font-size: 0.9em;">{rpt_line}</div>' if rpt_line else ''}
                 <div style="margin: 3px 0;">{product_line}</div>
                 {f'<div>{dimensions_line}</div>' if dimensions_line else ''}
+                {self._legende_html(self._masse_legende(pos, language))}
                 {f'<div>{material_line}</div>' if material_line else ''}
                 {f'<div>{print_line}</div>' if print_line else ''}
                 {template_zeilen}
@@ -1363,8 +1406,11 @@ class EmailService:
                  gemeinsame_felder, eigene_felder) = \
                     self._gruppen_spezifikation(items_only, language, product_settings)
 
+                gemeinsame_legende, eigene_legenden = self._gruppen_zeile(
+                    items_only, lambda p: self._masse_legende(p, language))
+
                 # Build dimension lines with per-position differing specs
-                dim_lines = ""
+                dim_lines = self._legende_html(gemeinsame_legende)
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
                     g_dims = self._format_dimensions_full(g_pos, language) or "-"
@@ -1383,6 +1429,7 @@ class EmailService:
                     if g_rpt:
                         dim_line += f" <span style='color:#888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    dim_line += self._legende_html(eigene_legenden[di])
                     dim_lines += dim_line
 
                 common_html = "".join(f'<div>{zeile}</div>' for zeile in gemeinsame_felder)
@@ -1437,6 +1484,7 @@ class EmailService:
 {f'<div style="color:#888;font-size:0.9em;">{rpt_line}</div>' if rpt_line else ''}
 <div style="margin:2px 0;">{product_line}</div>
 {f'<div>{dims}</div>' if dims else ''}
+{self._legende_html(self._masse_legende(pos, language))}
 {f'<div>{material_line}</div>' if material_line else ''}
 {f'<div>{print_line}</div>' if print_line else ''}
 {template_zeilen}

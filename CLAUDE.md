@@ -7338,6 +7338,21 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Die Maßzeile der Einkaufsanfrage-Mail trägt nur Zahlen** (seit
+  2026-12-04, vom Nutzer so festgelegt), jedes Maß mit eigenem „mm“:
+  „200 x 300 mm + 35 mm + 42 mm“ (`email_service._format_dimensions_full`).
+  Was die Zahlen bedeuten, steht klein darunter (`_masse_legende`):
+  „Breite x Länge + Falten + Klappe“, in der Sprache der Mail, mit den
+  Wörtern und der Reihenfolge der PDFs (`pdf_service.EXTRA_DIM_FIELDS`).
+  - **Genau ein** weiteres Maß neben Breite und Länge: keine Legende.
+  - Ohne Länge (Rollenware) „400 mm + 30 mm“ mit „Breite + Bodenfalte“,
+    schon ab einem weiteren Maß; ohne weiteres Maß wie bisher „Breite 400 mm“.
+  - Gruppe „Weitere Maße“: die Legende einmal über der Liste, wenn sie für
+    alle Größen gilt, sonst unter jeder Größe.
+  - Vorher standen Kürzel da („200 x 300 + BF 30 + K 42 mm“), nirgends
+    erklärt und je Sprache anders („K“ war deutsch die Klappe, türkisch die
+    Falten). **Keine Kürzel wieder einführen.** Die PDFs schreiben weiter
+    „Bodenfalte: 80 mm“. `tests/test_mail_masszeile.py`.
 - **Breite und Länge über `utils/format.masse_text` ↔ `shared/masse.js`**
   (seit 2026-11-26): „400 x 300 mm“, ohne Länge (Meterware) „Breite 400 mm“,
   ohne Breite „Länge 300 mm“ — **kein Strich als Ersatz** („400 x - mm“).

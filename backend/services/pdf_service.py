@@ -54,8 +54,9 @@ SIDES_MAPS = {
 
 #: Die weiteren Masse einer Position und ihre Bezeichnung je Belegsprache.
 #: Bis 2026-10-22 standen sie auch im englischen und tuerkischen PDF deutsch
-#: („Bodenfalte: 80 mm“ auf einer Bestellung nach Ostasien); die Mail kuerzt
-#: sie anders ab (`email_service._fmt_dim`), das bleibt.
+#: („Bodenfalte: 80 mm“ auf einer Bestellung nach Ostasien). Die Mail der
+#: Einkaufsanfrage nutzt dieselben Woerter und dieselbe Reihenfolge fuer die
+#: Legende ihrer Masszeile (`email_service._masse_legende`, seit 2026-12-04).
 EXTRA_DIM_FIELDS = [
     ('bottom_width', {'de': 'Breite unten', 'en': 'Bottom width', 'tr': 'Taban genişliği'}),
     ('bottom_fold', {'de': 'Bodenfalte', 'en': 'Bottom gusset', 'tr': 'Taban körüğü'}),
