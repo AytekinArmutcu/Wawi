@@ -21,15 +21,18 @@ from utils.format import komma_text  # noqa: E402
 CALC = {
     "folientyp": "FLACHBEUTEL", "material": "LDPE", "material_staerke": "12.5",
     "verbund_materialien": [{"material": "PET", "staerke": 12}, {"material": "PE", "staerke": ""}],
-    "masse_breite": 120, "masse_laenge": "250.5", "masse_breite_unten": "",
-    "masse_bodenfalte": "40", "masse_header": None, "masse_seitentasche": "0.125",
-    "masse_falten": "3", "masse_klappe": "1234.5",
+    "masse_breite": 120, "masse_laenge": "250.5",
+    # Altbestand: bis 2026-12-04 standen die Maße zusätzlich so in der
+    # Kalkulation und gingen unverändert raus. Sie zählen nicht mehr.
+    "masse_bodenfalte": "40", "masse_header": None, "masse_seitentasche": "80",
+    "masse_falten": "", "masse_klappe": "99",
     "verschnitt": True, "verschnitt_wert": "2.5",
-    "seitentasche": True, "seitentasche_wert": "30",
+    "seitentasche": True, "seitentasche_wert": "0.125",
     "bodenfalte": False, "bodenfalte_wert": "40",
     "falten": True, "falten_wert": "",
     "header": False, "header_wert": "15",
     "breite_unten": True, "breite_unten_wert": "80.75",
+    "klappe": True, "klappe_wert": "1234.5",
     "quotation": "88.5", "menge": "10000", "druckkosten": "150.5",
     "rpt_menge_val": "25000", "rpt_ek_preis": "91.25",
 }
@@ -44,10 +47,10 @@ def test_preiskalkulation_zahlen_mit_komma():
     p = _payload()
     erwartet = {
         "material_staerke": "12,5",
-        "masse_breite": "120", "masse_laenge": "250,5", "masse_breite_unten": "0",
-        "masse_bodenfalte": "40", "masse_header": "0", "masse_seitentasche": "0,125",
-        "masse_falten": "3", "masse_klappe": "1234,5",
-        "verschnitt_wert": "2,5", "seitentasche_wert": "30", "bodenfalte_wert": "0",
+        "masse_breite": "120", "masse_laenge": "250,5", "masse_breite_unten": "80,75",
+        "masse_bodenfalte": "0", "masse_header": "0", "masse_seitentasche": "0,125",
+        "masse_falten": "0", "masse_klappe": "1234,5",
+        "verschnitt_wert": "2,5", "seitentasche_wert": "0,125", "bodenfalte_wert": "0",
         "falten_wert": "0", "header_wert": "0", "breite_unten_wert": "80,75",
         "quotation": "88,5", "menge": "10000", "druckkosten": "150,5",
         "rpt_menge_1": "25000", "rpt_ek_preis": "91,25",
@@ -55,6 +58,23 @@ def test_preiskalkulation_zahlen_mit_komma():
     assert {k: p[k] for k in erwartet} == erwartet
     assert p["verbund_materialien"] == [{"material": "PET", "staerke": "12"},
                                         {"material": "PE", "staerke": "0"}]
+
+
+def test_masse_folgen_haken_und_zahl():
+    """Make rechnet mit ``masse_…``. Die Felder kommen aus Haken und Zahl des
+    Dialogs (``calcUtils.MASS_OPTIONEN``), nicht aus einem zweiten, versteckten
+    Wert (seit 2026-12-04): Seitentasche 80 abgewählt und Falten 40 ergänzt
+    ging vorher als Seitentasche 80 ohne Falten raus."""
+    calc = {**CALC, "seitentasche": False, "seitentasche_wert": "80", "masse_seitentasche": 80,
+            "falten": True, "falten_wert": "40", "masse_falten": "", "klappe": False}
+    p = js_aufrufen("components/purchase/inquiry/calcUtils.js", "buildCalcPayload",
+                    [[{"position_number": 1, "article_name": "TEST"}, calc]])[0]
+    assert (p["seitentasche"], p["seitentasche_wert"], p["masse_seitentasche"]) == (False, "0", "0")
+    assert (p["falten"], p["falten_wert"], p["masse_falten"]) == (True, "40", "40")
+    assert p["masse_klappe"] == "0"
+    # Jedes Maß mit Haken hat sein masse_-Feld im Payload.
+    assert {"masse_seitentasche", "masse_bodenfalte", "masse_falten", "masse_header",
+            "masse_breite_unten", "masse_klappe"} <= set(p)
 
 
 def test_keine_zahl_mit_punkt_mehr():

@@ -83,6 +83,32 @@ export const extractTemplateCalcValues = (item, templatesMap) => {
   return hasAnyMapping ? out : null;
 };
 
+// ── Maße mit Haken (seit 2026-12-04) ──
+//
+// Seitentasche, Bodenfalte, Falten, Header, Breite unten und Klappe stehen im
+// Dialog als Haken mit Zahl. Im Payload gibt es sie zweimal: als Schalter mit
+// `…_wert` und als `masse_…` - und **Make rechnet mit `masse_…`**. Bis
+// 2026-12-04 kam `masse_…` beim Öffnen aus dem Produkt und änderte sich nie:
+// wer die Seitentasche abwählte und Falten ergänzte, bekam trotzdem die
+// Seitentasche gerechnet und keine Falten. Jetzt gibt es eine Quelle, Haken
+// und Zahl; `masse_…` wird beim Senden daraus gebildet (`massFelder`).
+export const MASS_OPTIONEN = [
+  { key: 'seitentasche', wert: 'seitentasche_wert', masse: 'masse_seitentasche', quelle: 'side_pocket', label: 'Seitentasche' },
+  { key: 'bodenfalte', wert: 'bodenfalte_wert', masse: 'masse_bodenfalte', quelle: 'bottom_fold', label: 'Bodenfalte' },
+  { key: 'falten', wert: 'falten_wert', masse: 'masse_falten', quelle: 'folds', label: 'Falten' },
+  { key: 'header', wert: 'header_wert', masse: 'masse_header', quelle: 'header_size', label: 'Header' },
+  { key: 'breite_unten', wert: 'breite_unten_wert', masse: 'masse_breite_unten', quelle: 'bottom_width', label: 'Breite Unten' },
+  // Die Klappe hatte bis 2026-12-04 kein Feld im Dialog; im Payload steht sie
+  // nur als `masse_klappe` (kein Schalter - Make kennt keinen).
+  { key: 'klappe', wert: 'klappe_wert', masse: 'masse_klappe', quelle: 'flap', label: 'Klappe' },
+];
+
+/** Steht `feld` in einer gespeicherten Kalkulation? Dann gilt es, auch als
+ *  `false` oder leer - ein abgewählter Haken kommt sonst beim nächsten Öffnen
+ *  aus dem Produkt zurück. */
+const gespeichert = (calc, feld) => calc !== null && typeof calc === 'object'
+  && calc[feld] !== undefined && calc[feld] !== null;
+
 export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCosts, supplierFobToDap, templatesMap) => {
   const { materialMappings, druckMappings, folientypMappings } = mappings;
   const rm = (maps, val, fb) => { if (!val || !maps?.length) return fb; const m = maps.find(x => (x.product_types || []).includes(val)); return m ? m.calc_type : fb; };
@@ -100,9 +126,12 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
   const cc = item.color_count || salesItem?.color_count;
   const artName = (salesItem?.article_name || item.article_name || '').toLowerCase();
 
-  let druckkosten = calc?.druckkosten || '';
+  // Gespeicherte Druckkosten gelten, auch geleerte; die Vorgabe der
+  // Geschäftsregeln nur, solange noch nichts gespeichert ist.
+  const druckkostenGespeichert = gespeichert(calc, 'druckkosten');
+  let druckkosten = druckkostenGespeichert ? calc.druckkosten : '';
   const resolvedDruck = calc?.druck || tplCalc?.druck || lookup(druckMappings, cc, cc > 0 ? 'AB 2 FARBE' : 'OHNE');
-  if (!druckkosten && resolvedDruck && printCosts?.length > 0) {
+  if (!druckkostenGespeichert && resolvedDruck && printCosts?.length > 0) {
     const costMatch = printCosts.find(d => d.print_type === resolvedDruck);
     if (costMatch?.cost > 0) druckkosten = costMatch.cost;
   }
@@ -118,6 +147,16 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
     }));
   })();
 
+  // Haken und Zahl je Maß: gespeichert geht vor (auch ein abgewählter Haken),
+  // sonst aus dem Produkt. Die Zahl fällt bei leerem Wert auf das Produkt
+  // zurück - wer den Haken wieder setzt, muss sie nicht neu tippen.
+  const massOptionen = {};
+  MASS_OPTIONEN.forEach(({ key, wert, quelle }) => {
+    const ausProdukt = item[quelle] || salesItem?.[quelle];
+    massOptionen[key] = gespeichert(calc, key) ? !!calc[key] : !!ausProdukt;
+    massOptionen[wert] = calc?.[wert] || String(ausProdukt || '');
+  });
+
   return {
     position_number: item.position_number,
     article_name: salesItem?.article_name || salesItem?.variant_number || item.article_name || item.variant_number || '',
@@ -131,12 +170,6 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
     inlay: calc?.inlay || tplCalc?.inlay || 'OHNE',
     masse_breite: calc?.masse_breite || item.width || salesItem?.width || '',
     masse_laenge: calc?.masse_laenge || item.length || salesItem?.length || '',
-    masse_breite_unten: calc?.masse_breite_unten || item.bottom_width || salesItem?.bottom_width || '',
-    masse_bodenfalte: calc?.masse_bodenfalte || item.bottom_fold || salesItem?.bottom_fold || '',
-    masse_header: calc?.masse_header || item.header_size || salesItem?.header_size || '',
-    masse_seitentasche: calc?.masse_seitentasche || item.side_pocket || salesItem?.side_pocket || '',
-    masse_falten: calc?.masse_falten || item.folds || salesItem?.folds || '',
-    masse_klappe: calc?.masse_klappe || item.flap || salesItem?.flap || '',
     verschnitt: calc?.verschnitt || false,
     verschnitt_wert: calc?.verschnitt_wert || '',
     quotation: calc?.quotation || item.purchase_price_per_1000 || salesItem?.purchase_price_per_1000 || '',
@@ -144,11 +177,7 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
     fob_zu_dap: calc?.fob_zu_dap ?? supplierFobToDap,
     druckkosten: druckkosten,
     extra_beutel: calc?.extra_beutel || false, extra_beutel_wert: calc?.extra_beutel_wert || '',
-    seitentasche: calc?.seitentasche || !!(item.side_pocket || salesItem?.side_pocket), seitentasche_wert: calc?.seitentasche_wert || String(item.side_pocket || salesItem?.side_pocket || ''),
-    bodenfalte: calc?.bodenfalte || !!(item.bottom_fold || salesItem?.bottom_fold), bodenfalte_wert: calc?.bodenfalte_wert || String(item.bottom_fold || salesItem?.bottom_fold || ''),
-    falten: calc?.falten || !!(item.folds || salesItem?.folds), falten_wert: calc?.falten_wert || String(item.folds || salesItem?.folds || ''),
-    header: calc?.header || !!(item.header_size || salesItem?.header_size), header_wert: calc?.header_wert || String(item.header_size || salesItem?.header_size || ''),
-    breite_unten: calc?.breite_unten || !!(item.bottom_width || salesItem?.bottom_width), breite_unten_wert: calc?.breite_unten_wert || String(item.bottom_width || salesItem?.bottom_width || ''),
+    ...massOptionen,
     rpt_infos: salesItem?.rpt_infos || item.rpt_infos || [],
     rpt_klebverschluss: calc?.rpt_klebverschluss || ((calc?.klebverschluss || tplCalc?.klebverschluss) && (calc?.klebverschluss || tplCalc?.klebverschluss) !== 'OHNE' ? 'Ja' : 'Nein'),
     rpt_druck: calc?.rpt_druck || ((resolvedDruck && resolvedDruck !== 'OHNE') ? 'Ja' : 'Nein'),
@@ -165,6 +194,12 @@ export const buildItemCalcDefaults = (item, salesItem, calc, mappings, printCost
 export const kommaText = (val) => (parseFloat(val) || 0).toString().replace('.', ',');
 const kommaGanz = (val) => String(parseInt(val) || 0);
 
+/** Die `masse_…`-Felder des Payloads aus Haken und Zahl (`MASS_OPTIONEN`):
+ *  mit Haken die Zahl, ohne „0“. */
+export const massFelder = (calc) => Object.fromEntries(
+  MASS_OPTIONEN.map(({ key, wert, masse }) => [masse, calc?.[key] ? kommaText(calc[wert]) : '0']),
+);
+
 export const buildCalcPayload = (item, calc, extraBeutelThresholds = []) => {
   if (!calc) return null;
   return {
@@ -180,12 +215,8 @@ export const buildCalcPayload = (item, calc, extraBeutelThresholds = []) => {
     inlay: calc.inlay || '',
     masse_breite: kommaText(calc.masse_breite),
     masse_laenge: kommaText(calc.masse_laenge),
-    masse_breite_unten: kommaText(calc.masse_breite_unten),
-    masse_bodenfalte: kommaText(calc.masse_bodenfalte),
-    masse_header: kommaText(calc.masse_header),
-    masse_seitentasche: kommaText(calc.masse_seitentasche),
-    masse_falten: kommaText(calc.masse_falten),
-    masse_klappe: kommaText(calc.masse_klappe),
+    // Dieselben Maße wie die Haken darunter - Make rechnet mit diesen Feldern.
+    ...massFelder(calc),
     verschnitt: calc.verschnitt || false,
     verschnitt_wert: calc.verschnitt ? kommaText(calc.verschnitt_wert) : '0',
     quotation: kommaText(calc.quotation),
@@ -318,16 +349,20 @@ const leerWenn = (wert) => (wert === null || wert === undefined ? '' : wert);
  */
 export const zeilenEingaben = (zeile, form, materialMappings, istHauptmaterial = false) => {
   const ek = zeile?.purchase_price_per_1000;
-  const gespeichert = zeile?.price_calculation?.eingaben;
-  if (istObjekt(gespeichert)) {
+  const alt = zeile?.price_calculation?.eingaben;
+  // Ohne eigene Stärke die der Position: bis 2026-12-04 ging sie in dem Fall
+  // still raus, während das Feld leer aussah. Jetzt steht sie im Feld, und
+  // geschickt wird, was dort steht (`zeilenPayload`).
+  const positionsStaerke = form?.material_staerke;
+  if (istObjekt(alt)) {
     return {
-      material: gespeichert.material || '',
-      material_staerke: leerWenn(gespeichert.material_staerke),
-      verbund_materialien: (Array.isArray(gespeichert.verbund_materialien) ? gespeichert.verbund_materialien : [])
+      material: alt.material || '',
+      material_staerke: leerWenn(alt.material_staerke ?? positionsStaerke),
+      verbund_materialien: (Array.isArray(alt.verbund_materialien) ? alt.verbund_materialien : [])
         .filter(istObjekt)
         .map((vm) => ({ material: vm.material || '', staerke: leerWenn(vm.staerke) })),
-      menge: leerWenn(gespeichert.menge),
-      quotation: leerWenn(ek ?? gespeichert.quotation),
+      menge: leerWenn(alt.menge),
+      quotation: leerWenn(ek ?? alt.quotation),
     };
   }
   const gueltig = (wert) => (priceCalcOptions.material.includes(wert) ? wert : '');
@@ -335,7 +370,7 @@ export const zeilenEingaben = (zeile, form, materialMappings, istHauptmaterial =
   return {
     material: kalkulationsMaterial(materialMappings, zeile?.material)
       || (istHauptmaterial ? gueltig(form?.material) : ''),
-    material_staerke: leerWenn(zeile?.material_thickness),
+    material_staerke: leerWenn(zeile?.material_thickness ?? positionsStaerke),
     verbund_materialien: (zeile?.compound_materials || []).filter(istObjekt).map((cm, ci) => ({
       material: kalkulationsMaterial(materialMappings, cm.material) || gueltig(hauptVerbund[ci]?.material),
       staerke: leerWenn(cm.thickness),
@@ -396,14 +431,18 @@ export const zeilenDruck = (zeile, position, druckMappings = [], printCosts = []
 /** Payload an den Webhook für eine Zeile: die Werte der Position, Material,
  *  Stärke, Verbund, Menge und Quotation aus den Kalkulationseingaben, der
  *  Druck aus `druck` (`zeilenDruck`, sonst der der Position). Format wie
- *  bisher (Komma-Text, CLAUDE.md §7). */
+ *  bisher (Komma-Text, CLAUDE.md §7).
+ *
+ *  **Geschickt wird, was in den Feldern der Zeile steht** (seit 2026-12-04):
+ *  kein stiller Rückfall auf Stärke oder Quotation der Position. Den Rückfall
+ *  gibt es als sichtbare Vorbelegung in `zeilenEingaben`. */
 export const zeilenPayload = (form, eingaben, extraBeutelThresholds = [], druck = null) => ({
   ...buildCalcPayload(form, form, extraBeutelThresholds),
   material: eingaben.material || '',
-  material_staerke: kommaText(eingaben.material_staerke || form.material_staerke),
+  material_staerke: kommaText(eingaben.material_staerke),
   verbund_materialien: (eingaben.verbund_materialien || []).map((vm) => ({ material: vm.material, staerke: kommaText(vm.staerke) })),
   menge: String(parseInt(eingaben.menge) || 0),
-  quotation: kommaText(eingaben.quotation || form.quotation),
+  quotation: kommaText(eingaben.quotation),
   ...(druck ? {
     druck: druck.druck || '',
     druckkosten: kommaText(druck.druckkosten),
@@ -457,6 +496,39 @@ export const kalkulierteZeile = (zeile, form, eingaben, ergebnis, druck = null) 
       ? { ...gemeinsam, eingaben: eingabenZumSpeichern(eingaben), result: ergebnis }
       : ohneVerschachtelung(zeile.price_calculation ?? null),
   };
+};
+
+/**
+ * Die Kalkulationswerte der **Position**, wie der letzte Lauf sie geschickt
+ * hat - für das nächste Öffnen des Dialogs und für die Ansicht.
+ *
+ * Mit Preiszeilen speichert der Dialog nur die Zeilen (`save_item_variants`);
+ * die Werte der Position (Folientyp, Stanzung, Maße, Haken …) stehen dabei in
+ * der Kalkulation jeder Zeile, `item.price_calculation` bleibt, wie es war.
+ * Bis 2026-12-04 las die Seite trotzdem nur `item.price_calculation`: nach
+ * jedem Lauf standen wieder die Vorgaben da, und ein zweiter Klick schickte
+ * das Unangepasste.
+ *
+ * Quelle ist eine Zeile, die mit den Werten der Position gerechnet wurde
+ * (Altzeile oder Hauptdruck, bevorzugt die Basiszeile). Gibt es nur Zeilen
+ * mit eigenem Druck (`zeilenDruck`), kommen Druck, Druckkosten und
+ * `rpt_druck` nicht von dort. Ohne kalkulierte Zeile `null` - dann gilt
+ * `item.price_calculation`.
+ *
+ * @param {object} position  die Position (Hauptdruck)
+ * @param {Array}  zeilen    ihre Preiszeilen
+ */
+export const positionsKalkulation = (position, zeilen = []) => {
+  const kalkuliert = (zeilen || []).filter((z) => istObjekt(z) && istObjekt(z.price_calculation));
+  if (!kalkuliert.length) return null;
+  const hauptdruck = druckSchluessel(angeboteneSpezifikation(position || {}));
+  const wiePosition = (z) => !volleIdentitaet(z) || druckSchluessel(z) === hauptdruck;
+  const quelle = kalkuliert.find((z) => z.is_base && wiePosition(z))
+    || kalkuliert.find(wiePosition) || kalkuliert[0];
+  const werte = ohneVerschachtelung(quelle.price_calculation);
+  ['eingaben', 'result', ...ZEILEN_EINGABEN].forEach((k) => { delete werte[k]; });
+  if (!wiePosition(quelle)) ['druck', 'druckkosten', 'rpt_druck'].forEach((k) => { delete werte[k]; });
+  return Object.keys(werte).length ? werte : null;
 };
 
 // Die Make.com-URL stand bis 2026-09-09 hier — und damit im Browser-Bundle,

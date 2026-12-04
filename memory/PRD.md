@@ -55,6 +55,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Glocke im Kopf: dringende Aufgaben aus den Dashboards – 2026-12-03
 - Prüfskripte: Lager-Belege ohne Fund, Frei Haus in der Anleitung – 2026-12-03
 - Dashboards: Kennzahlen oben, Aufgaben als Leiste, mehr Kennzahlen je Bereich – 2026-12-03
+- Kalkulation im Einkauf: Maße aus dem Dialog kommen bei Make an, der Dialog merkt sich die Anpassungen – 2026-12-04
 - Statusfarben: jedes Wort mit eigenem Aussehen, Logistik im selben System – 2026-12-04
 
 ## November 2026

@@ -1394,6 +1394,31 @@ sich im Produktstamm ändern (Reiter „Artikel“, Stift an der Nummer →
     in `purchase_price_per_1000`. Vorbelegung über die Material-Zuordnung
     der Geschäftsregeln (`calcUtils.zeilenEingaben`), beim erneuten Öffnen
     die gespeicherten Eingaben.
+  - **Die Maße mit Haken sind die eine Quelle für `masse_…`** (seit
+    2026-12-04, `calcUtils.MASS_OPTIONEN`): Seitentasche, Bodenfalte, Falten,
+    Header, Breite unten und Klappe stehen im Dialog als Haken mit Zahl.
+    **Make rechnet mit `masse_…`**; das Feld wird beim Senden aus Haken und
+    Zahl gebildet (`massFelder`: mit Haken die Zahl, sonst „0“). Vorher kam
+    `masse_…` beim Öffnen aus dem Produkt und änderte sich nie: Seitentasche
+    80 abgewählt und Falten 40 ergänzt ging als Seitentasche 80 ohne Falten
+    raus. Die Klappe hatte kein Feld. Ein neues Maß gehört in
+    `MASS_OPTIONEN`, nie als zweites Feld ins Formular.
+  - **Der Dialog merkt sich die Werte der Position** (seit 2026-12-04). Mit
+    Preiszeilen speichert er nur die Zeilen; Folientyp, Stanzung, Maße und
+    Haken stehen dabei in der Kalkulation jeder Zeile,
+    `item.price_calculation` bleibt unberührt. Dialog und Ansicht lesen sie
+    deshalb über `calcUtils.positionsKalkulation(position, zeilen)` (eine
+    Zeile mit den Werten der Position, bevorzugt die Basiszeile), erst ohne
+    kalkulierte Zeile aus `item.price_calculation`. Vorher standen nach jedem
+    Lauf wieder die Vorgaben da, und ein zweiter Klick schickte das
+    Unangepasste. `buildItemCalcDefaults` lässt ein gespeichertes „aus“
+    (Haken) und geleerte Druckkosten gelten, statt sie aus dem Produkt bzw.
+    den Geschäftsregeln zurückzuholen.
+  - **Geschickt wird, was im Feld steht**: `zeilenPayload` fällt bei leerer
+    Stärke oder Quotation nicht mehr still auf die Position zurück; eine
+    Zeile ohne eigene Stärke zeigt die der Position als Vorbelegung.
+    Vitest `calcUtils.test.js`, `AllCalcModal.test.jsx`;
+    `tests/test_webhook_komma.py` über Node.
   - `save_item_variants` prüft gegen `ItemVariant` und speichert typisiert
     („12,5“ wird 12.5, Unlesbares 422), entfernt `_variants`/`_itemIndex`
     aus jeder Kalkulation und behält Material, Stärke, Verbund und Menge

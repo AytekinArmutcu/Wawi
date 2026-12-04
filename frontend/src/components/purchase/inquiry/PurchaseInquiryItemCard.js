@@ -69,7 +69,9 @@ const PurchaseInquiryItemCard = ({
           >
             <Calculator className="h-3 w-3 mr-1" />
             Kalkulation
-            {purchaseItem.price_calculation && (
+            {/* Mit Preiszeilen steht die Kalkulation in den Zeilen. */}
+            {(purchaseItem.price_calculation
+              || (purchaseItem.variants || []).some((v) => v?.price_calculation?.result)) && (
               <span className="ml-1 text-xs bg-green-200 px-1 rounded">{'✓'}</span>
             )}
           </Button>
