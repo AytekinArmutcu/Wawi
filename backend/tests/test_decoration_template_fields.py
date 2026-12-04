@@ -14,8 +14,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from services.template_renderer import (  # noqa: E402
+    build_template_lines,
     build_template_specs,
-    build_template_values_compact,
     decoration_key,
     split_group_specs,
 )
@@ -161,7 +161,9 @@ def test_instance_index_counts_raw_array_positions():
     assert specs["Stanzung #1"] == "Luftloch"
 
 
-def test_compact_view_decorates_per_instance_too():
+def test_mail_lines_decorate_per_instance_too():
+    """Die Zeilen der Einkaufsanfrage-Mail (`build_template_lines`, bis
+    2026-12-04 eine Zeile ohne Feldnamen) schmuecken je Instanz."""
     item = _item(
         {"stanzung": [
             {"stanzung": "luftloch", "children": {}},
@@ -169,16 +171,16 @@ def test_compact_view_decorates_per_instance_too():
         ]},
         {"tpl:stanzung#2": "verstärkt"},
     )
-    out = build_template_values_compact(
+    out = build_template_lines(
         item, _tmap(_tpl()), language="de", decorations=item["decorations"],
     )
-    assert "Luftloch / Rundloch verstärkt" in out
+    assert out == [("Stanzung", "Luftloch / Rundloch verstärkt")]
 
 
-def test_compact_view_unchanged_without_decorations():
+def test_mail_lines_unchanged_without_decorations():
     item = _item({"zipper": "ja", "bemerkung": "Musterlauf"})
-    assert build_template_values_compact(item, _tmap(_tpl()), language="de") == \
-        build_template_values_compact(item, _tmap(_tpl()), language="de", decorations={})
+    assert build_template_lines(item, _tmap(_tpl()), language="de") == \
+        build_template_lines(item, _tmap(_tpl()), language="de", decorations={})
 
 
 # ---------------------------------------------------------------------------
