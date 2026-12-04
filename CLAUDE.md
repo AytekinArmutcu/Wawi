@@ -190,6 +190,31 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
 - Feldtypen: `text`, `number`, `textarea`, `select`, `multiselect`, `toggle`, `date`
 - Optionen tragen Übersetzungen (`translations: {en, tr}`); interner Key wird
   serverseitig per `slugify(label)` erzeugt.
+- **Feldname und Einheit** (seit 2026-12-04). Auch das Feld trägt
+  `translations: {en, tr}`, hier für seinen **Namen**; ein Zahlenfeld dazu
+  `unit` („Stück“) und `unit_translations`. Gepflegt im Template-Editor und in
+  der Feld-Bibliothek (`settings/feldTexte.js` baut Entwurf und Payload für
+  jeden Weg: anlegen, ändern, duplizieren, aus der Bibliothek übernehmen).
+  - Gelesen wird nur über `template_renderer.field_label` und `field_unit`:
+    in der Sprache des Belegs, ohne Eintrag deutsch. Vorher stand der Feldname
+    in jeder Sprache deutsch da.
+  - Die Einheit hängt am Wert („500 Stück“, auch an jeder Alternative), in
+    Mail, PDF und in der App (`templateValueFormat.feldEinheit`; die App zeigt
+    die deutsche). Nur am Zahlenfeld: der Server leert sie bei jedem anderen
+    Typ (`product_templates._einheit_nur_an_zahlen`).
+  - **Die Mail der Einkaufsanfrage zeigt je Feld eine Zeile mit Namen**
+    (`template_renderer.build_template_lines`): „Karton: 500 Stück“. Bis
+    2026-12-04 standen alle Werte ohne Namen in einer Zeile („Luftloch 5 / 500
+    / Ja“); eine Zahl, ein Schalter oder ein Datum sagte dem Lieferanten
+    nichts. Unterfelder stehen in der Zeile des Elternfelds („Stanzung:
+    Luftloch, Durchmesser 5 mm“), mehrere Einträge mit „ / “, Alternativen
+    mit „alternativ“. In einer Gruppe „Weitere Maße“ steht ein Feld einmal
+    oben, wenn es für alle gilt, sonst bei seiner Position
+    (`split_group_specs` je Feld). Vorschau und Mail nutzen dieselben Zeilen.
+  - **Ein ausgeschalteter Schalter fällt in der Mail weg**, außer an ihm hängt
+    ein sichtbares Unterfeld. Nie angefasst stand er schon immer nicht da,
+    „Nein“ kam nur nach An- und Ausschalten. Die PDFs zeigen „Nein“ weiter.
+  - `tests/test_template_feldnamen.py`.
 - **Versionierung**: Jede Feldänderung erhöht `version` + Snapshot in
   `product_template_versions`. Belege speichern `template_id` + `template_version`.
 - **Alternativen** (`allow_alternatives`): Wert wird als `{primary, alternatives: []}`

@@ -23,7 +23,7 @@ import { Plus, Trash2, X } from 'lucide-react';
 import {
   Select, SelectTrigger, SelectValue, SelectContent, SelectItem,
 } from '../ui/select';
-import { getPrimary, getAlternatives, evaluateCondition } from './templateValueFormat';
+import { getPrimary, getAlternatives, evaluateCondition, feldEinheit } from './templateValueFormat';
 
 const supportsAlternatives = (fieldType) =>
   fieldType === 'text' || fieldType === 'number' || fieldType === 'select';
@@ -167,6 +167,14 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
     setInstances(key, getInstances(key).filter((_, i) => i !== idx));
   };
 
+  // Die Einheit eines Zahlenfelds klein hinter seinem Namen: „Karton (Stück)“.
+  const einheitHinweis = (field) => {
+    const einheit = feldEinheit(field);
+    return einheit
+      ? <span className="text-gray-400 font-normal" data-testid={`dyn-field-${field.key}-unit`}>({einheit})</span>
+      : null;
+  };
+
   // Renderer für einen einzelnen Wert eines text/number/select-Feldes.
   // Wird sowohl im Standard-Pfad als auch im Instanz-Block der Multi-Felder verwendet.
   const renderSimpleInput = (field, val, onValueChange, testId) => {
@@ -294,6 +302,7 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
             <div key={f.id}>
               <Label className="flex items-center gap-1">
                 {f.label}
+                {einheitHinweis(f)}
                 {f.required && <span className="text-red-500">*</span>}
               </Label>
               <div className="space-y-2 mt-1">
@@ -344,6 +353,7 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
                             <div key={cf.id}>
                               <Label className="text-xs flex items-center gap-1">
                                 {cf.label}
+                                {einheitHinweis(cf)}
                                 {cf.required && <span className="text-red-500">*</span>}
                               </Label>
                               {renderSimpleInput(
@@ -389,6 +399,7 @@ const DynamicFormRenderer = ({ template, values = {}, onChange, readOnly = false
           <div key={f.id}>
             <Label className="flex items-center gap-1">
               {f.label}
+              {einheitHinweis(f)}
               {f.required && <span className="text-red-500">*</span>}
             </Label>
 

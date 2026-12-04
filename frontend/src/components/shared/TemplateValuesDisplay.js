@@ -15,6 +15,7 @@
 import React, { useEffect, useState } from 'react';
 import { loadTemplateSchema } from './templateSchema';
 import { decorationKey } from './decorationFields';
+import { feldEinheit } from './templateValueFormat';
 
 const TemplateValuesDisplay = ({
   templateId,
@@ -91,7 +92,8 @@ const TemplateValuesDisplay = ({
         return val;
       }
     }
-    return String(val);
+    const einheit = feldEinheit(field);
+    return einheit ? `${val} ${einheit}` : String(val);
   };
 
   // Multi-Instance-Block einer Position rendern (Hauptwert + sichtbare Children pro Instanz)

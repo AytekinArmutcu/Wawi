@@ -465,8 +465,15 @@ _BUENDELUNG = [
     _wahl("500er", "zu 500 Stück gebündelt", "bundled in 500s", "500'lü demet"),
 ]
 
+def _name(en: str, tr: str) -> dict:
+    """Der Feldname in Englisch und Tuerkisch - so steht er in Mail und PDF
+    dieser Sprache (seit 2026-12-04, `template_renderer.field_label`)."""
+    return {"en": en, "tr": tr}
+
+
 _VERPACKUNGSHINWEIS = {"key": "verpackungshinweis", "label": "Verpackungshinweis",
-                       "type": "textarea"}
+                       "type": "textarea",
+                       "translations": _name("Packing note", "Paketleme notu")}
 
 #: Bauformen: je eine Feldliste, aus der fuer jedes Produkt ein eigenes
 #: Template entsteht - ein Produkt hat genau ein aktives Template (1:1, §5.1),
@@ -478,15 +485,19 @@ BAUFORMEN = {
         "beschreibung": "Bauform „Beutel Standard“",
         "felder": [
             {"key": "buendelung", "label": "Bündelung", "type": "select",
+             "translations": _name("Bundling", "Demetleme"),
              "allow_alternatives": True, "options": _BUENDELUNG},
-            {"key": "stanzung", "label": "Stanzung", "type": "multiselect", "options": [
+            {"key": "stanzung", "label": "Stanzung", "type": "multiselect",
+             "translations": _name("Punching", "Delik"), "options": [
                 _wahl("euroloch", "Euroloch", "euro hole", "euro delik", "mit Euroloch"),
                 _wahl("griffloch", "Griffloch", "handle hole", "tutma deliği", "mit griffsloch"),
                 _wahl("luftloecher", "Luftlöcher", "air holes", "hava delikleri", "mit Luftloch"),
                 _wahl("daumenloch", "Daumenloch", "thumb notch", "başparmak deliği", "Daumenloch."),
             ]},
-            {"key": "aufreisskerbe", "label": "Aufreißkerbe", "type": "toggle"},
+            {"key": "aufreisskerbe", "label": "Aufreißkerbe", "type": "toggle",
+             "translations": _name("Tear notch", "Yırtma çentiği")},
             {"key": "kerbe_position", "label": "Position der Aufreißkerbe", "type": "select",
+             "translations": _name("Position", "Konum"),
              "condition": {"field_key": "aufreisskerbe", "values": ["true"]}, "options": [
                  _wahl("oben_links", "oben links", "top left", "sol üst"),
                  _wahl("oben_rechts", "oben rechts", "top right", "sağ üst"),
@@ -499,6 +510,7 @@ BAUFORMEN = {
         "beschreibung": "Bauform „Verschlussbeutel“",
         "felder": [
             {"key": "verschluss", "label": "Verschluss", "type": "select", "required": True,
+             "translations": _name("Closure", "Kapatma"),
              "options": [
                  _wahl("druckverschluss", "Druckverschluss", "press-to-close zipper", "kilitli ağız"),
                  _wahl("klebe_permanent", "Klebeverschluss permanent", "permanent adhesive strip",
@@ -506,8 +518,10 @@ BAUFORMEN = {
                  _wahl("klebe_wiederverschliessbar", "Klebeverschluss wiederverschließbar",
                        "resealable adhesive strip", "tekrar kapanabilir bant"),
              ]},
-            {"key": "beschriftungsfeld", "label": "Beschriftungsfeld", "type": "toggle"},
-            {"key": "buendelung", "label": "Bündelung", "type": "select", "options": _BUENDELUNG},
+            {"key": "beschriftungsfeld", "label": "Beschriftungsfeld", "type": "toggle",
+             "translations": _name("Write-on panel", "Yazı alanı")},
+            {"key": "buendelung", "label": "Bündelung", "type": "select",
+             "translations": _name("Bundling", "Demetleme"), "options": _BUENDELUNG},
             _VERPACKUNGSHINWEIS,
         ],
         "nachtrag": [],
@@ -515,11 +529,15 @@ BAUFORMEN = {
     "zuschnitt": {
         "beschreibung": "Bauform „Zuschnitt“",
         "felder": [
-            {"key": "schnitt", "label": "Schnittart", "type": "select", "options": [
+            {"key": "schnitt", "label": "Schnittart", "type": "select",
+             "translations": _name("Cut", "Kesim"), "options": [
                 _wahl("gerade", "gerade geschnitten", "straight cut", "düz kesim"),
                 _wahl("perforiert", "mit Perforation", "perforated", "perforeli"),
             ]},
-            {"key": "blatt_je_paket", "label": "Blatt je Paket", "type": "number"},
+            # Zahlenfeld mit Einheit: „Paketinhalt: 500 Blatt“ / „Pack size: 500 sheets“.
+            {"key": "blatt_je_paket", "label": "Paketinhalt", "type": "number",
+             "translations": _name("Pack size", "Paket içeriği"),
+             "unit": "Blatt", "unit_translations": {"en": "sheets", "tr": "yaprak"}},
             _VERPACKUNGSHINWEIS,
         ],
         "nachtrag": [],

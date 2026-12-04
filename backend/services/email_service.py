@@ -1371,7 +1371,9 @@ class EmailService:
                     dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> "
                     dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
-                        dim_line += f" - {' / '.join(diff_parts)}"
+                        # Wie in der Mail selbst mit „|“ - in den Werten steht
+                        # „/“ schon zwischen mehreren Eintraegen eines Felds.
+                        dim_line += f" - {' | '.join(diff_parts)}"
                     if g_stf:
                         dim_line += f" - {g_stf}"
                     if g_rpt:
