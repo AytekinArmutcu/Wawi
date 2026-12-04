@@ -132,6 +132,19 @@ def _build_options(raw_options) -> List[FieldOption]:
     return result
 
 
+def _einheit_nur_an_zahlen(feld: dict) -> dict:
+    """Eine Einheit hat nur ein Zahlenfeld. Wechselt der Typ, geht sie mit -
+    sonst haenge "Stück" spaeter unbemerkt an einem Datum."""
+    if feld.get("type") != "number":
+        feld["unit"] = None
+        feld["unit_translations"] = {}
+    # Ein Schalter-Feld zeigt seinen Namen in der Mail immer ("Ja" allein sagt
+    # nichts); ein fehlender oder leerer Wert heisst ebenfalls: zeigen.
+    if feld.get("type") == "toggle" or feld.get("show_label_in_mail") is None:
+        feld["show_label_in_mail"] = True
+    return feld
+
+
 def _build_field_from_create(fc: ProductTemplateFieldCreate, order: int) -> ProductTemplateField:
     key = fc.key or slugify(fc.label)
     options = _build_options(fc.options)
@@ -145,7 +158,6 @@ def _build_field_from_create(fc: ProductTemplateFieldCreate, order: int) -> Prod
     return ProductTemplateField(
         key=key,
         label=fc.label,
-        type=fc.type,
         required=fc.required,
         allow_alternatives=allow_alt,
         allow_multiple=allow_multi,
@@ -154,6 +166,11 @@ def _build_field_from_create(fc: ProductTemplateFieldCreate, order: int) -> Prod
         order=order,
         library_field_id=fc.library_field_id,
         condition=fc.condition,
+        translations=fc.translations,
+        **_einheit_nur_an_zahlen({
+            "type": fc.type, "unit": fc.unit, "unit_translations": fc.unit_translations,
+            "show_label_in_mail": fc.show_label_in_mail,
+        }),
     )
 
 
@@ -464,6 +481,7 @@ async def update_field_in_template(
     # Alternativen + Multi gegenseitig ausschliessen
     if target.get("allow_alternatives") and target.get("allow_multiple"):
         target["allow_multiple"] = False
+    _einheit_nur_an_zahlen(target)
     _ensure_unique_keys(fields)
     _validate_conditions(fields)
 
@@ -687,9 +705,13 @@ async def create_field_library_item(
     item = FieldLibraryItem(
         label=data.label,
         key=key,
-        type=data.type,
         options=options,
         default_value=data.default_value,
+        translations=data.translations,
+        **_einheit_nur_an_zahlen({
+            "type": data.type, "unit": data.unit, "unit_translations": data.unit_translations,
+            "show_label_in_mail": data.show_label_in_mail,
+        }),
     )
     await db.field_library.insert_one(item.dict())
     return item
@@ -719,6 +741,14 @@ async def update_field_library_item(
             raise HTTPException(status_code=400, detail="Ein Feld mit diesem Key existiert bereits.")
     if "options" in update_payload and update_payload["options"] is not None:
         update_payload["options"] = [o.dict() for o in _build_options(update_payload["options"])]
+    # Am Ende kein Zahlenfeld (mehr)? Dann ohne Einheit. Ein Schalter-Feld
+    # zeigt seinen Namen in der Mail immer.
+    typ = update_payload.get("type") or existing.get("type")
+    if typ != "number":
+        update_payload["unit"] = None
+        update_payload["unit_translations"] = {}
+    if typ == "toggle" or update_payload.get("show_label_in_mail", True) is None:
+        update_payload["show_label_in_mail"] = True
 
     await db.field_library.update_one({"id": item_id}, {"$set": update_payload})
     updated = await db.field_library.find_one({"id": item_id}, {"_id": 0})

@@ -14,6 +14,7 @@ import {
   FileText, Library, Check, Copy
 } from 'lucide-react';
 import DynamicFormRenderer from '../shared/DynamicFormRenderer';
+import { SPRACHEN, feldTexte, feldTextePayload, nameInDerMail } from './feldTexte';
 
 const FIELD_TYPES = [
   { value: 'text', label: 'Textfeld' },
@@ -35,6 +36,8 @@ const emptyField = () => ({
   options: [],
   default_value: null,
   condition: null,
+  // Feldname je Sprache, Einheit und ihre Übersetzung (`feldTexte.js`).
+  ...feldTexte(null),
 });
 
 const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
@@ -210,6 +213,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
         condition: f.condition
           ? { field_key: f.condition.field_key, values: [...(f.condition.values || [])] }
           : null,
+        ...feldTextePayload(f),
       }));
       const res = await apiClient.post('/product-templates', {
         name: duplicateName.trim(),
@@ -252,6 +256,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
         key: fieldDraft.key || undefined,
         options: (fieldDraft.options || []).map(serializeOption),
         condition: serializeCondition(fieldDraft.condition),
+        ...feldTextePayload(fieldDraft),
       };
       const res = await apiClient.post(`/product-templates/${selected.id}/fields`, payload);
       setTemplates((prev) => prev.map((t) => (t.id === selected.id ? res.data : t)));
@@ -279,6 +284,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
         options: (fieldDraft.options || []).map(serializeOption),
         default_value: fieldDraft.default_value,
         condition: serializeCondition(fieldDraft.condition),
+        ...feldTextePayload(fieldDraft),
       };
       const res = await apiClient.put(
         `/product-templates/${selected.id}/fields/${editingFieldId}`,
@@ -449,6 +455,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
       condition: f.condition
         ? { field_key: f.condition.field_key, values: [...(f.condition.values || [])] }
         : null,
+      ...feldTexte(f),
     });
   };
 
@@ -466,6 +473,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
         key: libraryDraft.key || undefined,
         type: libraryDraft.type,
         options: (libraryDraft.options || []).map(serializeOption),
+        ...feldTextePayload(libraryDraft),
       };
       if (editingLibraryId) {
         await apiClient.put(`/field-library/${editingLibraryId}`, payload);
@@ -513,6 +521,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
         required: false,
         options: (item.options || []).map(serializeOption),
         library_field_id: item.id,
+        ...feldTextePayload(item),
       };
       const res = await apiClient.post(`/product-templates/${selected.id}/fields`, payload);
       setTemplates((prev) => prev.map((t) => (t.id === selected.id ? res.data : t)));
@@ -788,6 +797,16 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
                           {f.required && (
                             <Badge className="text-xs bg-red-100 text-red-700">Pflicht</Badge>
                           )}
+                          {!nameInDerMail(f) && (
+                            <Badge
+                              variant="outline"
+                              className="text-xs text-gray-500"
+                              title="In der Mail der Einkaufsanfrage steht nur der Wert, ohne die Bezeichnung davor."
+                              data-testid={`field-mail-label-badge-${f.id}`}
+                            >
+                              Mail ohne Bezeichnung
+                            </Badge>
+                          )}
                           {f.condition && f.condition.field_key && (() => {
                             const parent = selected.fields.find((p) => p.key === f.condition.field_key);
                             const labelFor = (val) => {
@@ -976,6 +995,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
                             calc_mapping: o.calc_mapping || null,
                           })),
                           default_value: item.default_value,
+                          ...feldTexte(item),
                         });
                       }}
                       data-testid={`library-edit-${item.id}`}
@@ -1142,7 +1162,7 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
 // --------------------------------------------------------------
 // Shared Field Editor
 // --------------------------------------------------------------
-const FieldEditor = ({ draft, setDraft, needsOptions, addOption, updateOption, updateOptionTranslation, removeOption, hideRequired, calcMappingOptions = {}, conditionParents = null }) => {
+export const FieldEditor = ({ draft, setDraft, needsOptions, addOption, updateOption, updateOptionTranslation, removeOption, hideRequired, calcMappingOptions = {}, conditionParents = null }) => {
   const supportsAlt = draft.type === 'text' || draft.type === 'number' || draft.type === 'select';
   const supportsCondition = Array.isArray(conditionParents) && conditionParents.length > 0;
   const conditionEnabled = !!draft.condition;
@@ -1270,6 +1290,94 @@ const FieldEditor = ({ draft, setDraft, needsOptions, addOption, updateOption, u
         </div>
       )}
     </div>
+
+    {/* Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert? Ein
+        Ja/Nein-Feld zeigt ihn immer - „Ja“ allein sagt nichts. */}
+    {draft.type !== 'toggle' && (
+      <div
+        className="border-t border-gray-100 pt-3 flex items-start justify-between gap-4"
+        data-testid="field-mail-label-block"
+      >
+        <div>
+          <Label>Bezeichnung in der Mail zeigen</Label>
+          <p className="text-[11px] text-gray-500">
+            {draft.show_label_in_mail !== false
+              ? `In der Mail der Einkaufsanfrage steht „${draft.label || 'Bezeichnung'}: Wert“.`
+              : 'In der Mail der Einkaufsanfrage steht nur der Wert.'}
+            {' '}Auf den PDFs steht die Bezeichnung immer.
+          </p>
+        </div>
+        <Switch
+          checked={draft.show_label_in_mail !== false}
+          onCheckedChange={(v) => setDraft((d) => ({ ...d, show_label_in_mail: v }))}
+          className="data-[state=checked]:bg-[#86154B] shrink-0"
+          data-testid="field-mail-label-toggle"
+        />
+      </div>
+    )}
+
+    {/* Feldname in den Sprachen der Mails und Belege. Leer gilt der deutsche. */}
+    <div className="border-t border-gray-100 pt-3" data-testid="field-translations">
+      <Label>Bezeichnung in anderen Sprachen</Label>
+      <p className="text-[11px] text-gray-500 mb-2">
+        Für Mails und Belege in dieser Sprache. Ohne Eintrag steht die deutsche Bezeichnung da.
+      </p>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        {SPRACHEN.map(({ code, kurz, name }) => (
+          <div key={code}>
+            <Label className="text-[10px] uppercase text-gray-500">{kurz} – {name}</Label>
+            <Input
+              value={(draft.translations && draft.translations[code]) || ''}
+              onChange={(e) => setDraft((d) => ({
+                ...d,
+                translations: { ...(d.translations || {}), [code]: e.target.value },
+              }))}
+              placeholder={draft.label || 'Bezeichnung'}
+              className="text-sm"
+              data-testid={`field-label-${code}`}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+
+    {/* Einheit: nur am Zahlenfeld, steht hinter dem Wert („500 Stück“). */}
+    {draft.type === 'number' && (
+      <div className="border-t border-gray-100 pt-3" data-testid="field-unit-block">
+        <Label>Einheit</Label>
+        <p className="text-[11px] text-gray-500 mb-2">
+          Steht hinter der Zahl, zum Beispiel „500 Stück“. Ohne Übersetzung gilt die deutsche Einheit.
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+          <div>
+            <Label className="text-[10px] uppercase text-gray-500">DE – Deutsch</Label>
+            <Input
+              value={draft.unit || ''}
+              onChange={(e) => setDraft((d) => ({ ...d, unit: e.target.value }))}
+              placeholder="Stück"
+              className="text-sm"
+              data-testid="field-unit-de"
+            />
+          </div>
+          {SPRACHEN.map(({ code, kurz, name }) => (
+            <div key={code}>
+              <Label className="text-[10px] uppercase text-gray-500">{kurz} – {name}</Label>
+              <Input
+                value={(draft.unit_translations && draft.unit_translations[code]) || ''}
+                onChange={(e) => setDraft((d) => ({
+                  ...d,
+                  unit_translations: { ...(d.unit_translations || {}), [code]: e.target.value },
+                }))}
+                placeholder={draft.unit || 'Einheit'}
+                disabled={!(draft.unit || '').trim()}
+                className="text-sm"
+                data-testid={`field-unit-${code}`}
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    )}
 
     {needsOptions && (
       <div className="border-t border-gray-100 pt-3">

@@ -76,3 +76,20 @@ describe('DynamicFormRenderer – Bezugsblock der Radix-Hilfsfelder', () => {
     hilfsfelder.forEach((feld) => expect(wurzel.contains(feld)).toBe(true));
   });
 });
+
+describe('DynamicFormRenderer – Einheit am Zahlenfeld', () => {
+  const mitEinheit = {
+    fields: [
+      { id: 'f1', key: 'karton', label: 'Karton', type: 'number', order: 1, unit: 'Stück' },
+      { id: 'f2', key: 'hinweis', label: 'Hinweis', type: 'text', order: 2, unit: 'Stück' },
+      { id: 'f3', key: 'lagen', label: 'Lagen', type: 'number', order: 3 },
+    ],
+  };
+
+  it('zeigt die Einheit hinter dem Feldnamen, nur am Zahlenfeld mit Einheit', () => {
+    render(<DynamicFormRenderer template={mitEinheit} values={{}} onChange={() => {}} />);
+    expect(screen.getByTestId('dyn-field-karton-unit').textContent).toBe('(Stück)');
+    expect(screen.queryByTestId('dyn-field-hinweis-unit')).toBeNull();
+    expect(screen.queryByTestId('dyn-field-lagen-unit')).toBeNull();
+  });
+});

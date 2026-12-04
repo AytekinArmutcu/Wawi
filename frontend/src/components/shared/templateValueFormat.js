@@ -54,6 +54,16 @@ export const evaluateCondition = (field, values) => {
 };
 
 /**
+ * Die Einheit eines Zahlenfelds („Stück“), sonst ''. Nur Zahlenfelder haben
+ * eine; gepflegt wird sie im Template-Editor. Die App zeigt die deutsche,
+ * Mail und PDF die der Belegsprache (`template_renderer.field_unit`).
+ */
+export function feldEinheit(field) {
+  if (field?.type !== 'number' || typeof field.unit !== 'string') return '';
+  return field.unit.trim();
+}
+
+/**
  * Einen Template-Wert als Klartext formatieren.
  *
  * Deckt dieselben Fälle ab wie der Backend-Renderer: Alternativen,
@@ -99,5 +109,6 @@ export function formatTemplateValueText(field, val, { showAlternatives = true } 
     }
   }
 
-  return String(val);
+  const einheit = feldEinheit(field);
+  return einheit ? `${val} ${einheit}` : String(val);
 }

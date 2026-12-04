@@ -4,7 +4,7 @@ Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
 Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
 plain text mails
 """
-from utils.format import masse_text
+from utils.format import MASS_WOERTER, mass_fehlt, masse_text
 from utils.mail_guard import clean_text_block, nur_domain
 import logging
 import os
@@ -16,6 +16,7 @@ from typing import Optional, List
 from datetime import datetime
 
 from services import template_renderer
+from services.pdf_service import EXTRA_DIM_FIELDS, extra_dim_label
 from utils.attachments import attachment_label, filter_attachments_by_file_ids
 from utils.rpt import TRENNER as RPT_TRENNER, rpt_teile
 
@@ -778,13 +779,6 @@ class EmailService:
         "alternativ": {"de": "alternativ", "en": "alternatively", "tr": "alternatif"},
         "motiv": {"de": "Motiv", "en": "Motif", "tr": "Motif"},
         "farben": {"de": "Farben", "en": "colors", "tr": "renk"},
-        # Zusatzmaß-Codes (branchenüblich kurz)
-        "bottom_fold": {"de": "BF", "en": "BF", "tr": "AK"},
-        "bottom_width": {"de": "BU", "en": "BG", "tr": "TG"},
-        "header_size": {"de": "H", "en": "H", "tr": "B"},
-        "side_pocket": {"de": "ST", "en": "SG", "tr": "YK"},
-        "folds": {"de": "F", "en": "F", "tr": "K"},
-        "flap": {"de": "K", "en": "FL", "tr": "KP"},
     }
 
     def _tr_word(self, key: str, language: str = "de") -> str:
@@ -816,31 +810,74 @@ class EmailService:
         except (ValueError, TypeError):
             return _e(v)
 
-    def _format_extra_dims(self, item: dict, language: str = "de") -> str:
-        """Build `BF 30 + BU 50 + H 20` (translated codes)."""
-        parts = []
-        for key in ("bottom_fold", "bottom_width", "header_size", "side_pocket", "folds", "flap"):
-            v = item.get(key)
-            if v not in (None, "", 0):
-                parts.append(f"{self._tr_word(key, language)} {self._fmt_dim(v)}")
-        return " + ".join(parts)
+    def _weitere_masse(self, item: dict) -> list:
+        """``[(feld, zahl)]`` der gesetzten weiteren Masse einer Position, in
+        der Reihenfolge des Formulars und der PDFs (`EXTRA_DIM_FIELDS`):
+        Breite unten, Bodenfalte, Header, Seitentasche, Falten, Klappe."""
+        return [(feld, self._fmt_dim(item.get(feld))) for feld, _labels in EXTRA_DIM_FIELDS
+                if item.get(feld) not in (None, "", 0)]
 
     def _format_dimensions_full(self, item: dict, language: str = "de") -> str:
-        """`100 x 200 + BF 30 + BU 50 mm`, ohne Laenge `Breite 400 + BF 30 mm`.
+        """Die Masszeile der Einkaufsanfrage-Mail: nur Zahlen, jedes Mass mit
+        eigenem „mm“ (seit 2026-12-04, vom Nutzer so festgelegt).
+
+        * ohne weiteres Mass wie bisher: ``200 x 300 mm``, ``Breite 400 mm``
+        * mit weiteren Massen: ``200 x 300 mm + 35 mm + 42 mm``
+        * ohne Laenge (Rollenware) mit weiteren Massen: ``400 mm + 30 mm``
+
+        Was die Zahlen bedeuten, sagt `_masse_legende` in der Zeile darunter.
+        Bis dahin stand ``200 x 300 + BF 30 + K 42 mm`` da - mit Kuerzeln, die
+        nirgends erklaert waren und je Sprache anders hiessen („K“ war deutsch
+        die Klappe, tuerkisch die Falten).
 
         Breite und Laenge ueber `utils/format.masse_text` (dieselbe Regel wie
         PDF und Oberflaeche, kein Strich als Ersatz, seit 2026-11-26), die
         Zahlen aber ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
         `_fmt_dim` escaped Text, der keine Zahl ist, selbst."""
-        dims = masse_text(item.get('width'), item.get('length'), language,
-                          zahl=self._fmt_dim, einheit="")
-        if not dims:
+        breite, laenge = item.get('width'), item.get('length')
+        weitere = self._weitere_masse(item)
+        if not weitere:
+            return masse_text(breite, laenge, language, zahl=self._fmt_dim)
+        hat_breite, hat_laenge = not mass_fehlt(breite), not mass_fehlt(laenge)
+        if hat_breite and hat_laenge:
+            haupt = masse_text(breite, laenge, language, zahl=self._fmt_dim)
+        elif hat_breite or hat_laenge:
+            # Das Wort „Breite“ wandert in die Legende.
+            haupt = f"{self._fmt_dim(breite if hat_breite else laenge)} mm"
+        else:
             return ""
-        extras = self._format_extra_dims(item, language)
-        if extras:
-            dims += " + " + extras
-        dims += " mm"
-        return dims
+        return haupt + "".join(f" + {zahl} mm" for _feld, zahl in weitere)
+
+    def _masse_legende(self, item: dict, language: str = "de") -> str:
+        """Was die Zahlen der Masszeile der Reihe nach bedeuten, in der
+        Sprache der Mail: ``Breite x Länge + Falten + Klappe``.
+
+        * **Genau ein** weiteres Mass neben Breite und Laenge: keine Legende
+          (``200 x 300 mm + 42 mm`` - beim Produkt meist eindeutig, so vom
+          Nutzer entschieden).
+        * Ab zwei weiteren Massen: immer.
+        * Ohne Laenge oder ohne Breite (Rollenware) schon ab einem weiteren
+          Mass: ``Breite + Bodenfalte`` - die Masszeile nennt das Wort dann
+          nicht mehr selbst.
+        """
+        weitere = self._weitere_masse(item)
+        hat_breite = not mass_fehlt(item.get('width'))
+        hat_laenge = not mass_fehlt(item.get('length'))
+        if not weitere or not (hat_breite or hat_laenge):
+            return ""
+        wort_breite, wort_laenge = MASS_WOERTER.get(language) or MASS_WOERTER["de"]
+        if hat_breite and hat_laenge:
+            if len(weitere) < 2:
+                return ""
+            haupt = f"{wort_breite} x {wort_laenge}"
+        else:
+            haupt = wort_breite if hat_breite else wort_laenge
+        return " + ".join([haupt] + [_e(extra_dim_label(feld, language)) for feld, _zahl in weitere])
+
+    @staticmethod
+    def _legende_html(legende: str) -> str:
+        """Die Legende der Masszeile, klein und grau, oder nichts."""
+        return f'<div style="color:#888;font-size:0.85em;">{legende}</div>' if legende else ""
 
     def _format_material_chunk(self, src: dict, language: str, product_settings: dict) -> str:
         """`LDPE 50 µ, glossy + PET 12 µ` – Material, Staerke, Optik und Verbund.
@@ -977,49 +1014,63 @@ class EmailService:
         return "", je
 
     def _gruppen_spezifikation(self, positionen: list, language: str, product_settings: dict):
-        """Material, Druck und Template-Werte einer Gruppe, je
-        ``(gemeinsam, je_position)``, dazu die beschrifteten Template-Werte
-        (``common``, ``per_pos_diff`` aus `template_renderer.split_group_specs`).
+        """Material und Druck einer Gruppe, je ``(gemeinsam, je_position)``,
+        dazu die Template-Felder: ``gemeinsam`` sind die fertigen Zeilen
+        („Karton: 500 Stück“), die fuer alle Positionen gelten und einmal oben
+        stehen, ``je_position`` die abweichenden je Position.
 
-        Unterscheiden sich die Template-Werte (auch nur in einer Alternative),
-        steht die kompakte Zeile je Position vollstaendig da und die
-        beschriftete Aufteilung entfaellt - sie kennt keine Alternativen
-        (``show_alternatives=False``) und nannte sonst dieselben Werte doppelt.
+        Aufgeteilt wird **je Feld** (`template_renderer.split_group_specs`
+        ueber `_template_zeilen`): weicht nur die Stanzung ab, steht nur sie bei
+        der Position. Bis 2026-12-04 stand bei der kleinsten Abweichung die
+        ganze Wertezeile ohne Feldnamen je Position, bei Gleichheit dieselben
+        Werte zweimal - einmal ohne und einmal mit Namen.
         """
         ps = product_settings or {}
         material = self._gruppen_zeile(
             positionen, lambda p: self._format_material_line(p, language, ps))
         druck = self._gruppen_zeile(
             positionen, lambda p: self._format_print_line(p, language, ps))
-        werte = self._gruppen_zeile(
-            positionen, lambda p: self._format_template_values_compact(p, language))
-        if any(werte[1]):
-            common, per_pos_diff = {}, [{} for _ in positionen]
-        else:
-            common, per_pos_diff = template_renderer.split_group_specs(
-                positionen, self._templates_map, language, show_alternatives=False)
-        return material, druck, werte, common, per_pos_diff
+        # Je Feld-Schluessel die fertige Zeile: ein Feld ohne Namen in der Mail
+        # liesse sich ueber den (leeren) Namen nicht zuordnen.
+        common, per_pos_diff = template_renderer.split_group_specs(
+            positionen, self._templates_map, language,
+            zeilen=lambda p: self._template_zeilen(p, language))
+        return material, druck, list(common.values()), [list(e.values()) for e in per_pos_diff]
 
     def _format_print_line(self, item: dict, language: str, product_settings: dict) -> str:
         primary = self._format_print_chunk(item, language, product_settings)
         alts = [self._format_print_chunk(a, language, product_settings) for a in (item.get("print_alternatives") or [])]
         return self._with_alternatives_html(primary, alts, language)
 
-    def _format_template_values_compact(self, item: dict, language: str) -> str:
-        """Joins template values WITHOUT labels:
-        `Luftloch 5 mm / Stern 3 mm`  (Multi-Instanzen mit ' / ' getrennt;
-        bedingte Sub-Felder mit Leerzeichen an Hauptwert angehängt).
-        Primary + Alternativen mit <b>alternativ</b> verbunden.
-        """
-        try:
-            return template_renderer.build_template_values_compact(
+    def _template_zeilen(self, item: dict, language: str) -> list:
+        """``(Feld-Schluessel, fertige Zeile)`` je Template-Feld einer
+        Position, in der Sprache der Mail
+        (`template_renderer.build_template_lines_keyed`). Die Zeile ist
+        „Feldname: Wert“ oder, wenn das Feld seinen Namen in der Mail nicht
+        zeigt (je Feld im Template-Editor), nur der Wert."""
+        return [
+            (key, self._feldzeile(name, wert))
+            for key, name, wert in template_renderer.build_template_lines_keyed(
                 item, self._templates_map, language,
                 alternative_word=self._tr_word("alternativ", language),
                 decorations=item.get("decorations"),
             )
-        except AttributeError:
-            # Fallback wenn renderer-Funktion (noch) nicht existiert
-            return ""
+        ]
+
+    @staticmethod
+    def _feldzeile(name: str, wert: str) -> str:
+        """„Feldname: Wert“ - beide Teile sind schon HTML-sicher."""
+        return f"{name}: {wert}" if name else wert
+
+    def _template_zeilen_html(self, item: dict, language: str) -> str:
+        """Die Template-Felder einer Position fuer die Einkaufsanfrage-Mail:
+        je Feld eine eigene Zeile **mit Feldnamen** („Karton: 500 Stück“).
+
+        Bis 2026-12-04 standen alle Werte ohne Namen in einer Zeile
+        („Luftloch 5 / 500 / Ja“) - eine Zahl, ein Schalter oder ein Datum
+        sagte dem Lieferanten so nichts.
+        """
+        return "".join(f"<div>{zeile}</div>" for _key, zeile in self._template_zeilen(item, language))
     
     def text_to_html_email(self, text: str, language: str = "de") -> str:
         """Convert plain text to HTML email format, preserving line breaks and basic formatting"""
@@ -1145,7 +1196,7 @@ class EmailService:
                 # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
                 ((shared_material, eigenes_material), (shared_print, eigener_druck),
-                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                 gemeinsame_felder, eigene_felder) = \
                     self._gruppen_spezifikation(items_only, language, product_settings)
                 # Positionsnotiz und Druckdaten-Namen genauso.
                 shared_notes, eigene_notizen = self._gruppen_zeile(
@@ -1153,7 +1204,11 @@ class EmailService:
                 shared_attachments, eigene_anhaenge = self._gruppen_zeile(
                     items_only, lambda p: self._anhaenge_html(p, visible_file_ids, t))
 
-                common_html = "".join(f'<div><b>{lbl}:</b> {val}</div>' for lbl, val in common.items())
+                common_html = "".join(f'<div>{zeile}</div>' for zeile in gemeinsame_felder)
+                # Die Legende der Masse einmal ueber der Liste, wenn sie fuer
+                # alle Groessen gilt, sonst klein unter jeder Groesse.
+                gemeinsame_legende, eigene_legenden = self._gruppen_zeile(
+                    items_only, lambda p: self._masse_legende(p, language))
 
                 # Build grouped position HTML - common specs on top
                 position_html = f"""
@@ -1162,18 +1217,16 @@ class EmailService:
                 {f'<div style="margin: 3px 0;">{product_line}</div>' if product_line else ''}
                 {f'<div>{shared_material}</div>' if shared_material else ''}
                 {f'<div>{shared_print}</div>' if shared_print else ''}
-                {f'<div>{shared_template}</div>' if shared_template else ''}
                 {common_html}
-                <div style="margin-top: 8px;">"""
+                <div style="margin-top: 8px;">{self._legende_html(gemeinsame_legende)}"""
 
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Dimensions
                     # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
                     g_dims = self._format_dimensions_full(g_pos, language) or "-"
 
-                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
-                                              eigene_werte[di]) if z]
-                    diff_parts += [val for lbl, val in per_pos_diff[di].items()]
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di]) if z]
+                    diff_parts += eigene_felder[di]
                     
                     # Staffed prices
                     g_staffed = self._format_staffed_prices(g_pos, language)
@@ -1190,6 +1243,7 @@ class EmailService:
                     if g_rpt:
                         dim_line += f" <span style='color: #888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    dim_line += self._legende_html(eigene_legenden[di])
                     if eigene_notizen[di]:
                         dim_line += f"<div style='margin: 0 0 2px 0; color: #666;'>{eigene_notizen[di]}</div>"
                     if eigene_anhaenge[di]:
@@ -1256,7 +1310,7 @@ class EmailService:
             # Material- / Druck-Zeile (inkl. Alternativen) und kompakte Template-Werte
             material_line = self._format_material_line(pos, language, product_settings or {})
             print_line = self._format_print_line(pos, language, product_settings or {})
-            template_compact = self._format_template_values_compact(pos, language)
+            template_zeilen = self._template_zeilen_html(pos, language)
 
             # Notes (italic)
             notes_line = self._notiz_html(pos)
@@ -1277,9 +1331,10 @@ class EmailService:
                 {f'<div style="color: #888; font-size: 0.9em;">{rpt_line}</div>' if rpt_line else ''}
                 <div style="margin: 3px 0;">{product_line}</div>
                 {f'<div>{dimensions_line}</div>' if dimensions_line else ''}
+                {self._legende_html(self._masse_legende(pos, language))}
                 {f'<div>{material_line}</div>' if material_line else ''}
                 {f'<div>{print_line}</div>' if print_line else ''}
-                {f'<div>{template_compact}</div>' if template_compact else ''}
+                {template_zeilen}
                 {f'<div style="margin-top: 5px; font-weight: 500;">{staffed_line}</div>' if staffed_line else ''}
                 {f'<div style="margin-top: 3px; color: #666;">{notes_line}</div>' if notes_line else ''}
                 {f'<div style="color: #666;">{attachments_line}</div>' if attachments_line else ''}
@@ -1348,37 +1403,41 @@ class EmailService:
                 # Positionen gelten; sonst je Position (`_gruppen_spezifikation`).
                 items_only = [g_pos for _, g_pos in group_items]
                 ((shared_material, eigenes_material), (shared_print, eigener_druck),
-                 (shared_template, eigene_werte), common, per_pos_diff) = \
+                 gemeinsame_felder, eigene_felder) = \
                     self._gruppen_spezifikation(items_only, language, product_settings)
 
+                gemeinsame_legende, eigene_legenden = self._gruppen_zeile(
+                    items_only, lambda p: self._masse_legende(p, language))
+
                 # Build dimension lines with per-position differing specs
-                dim_lines = ""
+                dim_lines = self._legende_html(gemeinsame_legende)
                 for di, (g_idx, g_pos) in enumerate(group_items):
                     # Ohne jedes Mass ein Strich als Platzhalter der Zeile.
                     g_dims = self._format_dimensions_full(g_pos, language) or "-"
-                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di],
-                                              eigene_werte[di]) if z]
-                    diff_parts += [val for _lbl, val in per_pos_diff[di].items()]
+                    diff_parts = [z for z in (eigenes_material[di], eigener_druck[di]) if z]
+                    diff_parts += eigene_felder[di]
                     g_stf = self._format_staffed_prices(g_pos, language)
                     g_rpt = self._build_rpt_line(g_pos, rpt_selections, item_id=g_pos.get('id', str(g_idx)), filter_supplier_id=filter_supplier_id)
                     dim_line = f"<div style='margin:2px 0;'><strong>{di + 1}.</strong> "
                     dim_line += f"{eigenes_produkt[di]} {g_dims}" if eigenes_produkt[di] else g_dims
                     if diff_parts:
-                        dim_line += f" - {' / '.join(diff_parts)}"
+                        # Wie in der Mail selbst mit „|“ - in den Werten steht
+                        # „/“ schon zwischen mehreren Eintraegen eines Felds.
+                        dim_line += f" - {' | '.join(diff_parts)}"
                     if g_stf:
                         dim_line += f" - {g_stf}"
                     if g_rpt:
                         dim_line += f" <span style='color:#888;'>({g_rpt})</span>"
                     dim_line += "</div>"
+                    dim_line += self._legende_html(eigene_legenden[di])
                     dim_lines += dim_line
 
-                common_html = "".join(f'<div>{val}</div>' for _lbl, val in common.items())
+                common_html = "".join(f'<div>{zeile}</div>' for zeile in gemeinsame_felder)
                 positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 {f'<div style="margin:2px 0;">{product_line}</div>' if product_line else ''}
 {f'<div>{shared_material}</div>' if shared_material else ''}
 {f'<div>{shared_print}</div>' if shared_print else ''}
-{f'<div>{shared_template}</div>' if shared_template else ''}
 {common_html}
 <div style="margin-top:4px;">{dim_lines}</div>
 </div>"""
@@ -1418,16 +1477,17 @@ class EmailService:
             dims = self._format_dimensions_full(pos, language)
             material_line = self._format_material_line(pos, language, product_settings or {})
             print_line = self._format_print_line(pos, language, product_settings or {})
-            template_compact = self._format_template_values_compact(pos, language)
+            template_zeilen = self._template_zeilen_html(pos, language)
             stf = self._format_staffed_prices(pos, language)
             positions_html += f"""<div style="margin-bottom:12px;padding:6px 8px;border-left: 3px solid #86154B;">
 <div style="color:#666;margin-bottom:2px;">Position {position_counter}</div>
 {f'<div style="color:#888;font-size:0.9em;">{rpt_line}</div>' if rpt_line else ''}
 <div style="margin:2px 0;">{product_line}</div>
 {f'<div>{dims}</div>' if dims else ''}
+{self._legende_html(self._masse_legende(pos, language))}
 {f'<div>{material_line}</div>' if material_line else ''}
 {f'<div>{print_line}</div>' if print_line else ''}
-{f'<div>{template_compact}</div>' if template_compact else ''}
+{template_zeilen}
 {f'<div style="margin-top:4px;font-weight:500;">{stf}</div>' if stf else ''}
 </div>"""
         return positions_html

@@ -187,10 +187,10 @@ def test_email_preview_uses_translated_option_label(auth, inquiry_with_translate
     assert positions, f"positions_html empty for lang {language}"
     # Expect translated value present
     assert expected in positions, f"expected '{expected}' in positions_html for lang={language}; got: {positions[:600]}"
-    # Frueher stand hier `assert "Inlay" in positions`. Die Positionen der Mail
-    # zeigen Vorlagenwerte bewusst kompakt, ohne Feldbezeichnung
-    # (template_renderer.build_template_values_compact). Geprueft wird deshalb
-    # die Uebersetzung selbst: kein Rohwert, und ausser auf Deutsch kein
+    # Seit 2026-12-04 steht der Feldname davor (template_renderer.
+    # build_template_lines); ohne gepflegte Uebersetzung der deutsche.
+    assert f"Inlay: {expected}" in positions, positions[:600]
+    # Die Uebersetzung selbst: kein Rohwert, und ausser auf Deutsch kein
     # deutsches Label.
     assert "foil" not in positions, f"Rohwert statt Label fuer lang={language}"
     if language != "de":

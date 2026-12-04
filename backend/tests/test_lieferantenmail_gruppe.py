@@ -120,10 +120,24 @@ def test_druck_alternative_nur_an_einer_position(erzeuger):
 def test_verschiedene_template_werte_je_position_samt_alternative(erzeuger):
     html = erzeuger([_pos(1), _pos(2, template_values={
         "stanzung": "keine", "henkel": {"primary": "ja", "alternatives": ["nein"]}})])
-    assert "Luftloch / mit Henkel" in _zeile(html, "100 x 200 mm")
-    assert "keine / mit Henkel <b>alternativ</b> ohne Henkel" in _zeile(html, "200 x 200 mm")
+    # Seit 2026-12-04 mit Feldnamen, je Feld getrennt mit „|“.
+    assert "Stanzung: Luftloch | Henkel: mit Henkel" in _zeile(html, "100 x 200 mm")
+    assert ("Stanzung: keine | Henkel: mit Henkel <b>alternativ</b> ohne Henkel"
+            in _zeile(html, "200 x 200 mm"))
     # Keine gemeinsame Zeile, die nur fuer die erste stimmt.
     assert html.count("Luftloch") == 1
+
+
+@ERZEUGER
+def test_nur_das_abweichende_feld_steht_je_position(erzeuger):
+    """Aufgeteilt wird je Feld: der gleiche Henkel steht einmal oben, nur die
+    abweichende Stanzung bei ihrer Position."""
+    html = erzeuger([_pos(1), _pos(2, template_values={"stanzung": "keine", "henkel": "ja"})])
+    assert html.count("Henkel: mit Henkel") == 1
+    assert html.index("Henkel: mit Henkel") < html.index("100 x 200 mm")
+    assert "Stanzung: Luftloch" in _zeile(html, "100 x 200 mm")
+    assert "Stanzung: keine" in _zeile(html, "200 x 200 mm")
+    assert "Henkel" not in _zeile(html, "100 x 200 mm")
 
 
 @ERZEUGER
@@ -160,12 +174,13 @@ def test_gleiche_notiz_und_druckdaten_einmal():
 @ERZEUGER
 def test_alles_gleich_nichts_je_position(erzeuger):
     """Gegenprobe: gilt alles fuer alle, stehen Groesse und Staffel allein in
-    der Zeile - wie vorher (byte-gleich geprueft gegen `a7fd9836`)."""
+    der Zeile. Die Template-Felder stehen seit 2026-12-04 je in einer eigenen
+    Zeile mit Feldnamen oben (vorher „Luftloch / mit Henkel“)."""
     html = erzeuger([_pos(1), _pos(2)])
     for groesse in ("100 x 200 mm", "200 x 200 mm"):
         zeile = _zeile(html, groesse)
         for teil in ("LDPE", "einseitig", "Luftloch", "1234567", "Flachbeutel"):
             assert teil not in zeile, (groesse, teil)
-    for teil in ("LDPE 50 µ", "einseitig / 2 Farben", "Luftloch / mit Henkel",
-                 "<strong>Flachbeutel</strong> (1234567)"):
+    for teil in ("LDPE 50 µ", "einseitig / 2 Farben", "<div>Stanzung: Luftloch</div>",
+                 "<div>Henkel: mit Henkel</div>", "<strong>Flachbeutel</strong> (1234567)"):
         assert html.count(teil) == 1, teil

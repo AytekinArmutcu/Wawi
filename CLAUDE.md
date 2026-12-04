@@ -190,6 +190,42 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
 - Feldtypen: `text`, `number`, `textarea`, `select`, `multiselect`, `toggle`, `date`
 - Optionen tragen Übersetzungen (`translations: {en, tr}`); interner Key wird
   serverseitig per `slugify(label)` erzeugt.
+- **Feldname und Einheit** (seit 2026-12-04). Auch das Feld trägt
+  `translations: {en, tr}`, hier für seinen **Namen**; ein Zahlenfeld dazu
+  `unit` („Stück“) und `unit_translations`. Gepflegt im Template-Editor und in
+  der Feld-Bibliothek (`settings/feldTexte.js` baut Entwurf und Payload für
+  jeden Weg: anlegen, ändern, duplizieren, aus der Bibliothek übernehmen).
+  - Gelesen wird nur über `template_renderer.field_label` und `field_unit`:
+    in der Sprache des Belegs, ohne Eintrag deutsch. Vorher stand der Feldname
+    in jeder Sprache deutsch da.
+  - Die Einheit hängt am Wert („500 Stück“, auch an jeder Alternative), in
+    Mail, PDF und in der App (`templateValueFormat.feldEinheit`; die App zeigt
+    die deutsche). Nur am Zahlenfeld: der Server leert sie bei jedem anderen
+    Typ (`product_templates._einheit_nur_an_zahlen`).
+  - **Die Mail der Einkaufsanfrage zeigt je Feld eine Zeile mit Namen**
+    (`template_renderer.build_template_lines`): „Karton: 500 Stück“. Bis
+    2026-12-04 standen alle Werte ohne Namen in einer Zeile („Luftloch 5 / 500
+    / Ja“); eine Zahl, ein Schalter oder ein Datum sagte dem Lieferanten
+    nichts. Unterfelder stehen in der Zeile des Elternfelds („Stanzung:
+    Luftloch, Durchmesser 5 mm“), mehrere Einträge mit „ / “, Alternativen
+    mit „alternativ“. In einer Gruppe „Weitere Maße“ steht ein Feld einmal
+    oben, wenn es für alle gilt, sonst bei seiner Position
+    (`split_group_specs` je Feld). Vorschau und Mail nutzen dieselben Zeilen.
+  - **Der Name ist je Feld abschaltbar** (`show_label_in_mail`, Vorgabe an;
+    im Editor „Bezeichnung in der Mail zeigen“). Abgeschaltet bleibt die
+    Zeile, nur der Name davor fällt weg („Euroloch“ statt „Stanzung:
+    Euroloch“); ein Unterfeld entscheidet für sich („Luftloch, 5 mm“).
+    Entschieden wird nur in `template_renderer.name_in_der_mail`. Ein
+    **Ja/Nein-Feld zeigt den Namen immer** („Ja“ allein sagt nichts): der
+    Editor bietet den Schalter dort nicht an, der Server setzt ihn zurück.
+    **Gilt nur für die Mail der Einkaufsanfrage**, die PDFs zeigen den Namen
+    immer. Gruppen ordnen deshalb über den Feld-Schlüssel zu
+    (`build_template_lines_keyed`), nicht über den Namen: zwei Felder ohne
+    Namen fielen sonst zusammen.
+  - **Ein ausgeschalteter Schalter fällt in der Mail weg**, außer an ihm hängt
+    ein sichtbares Unterfeld. Nie angefasst stand er schon immer nicht da,
+    „Nein“ kam nur nach An- und Ausschalten. Die PDFs zeigen „Nein“ weiter.
+  - `tests/test_template_feldnamen.py`.
 - **Versionierung**: Jede Feldänderung erhöht `version` + Snapshot in
   `product_template_versions`. Belege speichern `template_id` + `template_version`.
 - **Alternativen** (`allow_alternatives`): Wert wird als `{primary, alternatives: []}`
@@ -7302,6 +7338,21 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
+- **Die Maßzeile der Einkaufsanfrage-Mail trägt nur Zahlen** (seit
+  2026-12-04, vom Nutzer so festgelegt), jedes Maß mit eigenem „mm“:
+  „200 x 300 mm + 35 mm + 42 mm“ (`email_service._format_dimensions_full`).
+  Was die Zahlen bedeuten, steht klein darunter (`_masse_legende`):
+  „Breite x Länge + Falten + Klappe“, in der Sprache der Mail, mit den
+  Wörtern und der Reihenfolge der PDFs (`pdf_service.EXTRA_DIM_FIELDS`).
+  - **Genau ein** weiteres Maß neben Breite und Länge: keine Legende.
+  - Ohne Länge (Rollenware) „400 mm + 30 mm“ mit „Breite + Bodenfalte“,
+    schon ab einem weiteren Maß; ohne weiteres Maß wie bisher „Breite 400 mm“.
+  - Gruppe „Weitere Maße“: die Legende einmal über der Liste, wenn sie für
+    alle Größen gilt, sonst unter jeder Größe.
+  - Vorher standen Kürzel da („200 x 300 + BF 30 + K 42 mm“), nirgends
+    erklärt und je Sprache anders („K“ war deutsch die Klappe, türkisch die
+    Falten). **Keine Kürzel wieder einführen.** Die PDFs schreiben weiter
+    „Bodenfalte: 80 mm“. `tests/test_mail_masszeile.py`.
 - **Breite und Länge über `utils/format.masse_text` ↔ `shared/masse.js`**
   (seit 2026-11-26): „400 x 300 mm“, ohne Länge (Meterware) „Breite 400 mm“,
   ohne Breite „Länge 300 mm“ — **kein Strich als Ersatz** („400 x - mm“).

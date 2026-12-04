@@ -69,6 +69,51 @@ def _escape(text) -> str:
     )
 
 
+def _uebersetzt(texte, language: str) -> str:
+    """Der Eintrag einer Uebersetzungstabelle fuer ``language``; Deutsch und
+    alles ohne Eintrag ergeben ``""`` - dann gilt der deutsche Text."""
+    if language == "de" or not isinstance(texte, dict):
+        return ""
+    text = texte.get(language)
+    return text.strip() if isinstance(text, str) else ""
+
+
+def field_label(field: Optional[dict], language: str) -> str:
+    """Der Feldname in der Sprache des Belegs (roh, nicht escaped).
+
+    Uebersetzt ueber ``field["translations"]`` (EN/TR, gepflegt im
+    Template-Editor); fehlt die Sprache, gilt der deutsche Name, zuletzt der
+    Schluessel. Die einzige Stelle, die einen Feldnamen fuer Mail und PDF
+    bildet - bis 2026-12-04 stand er ueberall deutsch da.
+    """
+    if not field:
+        return ""
+    return _uebersetzt(field.get("translations"), language) or field.get("label") or field.get("key") or ""
+
+
+def field_unit(field: Optional[dict], language: str) -> str:
+    """Die Einheit eines Zahlenfelds in der Sprache des Belegs ("Stück",
+    "pcs"), sonst ``""`` (roh, nicht escaped). Nur Zahlenfelder haben eine."""
+    if not field or field.get("type") != "number":
+        return ""
+    einheit = field.get("unit")
+    if not isinstance(einheit, str) or not einheit.strip():
+        return ""
+    return _uebersetzt(field.get("unit_translations"), language) or einheit.strip()
+
+
+def name_in_der_mail(field: Optional[dict]) -> bool:
+    """Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert?
+
+    Je Feld im Template-Editor waehlbar (``show_label_in_mail``, Vorgabe an).
+    Ein Schalter-Feld zeigt ihn immer: "Ja" allein sagt dem Lieferanten
+    nichts. Gilt nur fuer die Mail - auf den PDFs steht der Name immer.
+    """
+    if not field or field.get("type") == "toggle":
+        return True
+    return field.get("show_label_in_mail") is not False
+
+
 def resolve_template_schema(templates_map: dict, template_id, template_version) -> Optional[dict]:
     """Find the template schema for an item.
 
@@ -225,6 +270,9 @@ def format_template_value(field: Optional[dict], value, language: str, show_alte
         return _escape(str(value))
 
     # text / number / fallback
+    einheit = field_unit(field, language)
+    if einheit:
+        return f"{_escape(str(value))} {_escape(einheit)}"
     return _escape(str(value))
 
 
@@ -300,7 +348,8 @@ def build_template_specs(
                                                       alternativen=alternativen)
                 if not main_rendered:
                     continue
-                inst_label = f"{f.get('label') or key} #{idx}" if len(instances) > 1 else (f.get('label') or key)
+                name = field_label(f, language) or key
+                inst_label = f"{name} #{idx}" if len(instances) > 1 else name
                 # Jede Instanz wird einzeln geschmückt (tpl:<key>#<idx>)
                 main_rendered = apply_decoration(main_rendered, decorations, decoration_key(key, idx))
                 out.append((_escape(inst_label), main_rendered))
@@ -316,7 +365,7 @@ def build_template_specs(
                                                       alternativen=alternativen)
                     if not crendered:
                         continue
-                    out.append((_escape(f"  ↳ {cf.get('label') or ck}"), crendered))
+                    out.append((_escape(f"  ↳ {field_label(cf, language) or ck}"), crendered))
             continue
 
         rendered = format_template_value(f, template_values[key], language, show_alternatives=show_alternatives,
@@ -324,7 +373,7 @@ def build_template_specs(
         if not rendered:
             continue
         rendered = apply_decoration(rendered, decorations, decoration_key(key))
-        out.append((_escape(f.get('label') or key), rendered))
+        out.append((_escape(field_label(f, language) or key), rendered))
     return out
 
 
@@ -336,34 +385,82 @@ def _format_value_no_label(field: Optional[dict], value, language: str) -> str:
     return format_template_value(field, value, language, show_alternatives=False)
 
 
-def build_template_values_compact(
+def _ist_aus(field: Optional[dict], value) -> bool:
+    """Ein Schalter, der ausgeschaltet gespeichert ist (nicht: nie angefasst -
+    dann steht gar kein Wert am Beleg)."""
+    return bool(field) and field.get('type') == 'toggle' and value is not None and value != "" and not value
+
+
+def build_template_lines(
     item: dict,
     templates_map: dict,
     language: str,
     alternative_word: str = "alternativ",
     decorations: Optional[dict] = None,
-) -> str:
-    """Compact, label-free joined template values.
+    schalter_aus_zeigen: bool = False,
+) -> List[Tuple[str, str]]:
+    """Je Feld eine Zeile ``(Feldname, Wert)``; ohne Namen in der Mail
+    (`name_in_der_mail`) ist der Feldname ``""``. Siehe
+    :func:`build_template_lines_keyed`."""
+    return [(name, wert) for _key, name, wert in build_template_lines_keyed(
+        item, templates_map, language, alternative_word=alternative_word,
+        decorations=decorations, schalter_aus_zeigen=schalter_aus_zeigen)]
 
-    Conventions:
-      • Conditional sub-fields are appended to their parent value with a space:
-        ``Luftloch 5 mm``
-      • Multi-instance fields are joined per instance with `` / ``:
-        ``Luftloch 5 mm / Stern 3 mm``
-      • Alternatives (``{primary, alternatives}``) at field level are connected
-        with `` <b>alternativ</b> ``.
-    Output is HTML-safe (uses _escape in format_template_value).
+
+def build_template_lines_keyed(
+    item: dict,
+    templates_map: dict,
+    language: str,
+    alternative_word: str = "alternativ",
+    decorations: Optional[dict] = None,
+    schalter_aus_zeigen: bool = False,
+) -> List[Tuple[str, str, str]]:
+    """Je Feld **eine Zeile** ``(Schluessel, Feldname, Wert)`` - die
+    Darstellung der Einkaufsanfrage-Mail (seit 2026-12-04).
+
+    Der Schluessel ist der des Felds: zwei Felder ohne Namen in der Mail
+    haetten sonst denselben leeren Namen, und eine Gruppe „Weitere Maße“
+    koennte sie nicht auseinanderhalten.
+
+    Vorher standen dort alle Werte ohne Feldnamen in einer Zeile
+    (``Luftloch 5 / 500 / Ja``); eine Zahl, ein Schalter oder ein Datum sagte
+    dem Lieferanten so nichts. Jetzt::
+
+        Stanzung: Luftloch, Durchmesser 5 mm
+        Karton: 500 Stück
+
+    Regeln:
+      • Feldname und Einheit in der Sprache der Mail (`field_label`,
+        `field_unit`), Optionen wie bisher.
+      • Der Feldname steht nur da, wenn das Feld ihn in der Mail zeigt
+        (`name_in_der_mail`, je Feld im Editor); sonst ist er ``""`` und die
+        Zeile traegt nur den Wert. Unterfelder entscheiden fuer sich.
+      • Bedingte Unterfelder stehen in der Zeile ihres Elternfelds, mit Komma
+        und eigenem Namen: ``Luftloch, Durchmesser 5 mm``.
+      • Mehrere Eintraege (``allow_multiple``) in einer Zeile, mit `` / ``.
+      • Alternativen mit `` <b>alternativ</b> ``; die Unterfelder haengen an
+        jeder Alternative.
+      • Ein **ausgeschalteter Schalter** faellt weg (``schalter_aus_zeigen``),
+        ausser an ihm haengen sichtbare Unterfelder. Nie angefasst stand er
+        schon immer nicht da - "Nein" kam nur nach An- und Ausschalten.
+    Beide Teile sind HTML-sicher. Ohne Schema (Template geloescht) die rohen
+    Schluessel, wie `build_template_specs`.
     """
     template_id = item.get('template_id')
     template_values = item.get('template_values') or {}
     if not template_id or not template_values:
-        return ""
+        return []
     if decorations is None:
         decorations = item.get('decorations')
 
     schema = resolve_template_schema(templates_map or {}, template_id, item.get('template_version'))
     if not schema:
-        return ""
+        roh: List[Tuple[str, str, str]] = []
+        for k, v in template_values.items():
+            rendered = format_template_value(None, v, language, show_alternatives=False)
+            if rendered:
+                roh.append((k, _escape(k), apply_decoration(rendered, decorations, decoration_key(k))))
+        return roh
 
     fields = sorted(schema.get('fields') or [], key=lambda f: f.get('order') or 0)
     # Keys of fields that are conditional children of any field
@@ -374,7 +471,7 @@ def build_template_values_compact(
     }
     sep_alt = f' <b>{_escape(alternative_word)}</b> '
 
-    def render_field_alt_aware(f, value, extra_suffix: str = "") -> str:
+    def render_field_alt_aware(f, value, extra_suffix: str = "", trenner: str = " ") -> str:
         """Returns 'primary[ alternativ alt1 alternativ alt2]' with optional suffix
         appended to BOTH primary and each alternative (used for conditional sub-fields)."""
         if isinstance(value, dict) and 'primary' in value and 'alternatives' in value:
@@ -384,16 +481,36 @@ def build_template_values_compact(
             if not primary:
                 return ""
             alt_strs = [s for s in (_format_value_no_label(f, a, language) for a in alts_val) if s]
-            suffix = (" " + extra_suffix) if extra_suffix else ""
+            suffix = (trenner + extra_suffix) if extra_suffix else ""
             primary_with = primary + suffix
             alts_with = [a + suffix for a in alt_strs]
             return primary_with + (sep_alt + sep_alt.join(alts_with) if alts_with else "")
         rendered = _format_value_no_label(f, value, language)
         if not rendered:
             return ""
-        return rendered + (" " + extra_suffix if extra_suffix else "")
+        return rendered + (trenner + extra_suffix if extra_suffix else "")
 
-    out_lines: List[str] = []
+    def unterfeld(cf, value) -> str:
+        """``Name Wert`` eines Unterfelds; ein Schalter als ``Name: Ja``."""
+        if _ist_aus(cf, value) and not schalter_aus_zeigen:
+            return ""
+        wert = render_field_alt_aware(cf, value)
+        if not wert:
+            return ""
+        if not name_in_der_mail(cf):
+            return wert
+        name = _escape(field_label(cf, language) or cf.get('key') or "")
+        trenner = ": " if cf.get('type') == 'toggle' else " "
+        return f"{name}{trenner}{wert}" if name else wert
+
+    def zeilenname(f, key) -> str:
+        return _escape(field_label(f, language) or key) if name_in_der_mail(f) else ""
+
+    def mit_unterfeldern(f, value, unterfelder: List[str]) -> str:
+        """Der Wert, dahinter mit Komma seine Unterfelder."""
+        return render_field_alt_aware(f, value, extra_suffix=", ".join(unterfelder), trenner=", ")
+
+    out_lines: List[Tuple[str, str, str]] = []
     for f in fields:
         key = f.get('key')
         if key not in template_values:
@@ -432,16 +549,15 @@ def build_template_values_compact(
                         continue
                     if not is_field_visible(cf, {key: main_val, **children}):
                         continue
-                    crendered = render_field_alt_aware(cf, children[ck])
+                    crendered = unterfeld(cf, children[ck])
                     if crendered:
                         child_strs.append(crendered)
-                suffix = " ".join(child_strs)
-                rendered = render_field_alt_aware(f, main_val, extra_suffix=suffix)
+                rendered = mit_unterfeldern(f, main_val, child_strs)
                 rendered = apply_decoration(rendered, decorations, decoration_key(key, inst_idx))
                 if rendered:
                     instance_parts.append(rendered)
             if instance_parts:
-                out_lines.append(" / ".join(instance_parts))
+                out_lines.append((key, zeilenname(f, key), " / ".join(instance_parts)))
             continue
 
         # Plain field – conditional sub-fields are not nested (handled via own iteration);
@@ -459,16 +575,17 @@ def build_template_values_compact(
                 continue
             if not is_field_visible(cf, template_values):
                 continue
-            crendered = render_field_alt_aware(cf, template_values[ck])
+            crendered = unterfeld(cf, template_values[ck])
             if crendered:
                 suffix_parts.append(crendered)
-        suffix = " ".join(suffix_parts)
-        rendered = render_field_alt_aware(f, main_val, extra_suffix=suffix)
+        if _ist_aus(f, main_val) and not schalter_aus_zeigen and not suffix_parts:
+            continue
+        rendered = mit_unterfeldern(f, main_val, suffix_parts)
         rendered = apply_decoration(rendered, decorations, decoration_key(key))
         if rendered:
-            out_lines.append(rendered)
+            out_lines.append((key, zeilenname(f, key), rendered))
 
-    return " / ".join(out_lines)
+    return out_lines
 
 
 def build_template_specs_html(
@@ -494,6 +611,7 @@ def split_group_specs(
     templates_map: dict,
     language: str,
     show_alternatives: bool = False,
+    zeilen=None,
 ) -> Tuple[dict, List[dict]]:
     """For a group of items sharing the same product line: split their template
     specs into ``common`` (identical across all items, shown once on top) and
@@ -503,12 +621,16 @@ def split_group_specs(
         (common_dict, per_pos_diff_list)
           common_dict: {label: value} – specs that are identical in every item
           per_pos_diff_list: [{label: value}, ...] – per-item differing specs
+
+    ``zeilen(item)`` liefert die ``(label, value)``-Paare einer Position; ohne
+    Angabe `build_template_specs`. Die Einkaufsanfrage-Mail uebergibt
+    `build_template_lines` (je Feld eine Zeile, Unterfelder darin).
     """
     group_specs: List[dict] = []
     for it in items:
         # Schmückungen je Position: zwei Positionen mit gleichen Template-Werten,
         # aber unterschiedlicher Schmückung dürfen nicht als "common" gelten.
-        spec_pairs = build_template_specs(
+        spec_pairs = zeilen(it) if zeilen else build_template_specs(
             it, templates_map, language, show_alternatives=show_alternatives,
             decorations=it.get('decorations'),
         )

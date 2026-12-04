@@ -82,7 +82,81 @@ class FieldOptionCreate(BaseModel):
 # TEMPLATE FIELD
 # ---------------------------------------------------------------------------
 
-class ProductTemplateField(BaseModel):
+def _texte_je_sprache(wert) -> dict:
+    """Uebersetzungen als ``{sprache: text}``: nur Text, aussen bereinigt,
+    leere Eintraege fallen weg. ``None`` (Altbestand, fehlendes Feld) ist ``{}``."""
+    if not isinstance(wert, dict):
+        return {}
+    return {
+        str(sprache): text.strip()
+        for sprache, text in wert.items()
+        if isinstance(text, str) and text.strip()
+    }
+
+
+def _einheit(wert) -> Optional[str]:
+    """Die Einheit eines Zahlenfelds, aussen bereinigt; leer ist ``None``."""
+    if not isinstance(wert, str):
+        return None
+    return wert.strip() or None
+
+
+class _FeldTexte(BaseModel):
+    """Uebersetzter Feldname und Einheit - fuer Template- und Bibliotheksfeld.
+
+    ``translations`` ist der **Feldname** je Sprache (``{"en": "Carton"}``),
+    wie bei den Optionen; fehlt eine Sprache, gilt ``label``. ``unit`` ist die
+    Einheit eines Zahlenfelds ("Stück"), ``unit_translations`` ihre
+    Uebersetzung. Gelesen wird beides in ``services/template_renderer``
+    (``field_label``, ``field_unit``).
+
+    ``show_label_in_mail``: steht der Feldname in der Mail der Einkaufsanfrage
+    vor dem Wert ("Karton: 500 Stück") oder nur der Wert? Vorgabe an; auf den
+    PDFs steht der Name immer. Ein Schalter-Feld zeigt ihn immer - "Ja" allein
+    sagt nichts (``template_renderer.name_in_der_mail``).
+    """
+    translations: dict = Field(default_factory=dict)
+    unit: Optional[str] = None
+    unit_translations: dict = Field(default_factory=dict)
+    show_label_in_mail: bool = True
+
+    @field_validator("show_label_in_mail", mode="before")
+    @classmethod
+    def _name_zeigen(cls, v):
+        # Altbestand ohne das Feld oder mit null: der Name steht da.
+        return True if v is None else v
+
+    @field_validator("translations", "unit_translations", mode="before")
+    @classmethod
+    def _texte(cls, v):
+        return _texte_je_sprache(v)
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def _unit(cls, v):
+        return _einheit(v)
+
+
+class _FeldTexteAendern(BaseModel):
+    """Dieselben drei Angaben beim Aendern, ohne Vorgabe: was der Aufruf nicht
+    nennt, bleibt, wie es ist (``exclude_unset``)."""
+    translations: Optional[dict] = None
+    unit: Optional[str] = None
+    unit_translations: Optional[dict] = None
+    show_label_in_mail: Optional[bool] = None
+
+    @field_validator("translations", "unit_translations", mode="before")
+    @classmethod
+    def _texte(cls, v):
+        return None if v is None else _texte_je_sprache(v)
+
+    @field_validator("unit", mode="before")
+    @classmethod
+    def _unit(cls, v):
+        return _einheit(v)
+
+
+class ProductTemplateField(_FeldTexte):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     key: str
     label: str
@@ -113,7 +187,7 @@ class ProductTemplateField(BaseModel):
         return slug
 
 
-class ProductTemplateFieldCreate(BaseModel):
+class ProductTemplateFieldCreate(_FeldTexte):
     key: Optional[str] = None  # auto-generiert aus label falls leer
     label: str
     type: FIELD_TYPES = "text"
@@ -127,7 +201,7 @@ class ProductTemplateFieldCreate(BaseModel):
     condition: Optional[FieldCondition] = None
 
 
-class ProductTemplateFieldUpdate(BaseModel):
+class ProductTemplateFieldUpdate(_FeldTexteAendern):
     key: Optional[str] = None
     label: Optional[str] = None
     type: Optional[FIELD_TYPES] = None
@@ -196,7 +270,7 @@ class ProductTemplateVersion(BaseModel):
 # FIELD LIBRARY (wiederverwendbare Felder)
 # ---------------------------------------------------------------------------
 
-class FieldLibraryItem(BaseModel):
+class FieldLibraryItem(_FeldTexte):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     label: str
     key: str
@@ -211,7 +285,7 @@ class FieldLibraryItem(BaseModel):
         return _slugify(v)
 
 
-class FieldLibraryItemCreate(BaseModel):
+class FieldLibraryItemCreate(_FeldTexte):
     label: str
     key: Optional[str] = None
     type: FIELD_TYPES = "text"
@@ -219,7 +293,7 @@ class FieldLibraryItemCreate(BaseModel):
     default_value: Optional[Any] = None
 
 
-class FieldLibraryItemUpdate(BaseModel):
+class FieldLibraryItemUpdate(_FeldTexteAendern):
     label: Optional[str] = None
     key: Optional[str] = None
     type: Optional[FIELD_TYPES] = None
