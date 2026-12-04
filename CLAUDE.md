@@ -6483,28 +6483,58 @@ und Suche zeigten den internen Schlüssel („ordered").
 
 **Wort und Farbe stehen nur in `frontend/src/components/shared/belegStatus.js`.**
 Angezeigt wird über `shared/StatusBadge.jsx` (`<StatusBadge status form="liste|detail">`).
-Die Farbe sagt, **wie weit** der Vorgang ist, nicht welche Belegart:
+**Gleiches Wort, gleiches Aussehen, auf jeder Seite – und jedes Wort sieht
+anders aus** (seit 2026-12-04). Bis dahin teilten sich 20 Wörter neun Farben:
+„Versendet“, „Angeboten“, „Im Angebot“ und „Berechnet“ waren alle blau und in
+der Liste der Einkaufsanfragen nicht zu unterscheiden. In der hellen
+Pillenform lassen sich aber nur etwa neun Farbtöne sicher auseinanderhalten,
+deshalb zwei Achsen: **der Farbton ist das Thema, die Füllung die Stufe.**
 
-| Ton | Farbe | Status |
-|---|---|---|
-| entwurf | grau | Entwurf (`draft` und `pending` — `pending` heißt **überall** „Entwurf") |
-| offen | gelb | In Prüfung |
-| unterwegs | blau | Versendet, Im Einkauf, Angeboten |
-| zugesagt | hellgrün | Freigegeben, Bestätigt, Angenommen |
-| bestellt | petrol | Bestellt |
-| geliefert | lila | Angeliefert (Bestellung `delivered`), Teilgeliefert |
-| erledigt | kräftig grün | Abgeschlossen, Bezahlt, Konvertiert, Geschlossen |
-| zusammengefuehrt | orange | Zusammengeführt |
-| abgebrochen | rot | Abgelehnt, Storniert, Überfällig |
+| Farbton | Thema | Rahmen | hell | mittel | kräftig |
+|---|---|---|---|---|---|
+| grau | noch nichts / abgelegt | | Entwurf (`draft`, `pending`) | | Geschlossen |
+| gelb | wartet bei uns | | Im Einkauf, In Prüfung | | |
+| blau | liegt bei anderen | | Versendet | Berechnet | |
+| pink | Angebot | | Angeboten | Im Angebot | |
+| grün | zugesagt, Geld da | | Freigegeben, Bestätigt, Angenommen | | Bezahlt |
+| petrol | Bestellung | | Bestellt, In Bestellung | | Abgeschlossen |
+| lila | Ware | Teilgeliefert | Angeliefert (Bestellung `delivered`) | | Geliefert |
+| orange | in anderem Beleg aufgegangen | | Zusammengeführt | | Konvertiert |
+| rot | Problem | Storniert | Abgelehnt | | Überfällig |
+
+- **Rahmen** = teilweise oder aufgehoben, **hell** = läuft, **mittel** = läuft,
+  einen Schritt weiter, **kräftig** = Endstand. **Kräftig sind nur echte
+  Endstände** (mit dem Nutzer abgestimmt); „Im Angebot“ und „Berechnet“ haben
+  deshalb die mittlere Stufe.
+- Die Töne heißen nach ihrem Aussehen (`TON.blau`, `TON.blau_mittel`,
+  `TON.lila_rahmen`, `TON.gruen_voll` …). Der Rahmen ist ein `ring` nach innen,
+  kein `border` – die Pille bleibt so groß wie die anderen.
+- **Ein neues Wort bekommt einen Platz in dieser Tabelle, keinen zehnten
+  Farbton.** Gleich aussehen dürfen nur Wörter mit derselben Aussage
+  (Freigegeben/Bestätigt/Angenommen, Bestellt/In Bestellung, Im Einkauf/In
+  Prüfung); `belegStatus.test.js` prüft, dass sonst kein Aussehen doppelt
+  vergeben ist.
+- **Lager und Logistik nutzen dieselben Töne** über
+  `shared/logistikStatus.js` (Pickliste, Warenausgang, Fracht, Lieferschein;
+  eigene Schlüssel, deshalb eine eigene Datei): Gelb wartet bei uns (Offen,
+  Kommissioniert; mittel: Wird verpackt, Palettenschein beklebt), Grün ist
+  fertig (Fertig, Bereit zur Abholung, Erstellt), Blau liegt bei anderen
+  (Angemeldet, Versendet – dasselbe Wort wie am Beleg), Lila ist Ware
+  unterwegs (Abgeholt, kräftig: Zugestellt wie „Geliefert“), Grau kräftig ist
+  abgelegt (Gedruckt). Vorher war „Abgeholt“ im Warenausgang grün und in der
+  Fracht blau, und Fracht und Lieferschein zeigten den Schlüssel
+  („angemeldet“) statt des Worts. Die Filterkacheln über den Listen nehmen
+  ihren Farbton aus `logistikKachel`.
 
 Ein **unbekannter** Status steht grau mit seinem Schlüssel da, nie rot.
 `tests/test_vorgang.py` sucht in allen Komponenten nach einer eigenen
 Zuordnung (`draft: 'bg-…'`, `=== 'draft' ? 'bg-…'`, `case 'draft': return …`,
 auch reine Wortlisten). Ausgenommen sind die Provisionen — dort heißt `paid`
 „Ausgezahlt", ein eigener Statussatz — und die Knopfbeschriftung der
-Schnellanlage. Logistik-Status (`offen`, `in_verpackung`, `versendet` der
-Verpackungspositionen, Fracht, Lieferschein) und die Verrechnung der
-Gutschrift haben eigene Schlüssel und sind **nicht** Teil davon.
+Schnellanlage. Die Logistik-Status (`offen`, `in_verpackung`, `versendet` der
+Verpackungspositionen, Fracht, Lieferschein) haben eigene Schlüssel und stehen
+in `shared/logistikStatus.js`; die Verrechnung der Gutschrift ist ein eigener
+Statussatz und **nicht** Teil davon.
 
 **Eine Pille je Beleg** (seit 2026-12-01) in jeder Liste und auf jeder
 Detailseite von Verkaufsanfrage, Einkaufsanfrage, Angebot, Bestellung und AB

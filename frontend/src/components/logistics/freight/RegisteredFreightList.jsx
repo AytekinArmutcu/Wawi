@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChevronDown, ChevronRight, FileUp, CheckCircle2, FileText, Edit2, Trash2, Upload, X } from 'lucide-react';
 import { Button } from '../../ui/button';
-import { STATUS_COLORS } from './constants';
+import { FRACHT, logistikKlasse, logistikLabel } from '../../shared/logistikStatus';
 import GemischteKunden from './GemischteKundenBadge';
 
 export const RegisteredFreightList = ({
@@ -30,7 +30,7 @@ export const RegisteredFreightList = ({
             <span className="text-right font-medium">{f.price ? `${Number(f.price).toFixed(2)} €` : '-'}</span>
             <span className="text-right font-medium text-green-700">{f.transport_costs ? `${Number(f.transport_costs).toFixed(2)} €` : '-'}</span>
             <div className="flex items-center gap-1 justify-end">
-              <span className={`text-xs px-2 py-0.5 rounded-full ${STATUS_COLORS[f.status] || 'bg-gray-100'}`}>{f.status}</span>
+              <span className={`text-xs px-2 py-0.5 rounded-full ${logistikKlasse(FRACHT, f.status)}`}>{logistikLabel(FRACHT, f.status)}</span>
               {f.has_customer_delivery_note && <FileUp className="h-3.5 w-3.5 text-blue-500" title="Kunden-Lieferschein vorhanden" data-testid={`customer-dn-icon-${f.id}`} />}
               {f.sent_to_warehouse && <CheckCircle2 className="h-3.5 w-3.5 text-green-600" title="Im Warenausgang" />}
             </div>

@@ -5,41 +5,42 @@ import { Input } from '../../components/ui/input';
 import { useToast } from '../../hooks/use-toast';
 import { openPdfInNewTab } from '../../utils/downloadFile';
 import GemischteKunden from '../logistics/freight/GemischteKundenBadge';
+import { WARENAUSGANG, logistikKachel, logistikKlasse, logistikLabel } from '../shared/logistikStatus';
 
 const STATUS_FLOW = ['packed', 'labeled', 'ready', 'picked_up'];
 
 const STATUS_CONFIG = {
   packed: {
-    label: 'Kommissioniert',
-    color: 'bg-gray-50 text-gray-700 border-gray-200',
-    dot: 'bg-gray-500',
+    label: logistikLabel(WARENAUSGANG, 'packed'),
+    color: `${logistikKlasse(WARENAUSGANG, 'packed')} border-transparent`,
+    dot: logistikKachel(WARENAUSGANG, 'packed').punkt,
     icon: PackageCheck,
     next: 'labeled',
     nextLabel: 'Palettenschein beklebt',
     prev: null,
   },
   labeled: {
-    label: 'Palettenschein beklebt',
-    color: 'bg-blue-50 text-blue-700 border-blue-200',
-    dot: 'bg-blue-500',
+    label: logistikLabel(WARENAUSGANG, 'labeled'),
+    color: `${logistikKlasse(WARENAUSGANG, 'labeled')} border-transparent`,
+    dot: logistikKachel(WARENAUSGANG, 'labeled').punkt,
     icon: Tag,
     next: 'ready',
     nextLabel: 'Bereit zur Abholung',
     prev: 'packed',
   },
   ready: {
-    label: 'Bereit zur Abholung',
-    color: 'bg-amber-50 text-amber-700 border-amber-200',
-    dot: 'bg-amber-500',
+    label: logistikLabel(WARENAUSGANG, 'ready'),
+    color: `${logistikKlasse(WARENAUSGANG, 'ready')} border-transparent`,
+    dot: logistikKachel(WARENAUSGANG, 'ready').punkt,
     icon: PackageCheck,
     next: 'picked_up',
     nextLabel: 'Abgeholt',
     prev: 'labeled',
   },
   picked_up: {
-    label: 'Abgeholt',
-    color: 'bg-green-50 text-green-700 border-green-200',
-    dot: 'bg-green-500',
+    label: logistikLabel(WARENAUSGANG, 'picked_up'),
+    color: `${logistikKlasse(WARENAUSGANG, 'picked_up')} border-transparent`,
+    dot: logistikKachel(WARENAUSGANG, 'picked_up').punkt,
     icon: CheckCircle2,
     next: null,
     nextLabel: null,
@@ -255,28 +256,22 @@ const WarenAusgangTab = ({ apiClient }) => {
       {/* Summary badges (clickable filter) + Search */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="knopfleiste gap-3">
-          <button className={`${badgeClass('packed')} bg-gray-100`} onClick={() => toggleStatusFilter('packed')} data-testid="filter-packed">
-            <PackageCheck className="h-4 w-4 text-gray-600" />
-            <span className="text-gray-700 font-bold">{counts.packed}</span>
-            <span className="text-gray-500">Kommissioniert</span>
-          </button>
-          <button className={`${badgeClass('labeled')} bg-blue-50`} onClick={() => toggleStatusFilter('labeled')} data-testid="filter-labeled">
-            <Tag className="h-4 w-4 text-blue-600" />
-            <span className="text-blue-600 font-bold">{counts.labeled}</span>
-            <span className="text-blue-500">Beklebt</span>
-          </button>
-          <button className={`${badgeClass('ready')} bg-amber-50`} onClick={() => toggleStatusFilter('ready')} data-testid="filter-ready">
-            <PackageCheck className="h-4 w-4 text-amber-600" />
-            <span className="text-amber-600 font-bold">{counts.ready}</span>
-            <span className="text-amber-500">Bereit</span>
-          </button>
-          {showPickedUp && (
-            <button className={`${badgeClass('picked_up')} bg-green-50`} onClick={() => toggleStatusFilter('picked_up')} data-testid="filter-picked-up">
-              <CheckCircle2 className="h-4 w-4 text-green-600" />
-              <span className="text-green-600 font-bold">{counts.picked_up}</span>
-              <span className="text-green-500">Abgeholt</span>
-            </button>
-          )}
+          {/* Kacheln im Farbton der Pille (`logistikStatus.js`), mit kurzem Wort. */}
+          {[
+            { status: 'packed', Icon: PackageCheck, wort: 'Kommissioniert', testid: 'filter-packed' },
+            { status: 'labeled', Icon: Tag, wort: 'Beklebt', testid: 'filter-labeled' },
+            { status: 'ready', Icon: PackageCheck, wort: 'Bereit', testid: 'filter-ready' },
+            ...(showPickedUp ? [{ status: 'picked_up', Icon: CheckCircle2, wort: 'Abgeholt', testid: 'filter-picked-up' }] : []),
+          ].map(({ status, Icon, wort, testid }) => {
+            const farbe = logistikKachel(WARENAUSGANG, status);
+            return (
+              <button key={status} className={`${badgeClass(status)} ${farbe.flaeche}`} onClick={() => toggleStatusFilter(status)} data-testid={testid}>
+                <Icon className={`h-4 w-4 ${farbe.symbol}`} />
+                <span className={`${farbe.zahl} font-bold`}>{counts[status]}</span>
+                <span className={farbe.wort}>{wort}</span>
+              </button>
+            );
+          })}
           {statusFilter && (
             <button className="text-xs text-gray-400 hover:text-gray-600 flex items-center gap-1" onClick={() => setStatusFilter(null)} data-testid="clear-filter">
               <X className="h-3.5 w-3.5" /> Filter aufheben
