@@ -47,7 +47,7 @@ def test_rechnungstext():
     from routes.invoices import build_article_description
     text = asyncio.run(build_article_description(dict(POSITION)))
     _nicht_roh(text)
-    assert "89 x 67 mm" in text
+    assert "89 x 67 + 34 mm" in text    # alle Masse in einer Zeile (2026-12-09)
     assert "78 µ" in text   # Material ohne Produkteinstellungen als Rohwert
     assert "4,2 kg/1.000" in text
     assert "12 µ" in text
@@ -58,5 +58,5 @@ def test_spezifikation_im_beleg_pdf():
     zeilen = PDFService()._build_item_specs(dict(POSITION), {}, "de", {}, {})
     text = "\n".join(zeilen)
     _nicht_roh(text)
-    assert "89 x 67 mm" in text
+    assert "89 x 67 + 34 mm" in text
     assert "78 µ" in text

@@ -170,7 +170,8 @@ def test_menge_in_tausend_stueck_und_preis_mit_euro_vorn():
 
 def test_masse_und_artikelnummer_aus_der_angebotsposition():
     html = _html()
-    assert "350 x 600 mm | Seitentasche: 100 mm" in html
+    # Alle Masse in einer Zeile (`utils/format.masszeile`, seit 2026-12-09).
+    assert "350 x 600 + 100 mm" in html
     assert "Art.nr. 7001820" in html
     # Die angehaengten Masse der Vorbelegung stehen nicht doppelt im Namen.
     assert "Seitenfaltenbeutel (350 x 600 mm)" not in html
@@ -615,7 +616,7 @@ def test_api_pdf_inhalt(daten, vorgang):
     erwartet = [
         "LaufzettelKundenauftrag", f"Betreuer:{_kuerzel(daten, sheet)}",
         _ohne_leer(kunde.get("company") or ""), vorgang["referenz"], angebot["quote_number"],
-        "10TStk", "€147,02", "350x600mm", "Seitentasche:100mm", "3-4Wochen", "KW46",
+        "10TStk", "€147,02", "350x600+100mm", "3-4Wochen", "KW46",
         "AnzahlKlischees:1", "Klischeekosten:€50,00", "WA:Mo-Fr7-14", "14t2%,30tnet-",
         "AuftragsbestätigungaufDEUTSCH!!!!",
         # Der Lieferant der Bestellung mit ihrer Nummer im Feld "SIP/Charge".

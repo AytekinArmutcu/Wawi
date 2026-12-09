@@ -31,6 +31,7 @@ from utils.format import money_de
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten
 from .kopfblock import anschriften, kopfblock_css
+from .brief import FALZMARKEN_HTML, brief_css
 
 
 #: Beschriftungen der Fusszeile je Sprache. Deutsch fuer alle Kundenbelege;
@@ -173,7 +174,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
             <style>
                 @page {{
                     size: A4;
-                    margin: 36mm 15mm 36mm 15mm;
+                    margin: 36mm 15mm 36mm 25mm;
                     @top-right {{ content: element(kopf); vertical-align: middle; }}
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
@@ -183,7 +184,8 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 {kopfblock_css(primary)}
-                h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
+                {brief_css(rand_oben=36)}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 16px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
                 .positionen th {{ text-align: left; font-size: 11px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
@@ -210,6 +212,7 @@ def render(*, nummer, datum, kopf, absenderzeile, customer_name, customer_addres
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             <div class="kopf">{logo_html}</div>
             <div class="fuss">{fuss}</div>
 

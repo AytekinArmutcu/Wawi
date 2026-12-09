@@ -113,7 +113,7 @@ class _FeldTexte(BaseModel):
     ``show_label_in_mail``: steht der Feldname in der Mail der Einkaufsanfrage
     vor dem Wert ("Karton: 500 Stück") oder nur der Wert? Vorgabe an; auf den
     PDFs steht der Name immer. Ein Schalter-Feld zeigt ihn immer - "Ja" allein
-    sagt nichts (``template_renderer.name_in_der_mail``).
+    sagt nichts (``template_renderer.name_zeigen``).
     """
     translations: dict = Field(default_factory=dict)
     unit: Optional[str] = None

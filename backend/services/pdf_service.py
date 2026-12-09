@@ -15,7 +15,9 @@ from services.pdf_security import (
 from utils.transport_kombinationen import PAKETVERSAND_VORGABE
 from services.templates.artikelnummer import name_mit_nummer
 from services.templates.kopfblock import bearbeiter_name, kopfwerte
-from utils.format import betrag, masse_text, masszahl, money_de
+from utils.format import (
+    WEITERE_MASSE, betrag, masslegende, masszahl, masszeile, money_de, weiteres_mass_label,
+)
 from utils.pricing import (angebotsmengen, approved_price_per_1000, auftrag_frei_haus,
                            compute_position_total, effective_quantity, frei_haus,
                            invoice_line_amounts, invoice_position_price, rechnerbetrag,
@@ -52,28 +54,15 @@ SIDES_MAPS = {
     "tr": {"one_sided": "1 taraflı", "two_sided": "2 taraflı"},
 }
 
-#: Die weiteren Masse einer Position und ihre Bezeichnung je Belegsprache.
-#: Bis 2026-10-22 standen sie auch im englischen und tuerkischen PDF deutsch
-#: („Bodenfalte: 80 mm“ auf einer Bestellung nach Ostasien). Die Mail der
-#: Einkaufsanfrage nutzt dieselben Woerter und dieselbe Reihenfolge fuer die
-#: Legende ihrer Masszeile (`email_service._masse_legende`, seit 2026-12-04).
-EXTRA_DIM_FIELDS = [
-    ('bottom_width', {'de': 'Breite unten', 'en': 'Bottom width', 'tr': 'Taban genişliği'}),
-    ('bottom_fold', {'de': 'Bodenfalte', 'en': 'Bottom gusset', 'tr': 'Taban körüğü'}),
-    ('header_size', {'de': 'Header', 'en': 'Header', 'tr': 'Başlık'}),
-    ('side_pocket', {'de': 'Seitentasche', 'en': 'Side gusset', 'tr': 'Yan körük'}),
-    ('folds', {'de': 'Falten', 'en': 'Folds', 'tr': 'Katlar'}),
-    ('flap', {'de': 'Klappe', 'en': 'Flap', 'tr': 'Kapak'}),
-]
+#: Die weiteren Masse einer Position und ihre Bezeichnung je Belegsprache
+#: stehen seit 2026-12-09 in `utils/format` (`WEITERE_MASSE`), zusammen mit
+#: der einen Regel fuer Masszeile und Legende (`masszeile`, `masslegende`).
+#: Die beiden Namen hier bleiben fuer bestehende Importe.
+EXTRA_DIM_FIELDS = WEITERE_MASSE
+extra_dim_label = weiteres_mass_label
 
-
-def extra_dim_label(feld: str, sprache: str = "de") -> str:
-    """Die Bezeichnung eines weiteren Masses in der Belegsprache; unbekannte
-    Sprache heisst Deutsch."""
-    for name, labels in EXTRA_DIM_FIELDS:
-        if name == feld:
-            return labels.get(sprache) or labels["de"]
-    return feld
+#: Die Legende unter der Masszeile, klein und grau (`_masse_specs`).
+MASSLEGENDE_STIL = "font-size: 85%; color: #555;"
 
 #: Fracht-Woerter je Belegsprache: die Frachtzeile auf AB und Lieferschein
 #: (`frachtbezeichnung`) und der Frei-Haus-Hinweis bei den Summen der AB. Bis
@@ -706,16 +695,23 @@ class PDFService:
         }
 
     @staticmethod
-    def _build_extra_dims(item: dict, sprache: str = "de") -> list:
-        """„Bodenfalte: 80 mm“ je gesetztem weiteren Mass, Bezeichnung in der
-        Belegsprache (`EXTRA_DIM_FIELDS`)."""
-        extra_dims = []
-        for field, labels in EXTRA_DIM_FIELDS:
-            val = item.get(field)
-            if val:
-                label = labels.get(sprache) or labels["de"]
-                extra_dims.append(f"{label}: {esc(masszahl(val))} mm")
-        return extra_dims
+    def _masse_specs(item: dict, sprache: str = "de") -> list:
+        """Die Masse einer Position als Spezifikationszeilen: die Masszeile
+        („160 x 250 + 50 mm“, `utils/format.masszeile`) und, wenn es eine
+        gibt, klein darunter die Legende („Breite x Länge + Falten + Klappe“).
+
+        Bis 2026-12-09 stand jedes weitere Mass mit Namen in einer zweiten
+        Zeile („Klappe: 50 mm“) - der Kunde will alle Masse in einer Zeile,
+        wie in der Einkaufsanfrage-Mail.
+        """
+        zeile = masszeile(item, sprache)
+        if not zeile:
+            return []
+        specs = [esc(zeile)]
+        legende = masslegende(item, sprache)
+        if legende:
+            specs.append(f'<span class="masslegende" style="{MASSLEGENDE_STIL}">{esc(legende)}</span>')
+        return specs
 
     def _build_item_specs(
         self, item: dict, translations: dict, language: str,
@@ -732,19 +728,9 @@ class PDFService:
         specs = []
         decorations = item.get('decorations') or {}
 
-        # 1. Format (dimensions)
-        width = item.get('width')
-        length_val = item.get('length')
-        # masse_text: "89 x 67 mm", ohne Laenge (Meterware) "Breite 400 mm" -
-        # kein Strich als Ersatz (seit 2026-11-26).
-        format_text = masse_text(width, length_val, language)
-        if format_text:
-            specs.append(esc(format_text))
-
-        # Extra dimensions
-        extra_dims = self._build_extra_dims(item, language)
-        if extra_dims:
-            specs.append(" | ".join(extra_dims))
+        # 1. Masse: "160 x 250 + 50 mm", darunter klein die Legende
+        #    (`_masse_specs`); ohne Laenge (Meterware) "Breite 400 mm".
+        specs.extend(self._masse_specs(item, language))
 
         # 2. Weight per 1000
         weight = item.get('weight_per_1000')
@@ -1667,16 +1653,22 @@ class PDFService:
             pos, sprache, show_alternatives=True, alternativen=t["alternativ"])) or "–"
 
     def _angebot_format(self, pos: dict, t: dict, sprache: str) -> str:
-        """Zeile „Format“: Breite x Laenge fett, weitere Masse dahinter."""
-        masse = []
-        format_text = masse_text(pos.get("width"), pos.get("length"), sprache)
-        if format_text:
-            masse.append(f"<b>{esc(format_text)}</b>")
-        masse += self._build_extra_dims(pos, sprache)
-        format_html = " · ".join(masse) or "–"
-        # "Breite x Länge" nur unter zwei Zahlen; ein einzelnes Mass nennt
-        # seinen Namen selbst ("Breite 400 mm", seit 2026-11-26).
-        if format_text and " x " in format_text:
+        """Zeile „Format“: alle Masse fett in einer Zeile („160 x 250 + 50
+        mm“, `utils/format.masszeile`), darunter klein, was die Zahlen
+        bedeuten.
+
+        Das Angebot nannte unter zwei Zahlen schon immer „Breite x Länge“;
+        mit weiteren Massen steht dort die ganze Legende („Breite x Länge +
+        Klappe“, auch bei nur einem weiteren Mass). Ein einzelnes Mass nennt
+        seinen Namen selbst („Breite 400 mm“, seit 2026-11-26)."""
+        zeile = masszeile(pos, sprache)
+        if not zeile:
+            return "–"
+        format_html = f"<b>{esc(zeile)}</b>"
+        legende = masslegende(pos, sprache, immer=True)
+        if legende:
+            format_html += f'<br><span class="k">{esc(legende)}</span>'
+        elif " x " in zeile:
             format_html += f'<br><span class="k">{t["format_hinweis"]}</span>'
         return format_html
 
@@ -2074,12 +2066,11 @@ class PDFService:
         Verkaufsanfrage (`routes/purchase._rpt_aus_der_anfrage`). Gedruckt
         werden die Angaben des bestellten Lieferanten und die ohne Lieferant.
 
-        ``kontext["bearbeiter"]`` ist der Zugang, der die Bestellung angelegt
-        hat (`routes/helpers/bearbeiter.bearbeiter_des_belegs`, roh). Er steht
-        im Kopfblock wie im Angebot (`templates/kopfblock`): Name, die
-        Durchwahl des Einkaeufers (sonst das Firmentelefon), das Fax der Firma
-        und seine E-Mail-Adresse (sonst die der Firma). Ohne ihn die
-        Firmendaten.
+        Der Kopfblock (`templates/kopfblock`) nennt seit 2026-12-09 **keinen
+        Bearbeiter** mehr, sondern Zentrale und allgemeine Adresse der Firma:
+        der Anleger der Bestellung war fuer den Lieferanten oft der falsche
+        Name. ``kontext["bearbeiter"]`` reicht der Router weiter durch, hier
+        wird er nicht mehr gelesen.
 
         Summen ueber `utils.pricing.bestellsummen`: der Nettobetrag wie
         ``total_amount`` der Bestellung, 0 % MwSt bei einem steuerfreien
@@ -2170,9 +2161,11 @@ class PDFService:
         if isinstance(zahlungsfrist, (int, float)) and not isinstance(zahlungsfrist, bool):
             zahlungsfrist = t["days_net"].format(tage=int(zahlungsfrist))
         kopf = {
-            # Kopfblock: Bearbeiter, Durchwahl, Fax, E-Mail und das
-            # Bestelldatum (TT.MM.JJJJ wie alle Daten der Bestellung).
-            **kopfwerte(kontext.get("bearbeiter"), cd),
+            # Kopfblock: Zentrale und allgemeine Adresse der Firma, kein
+            # Bearbeiter (seit 2026-12-09 - der Anleger war fuer den
+            # Lieferanten oft der falsche Name), und das Bestelldatum
+            # (TT.MM.JJJJ wie alle Daten der Bestellung).
+            **kopfwerte(None, cd),
             "datum": esc(_datum_text(order.get("order_date") or order.get("created_at"))),
             "kundennummer": esc(lieferant.get("customer_number_at_supplier")),
             "projekt": esc(order.get("project_number")),
@@ -2545,12 +2538,11 @@ class PDFService:
         masse = ""
         artnr = ""
         if position:
-            teile = []
-            format_text = masse_text(position.get("width"), position.get("length"))
-            if format_text:
-                teile.append(esc(format_text))
-            teile.extend(self._build_extra_dims(position))
-            masse = " | ".join(teile)
+            # Eine Zeile wie auf den uebrigen Belegen, die Legende in Klammern.
+            masse = esc(masszeile(position))
+            legende = masslegende(position)
+            if masse and legende:
+                masse += f" ({esc(legende)})"
             if masse:
                 # Die Vorbelegung hing die Masse an den Namen; sie stehen jetzt darunter.
                 name = name_ohne_masse(name) or name

@@ -381,7 +381,7 @@ def test_laufzettel():
     vom_laufzettel = [f for f in textfelder
                       if f not in ("quote_number", "customer_number", "payment_terms")]
     for wert in [*vom_laufzettel, "Beutel", "Info", "Material", "Betreuer: B", "ANG", "( ) L",
-                 "BEST", "Art.nr. VAR", "WA: WA", "Header: H", ">Z", ">K"]:
+                 "BEST", "Art.nr. VAR", "WA: WA", "1 x 2 + H", ">Z", ">K"]:
         assert f"{wert}{ESCAPED}" in html, wert
     assert "EigeneFirma" not in html
 

@@ -4,7 +4,7 @@ Supports: Anschreiben zu Angebot, Auftragsbestaetigung und Rechnung,
 Einkaufsanfrage und Bestellung an den Lieferanten (CLAUDE.md 5.9c),
 plain text mails
 """
-from utils.format import MASS_WOERTER, mass_fehlt, masse_text
+from utils.format import masslegende, masszeile
 from utils.mail_guard import clean_text_block, nur_domain
 import logging
 import os
@@ -16,7 +16,6 @@ from typing import Optional, List
 from datetime import datetime
 
 from services import template_renderer
-from services.pdf_service import EXTRA_DIM_FIELDS, extra_dim_label
 from utils.attachments import attachment_label, filter_attachments_by_file_ids
 from utils.rpt import TRENNER as RPT_TRENNER, rpt_teile
 
@@ -810,69 +809,25 @@ class EmailService:
         except (ValueError, TypeError):
             return _e(v)
 
-    def _weitere_masse(self, item: dict) -> list:
-        """``[(feld, zahl)]`` der gesetzten weiteren Masse einer Position, in
-        der Reihenfolge des Formulars und der PDFs (`EXTRA_DIM_FIELDS`):
-        Breite unten, Bodenfalte, Header, Seitentasche, Falten, Klappe."""
-        return [(feld, self._fmt_dim(item.get(feld))) for feld, _labels in EXTRA_DIM_FIELDS
-                if item.get(feld) not in (None, "", 0)]
-
     def _format_dimensions_full(self, item: dict, language: str = "de") -> str:
-        """Die Masszeile der Einkaufsanfrage-Mail: nur Zahlen, jedes Mass mit
-        eigenem „mm“ (seit 2026-12-04, vom Nutzer so festgelegt).
+        """Die Masszeile der Einkaufsanfrage-Mail: alle Masse in einer Zeile,
+        „mm“ einmal am Ende - ``160 x 250 + 50 mm``.
 
-        * ohne weiteres Mass wie bisher: ``200 x 300 mm``, ``Breite 400 mm``
-        * mit weiteren Massen: ``200 x 300 mm + 35 mm + 42 mm``
-        * ohne Laenge (Rollenware) mit weiteren Massen: ``400 mm + 30 mm``
+        Dieselbe Regel wie auf den Beleg-PDFs (`utils/format.masszeile`, seit
+        2026-12-09; dort stehen alle Faelle). Vom 2026-12-04 bis dahin trug
+        jedes Mass sein eigenes „mm“ (``160 x 250 mm + 50 mm``), davor standen
+        Kuerzel da (``+ K 50``) - nirgends erklaert und je Sprache anders.
 
-        Was die Zahlen bedeuten, sagt `_masse_legende` in der Zeile darunter.
-        Bis dahin stand ``200 x 300 + BF 30 + K 42 mm`` da - mit Kuerzeln, die
-        nirgends erklaert waren und je Sprache anders hiessen („K“ war deutsch
-        die Klappe, tuerkisch die Falten).
-
-        Breite und Laenge ueber `utils/format.masse_text` (dieselbe Regel wie
-        PDF und Oberflaeche, kein Strich als Ersatz, seit 2026-11-26), die
-        Zahlen aber ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
+        Die Zahlen ueber `_fmt_dim` - auch EN/TR, dort ohne Dezimalkomma.
         `_fmt_dim` escaped Text, der keine Zahl ist, selbst."""
-        breite, laenge = item.get('width'), item.get('length')
-        weitere = self._weitere_masse(item)
-        if not weitere:
-            return masse_text(breite, laenge, language, zahl=self._fmt_dim)
-        hat_breite, hat_laenge = not mass_fehlt(breite), not mass_fehlt(laenge)
-        if hat_breite and hat_laenge:
-            haupt = masse_text(breite, laenge, language, zahl=self._fmt_dim)
-        elif hat_breite or hat_laenge:
-            # Das Wort „Breite“ wandert in die Legende.
-            haupt = f"{self._fmt_dim(breite if hat_breite else laenge)} mm"
-        else:
-            return ""
-        return haupt + "".join(f" + {zahl} mm" for _feld, zahl in weitere)
+        return masszeile(item, language, zahl=self._fmt_dim)
 
     def _masse_legende(self, item: dict, language: str = "de") -> str:
         """Was die Zahlen der Masszeile der Reihe nach bedeuten, in der
-        Sprache der Mail: ``Breite x Länge + Falten + Klappe``.
-
-        * **Genau ein** weiteres Mass neben Breite und Laenge: keine Legende
-          (``200 x 300 mm + 42 mm`` - beim Produkt meist eindeutig, so vom
-          Nutzer entschieden).
-        * Ab zwei weiteren Massen: immer.
-        * Ohne Laenge oder ohne Breite (Rollenware) schon ab einem weiteren
-          Mass: ``Breite + Bodenfalte`` - die Masszeile nennt das Wort dann
-          nicht mehr selbst.
-        """
-        weitere = self._weitere_masse(item)
-        hat_breite = not mass_fehlt(item.get('width'))
-        hat_laenge = not mass_fehlt(item.get('length'))
-        if not weitere or not (hat_breite or hat_laenge):
-            return ""
-        wort_breite, wort_laenge = MASS_WOERTER.get(language) or MASS_WOERTER["de"]
-        if hat_breite and hat_laenge:
-            if len(weitere) < 2:
-                return ""
-            haupt = f"{wort_breite} x {wort_laenge}"
-        else:
-            haupt = wort_breite if hat_breite else wort_laenge
-        return " + ".join([haupt] + [_e(extra_dim_label(feld, language)) for feld, _zahl in weitere])
+        Sprache der Mail: ``Breite x Länge + Falten + Klappe``
+        (`utils/format.masslegende`; bei genau einem weiteren Mass neben
+        Breite und Laenge keine)."""
+        return _e(masslegende(item, language))
 
     @staticmethod
     def _legende_html(legende: str) -> str:
