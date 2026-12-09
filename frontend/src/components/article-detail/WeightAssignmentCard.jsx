@@ -58,7 +58,7 @@ const WeightAssignmentCard = ({ editing, businessRules, articleName, assignment,
               <label className="text-xs text-gray-600 mb-1 block">Gewichtsformel</label>
               {editing ? (
                 <select
-                  className="form-input text-sm h-9 w-full"
+                  className="form-input text-sm w-full"
                   value={selectedFormulaId}
                   onChange={(e) => onChange({ ...assignment, formula_id: e.target.value || null })}
                   data-testid="weight-formula-select"

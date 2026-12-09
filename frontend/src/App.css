@@ -169,6 +169,18 @@ body {
   background-color: white;
 }
 
+/* Flaches Auswahlfeld fuer eine Zeile mit flachen Eingabefeldern (h-8/h-9):
+   ohne Innenabstand oben und unten. `.form-input` gibt 12 px oben und unten;
+   zusammen mit einer festen Hoehe von 32 oder 36 px blieben fuer den Text 6
+   bis 10 px - der Browser schnitt ihn ab, der gewaehlte Wert war nicht zu
+   lesen (bis 2026-12-09 an zwoelf Auswahlfeldern). Ein Auswahlfeld mit
+   `form-input` traegt deshalb entweder KEINE feste Hoehe oder diese Klasse;
+   `shared/auswahlfelder.test.js` sucht danach. */
+.form-input.form-input-flach {
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
 .form-input:focus {
   outline: none;
   border-color: var(--brand);
