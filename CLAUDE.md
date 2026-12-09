@@ -1957,8 +1957,56 @@ Fixtures in `test_samples.py` und `test_sample_from_packing_item.py` tun das.
 Liste `source_order_numbers` mit — ein Muster kann über mehrere Wareneingänge
 zusammenwachsen, `book_sample_in` pflegt sie per `$addToSet`. Bestand alter
 Muster nachziehen: `python -m backend.scripts.migrate_sample_source_orders`
-(idempotent). Im Frontend ist das der einzige `multi`-Eintrag in `SELECTS`
-(`components/samples/SampleFilterBar.jsx`), bei dem „enthält" statt Gleichheit gilt.
+(idempotent).
+
+**Was die Musterliste zeigt, wird beim Lesen abgeleitet** (seit 2026-12-09,
+`sample_service.fuer_anzeige`, Lesemodelle `SampleArticleRead` und
+`SampleMovementRead`). Gespeichert wird davon nichts; `SampleArticle` und
+`SampleMovement` gehen als `dict()` in die Datenbank und kennen die Felder
+nicht.
+
+- **Maße** nach der Regel der Belege (`utils/format.masszeile`,
+  `masslegende`): `dimensions` und `dimensions_legend` entstehen aus den
+  Zahlen des Musters. Der beim Buchen gespeicherte Text ist nur noch Rückfall
+  für ein Muster ohne Maße. Vorher eine eigene Fassung mit Kürzeln
+  („200.0 x 300.0 mm + BF 30“), in der Falten und Klappe fehlten.
+- **Kunden und Lieferanten aller Buchungen:** `customer_ids`/`supplier_ids`
+  am Muster, per `$addToSet` wie die Bestellnummern. **Nur IDs**: die Namen
+  kommen beim Lesen aus dem Stamm (`customers`, `suppliers` als
+  `[{id, name}]`, die der ersten Buchung zuerst). `customer_id`/`-name`
+  bleiben die der ersten Buchung. Muster von vor dem 2026-12-09 haben die
+  Listen nicht und zeigen weiter nur die erste Buchung; eine Migration gibt
+  es bewusst nicht (Entscheidung des Nutzers).
+- **`print_motif` und `material_look`** stehen seit demselben Tag am Muster.
+  Beide zählen zum Fingerprint (§5.2); zwei Muster, die sich nur darin
+  unterscheiden, sahen in der Liste gleich aus. Ältere Muster haben sie nicht.
+- **Wer gebucht hat:** `created_by_name` an der Bewegung über `mit_namen`
+  (§5.11). Die Oberfläche las `created_by_email`, das seit AUDIT.md #35
+  niemand mehr schreibt.
+- **Die Liste läuft über `helpers.listen.uebersicht`** (§5.10) mit
+  `MAX_LISTE`; vorher `to_list(1000)` ohne Hinweis.
+
+Frontend (`components/samples/`):
+- `musterAnzeige.js` ist die eine Stelle für das, was Tabelle, Filter und
+  Suche zeigen (Material, Druck, Farben, Kunden, Bestellungen).
+  **Die Farbanzahl ist ein Optionswert** (§5.6b): `farbenText` löst sie über
+  die Produkteinstellungen auf; bis dahin fiel ein Kürzel über `parseInt`
+  still weg.
+- `SampleTable` sortiert über `shared/useTableSort` (§5.1a); ohne Klick
+  bleibt die Serverreihenfolge, zuletzt gebucht zuerst. Die Spalte
+  „Produktart“ gibt es nicht mehr: sie zeigte den Namen des Templates, also
+  den des Produkts. Kunde und Lagerplatz geben über `max-w-0` mit Breite in
+  Prozent nach; die Zellen tragen `!px-2.5`, weil `.table td` aus `App.css`
+  gegen eine einfache Utility gewinnt (§7).
+- `SampleFilterBar`: das Suchfeld steht immer da, die Auswahlfelder liegen
+  hinter dem Knopf „Filter“, der die gesetzten zählt. Jeder Eintrag in
+  `SELECTS` liefert über `werte(muster)` alle Auswahlwerte eines Musters; ein
+  Muster passt, sobald einer gewählt ist. So findet der Filter es bei jedem
+  seiner Kunden. Die Suche verlangt jedes Wort, wie die Artikelsuche.
+
+> **Die Kundenauskunft kennt `sample_articles` nicht** (Stand 2026-12-09,
+> schon vorher so): `auskunft.KUNDE` und `LIEFERANT` führen die Sammlung nicht,
+> obwohl am Muster `customer_name` und `supplier_name` stehen. Offen.
 
 **Fallstrick:** Ein Packing-Item trägt **nicht** die volle Spezifikation (kein
 Material, kein Druck, keine `template_values`) — `generate_variant_property_hash`

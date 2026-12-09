@@ -1,10 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ChevronDown, FlaskConical, Trash2, MapPin, ArrowDownToLine, ArrowUpFromLine, Settings2, PackageX,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import TemplateValuesDisplay from '../shared/TemplateValuesDisplay';
+import { useTableSort, SortableTh } from '../shared/useTableSort';
+import {
+  bestellnummern, druckText, ersterUndRest, kundenNamen, lieferantenNamen,
+  masseSortwert, materialText, motivText, optikText,
+} from './musterAnzeige';
 
 const MOVEMENT_STYLES = {
   in: { icon: ArrowDownToLine, className: 'text-green-700', sign: '+' },
@@ -31,6 +36,10 @@ const MovementList = ({ entries }) => {
         const style = MOVEMENT_STYLES[m.movement_type] || MOVEMENT_STYLES.correction;
         const Icon = style.icon;
         const target = m.customer_name || m.source_order_number || m.supplier_name;
+        // Der Name kommt vom Server (`created_by_name`, seit 2026-12-09). Die
+        // Liste las vorher `created_by_email`, das seit der Umstellung auf
+        // Nutzer-IDs niemand mehr schreibt - nur Altbestand trägt es noch.
+        const gebuchtVon = m.created_by_name || m.created_by_email;
         return (
           <li key={m.id} className="flex items-start gap-2 text-xs" data-testid={`sample-movement-${m.id}`}>
             <Icon className={`h-3.5 w-3.5 mt-0.5 flex-shrink-0 ${style.className}`} />
@@ -45,11 +54,39 @@ const MovementList = ({ entries }) => {
                 <span className="text-gray-400"> · Bestand danach: {m.quantity_after.toLocaleString('de-DE')}</span>
               )}
             </span>
-            {m.created_by_email && <span className="text-gray-400">{m.created_by_email}</span>}
+            {gebuchtVon && (
+              <span className="text-gray-400 whitespace-nowrap" data-testid={`sample-movement-user-${m.id}`}>
+                {gebuchtVon}
+              </span>
+            )}
           </li>
         );
       })}
     </ul>
+  );
+};
+
+/**
+ * Woher das Muster stammt, ausgeschrieben. Die Tabelle kürzt auf den ersten
+ * Eintrag und „+2“; am Handy gibt es kein Darüberfahren, deshalb steht hier
+ * alles.
+ */
+const Herkunft = ({ sample }) => {
+  const zeilen = [
+    ['Kunden', kundenNamen(sample)],
+    ['Lieferanten', lieferantenNamen(sample)],
+    ['Bestellungen', bestellnummern(sample)],
+  ].filter(([, werte]) => werte.length > 0);
+  if (zeilen.length === 0) return null;
+  return (
+    <dl className="grid grid-cols-1 md:grid-cols-3 gap-x-4 gap-y-1 text-xs" data-testid={`sample-origin-${sample.id}`}>
+      {zeilen.map(([titel, werte]) => (
+        <div key={titel} className="min-w-0">
+          <dt className="font-medium text-gray-500">{titel}</dt>
+          <dd className="text-gray-700 break-words">{werte.join(', ')}</dd>
+        </div>
+      ))}
+    </dl>
   );
 };
 
@@ -69,6 +106,8 @@ const SampleDetailPanel = ({ sample, movements, apiClient, onSaveMeta }) => {
   return (
     <div className="px-4 py-3" data-testid={`sample-detail-panel-${sample.id}`}>
       <div className="border rounded-lg p-3 bg-gray-50 space-y-3">
+        <Herkunft sample={sample} />
+
         {/* Produkt-Template Werte */}
         <TemplateValuesDisplay
           templateId={sample.template_id}
@@ -124,15 +163,43 @@ const SampleDetailPanel = ({ sample, movements, apiClient, onSaveMeta }) => {
   );
 };
 
+/** Erster Eintrag und „+2“, der ganze Text beim Darüberfahren. */
+const Gekuerzt = ({ liste, className = '', testid }) => {
+  const { erster, rest, alle } = ersterUndRest(liste);
+  if (!erster) return null;
+  return (
+    <p className={`flex items-baseline gap-1 min-w-0 ${className}`} title={alle} data-testid={testid}>
+      <span className="truncate">{erster}</span>
+      {rest > 0 && <span className="flex-shrink-0 text-[11px] text-gray-400">+{rest}</span>}
+    </p>
+  );
+};
+
 /**
- * Tabelle des Musterlagers. Zeilen sind aufklappbar und zeigen dann
+ * Tabelle des Musterlagers. Zeilen sind aufklappbar und zeigen dann Herkunft,
  * Template-Werte, Lagerplatz/Notiz und die Bewegungshistorie.
+ *
+ * Sortiert wird über die Spaltenköpfe (`shared/useTableSort`, seit
+ * 2026-12-09); ohne Klick bleibt die Reihenfolge des Servers: zuletzt
+ * gebucht zuerst.
  */
 const SampleTable = ({
   samples, movements, apiClient, resolveProperty, isAdmin,
   onAdjust, onDelete, onSaveMeta, onExpand,
 }) => {
   const [expandedIds, setExpandedIds] = useState(new Set());
+
+  const accessors = useMemo(() => ({
+    produkt: (s) => [s.article_name, s.variant_number],
+    material: (s) => materialText(s, resolveProperty),
+    masse: masseSortwert,
+    druck: (s) => [druckText(s, resolveProperty), motivText(s, resolveProperty)],
+    kunde: (s) => [kundenNamen(s)[0], lieferantenNamen(s)[0]],
+    bestellung: (s) => bestellnummern(s)[0],
+    lagerplatz: (s) => s.location,
+    bestand: (s) => s.quantity || 0,
+  }), [resolveProperty]);
+  const sort = useTableSort(samples, accessors);
 
   const toggleExpand = (sampleId) => {
     setExpandedIds((prev) => {
@@ -147,22 +214,6 @@ const SampleTable = ({
     });
   };
 
-  const materialText = (s) => {
-    if (!s.material) return '–';
-    const base = `${resolveProperty(s.material, 'material')}${s.material_thickness ? ` ${s.material_thickness} µ` : ''}`;
-    const compounds = (s.compound_materials || [])
-      .filter((cm) => cm.material && cm.thickness)
-      .map((cm) => `${resolveProperty(cm.material, 'material')} ${cm.thickness} µ`);
-    return [base, ...compounds].join(' / ');
-  };
-
-  const printText = (s) => {
-    const parts = [];
-    if (s.print_sides && s.print_sides !== 'none') parts.push(resolveProperty(s.print_sides, 'print_sides'));
-    if (s.color_count && parseInt(s.color_count, 10) > 0) parts.push(`${s.color_count}-farbig`);
-    return parts.length > 0 ? parts.join(' / ') : '–';
-  };
-
   if (samples.length === 0) {
     return (
       <div className="card">
@@ -170,7 +221,7 @@ const SampleTable = ({
           <FlaskConical className="h-12 w-12 mx-auto mb-4 text-gray-300" />
           Keine Muster gefunden.
           <p className="text-xs text-gray-400 mt-1">
-            Muster werden im Lager unter „Wareneingang" gebucht.
+            Muster entstehen im Lager beim Wareneingang oder über „Muster entnehmen" in der Pickliste.
           </p>
         </div>
       </div>
@@ -180,25 +231,34 @@ const SampleTable = ({
   return (
     <div className="card">
       <div className="card-body p-0 overflow-x-auto">
+        {/* `!px-2.5`: `.table td` aus App.css setzt 1rem je Seite und gewinnt
+            gegen eine einfache Utility. Mit zehn Spalten passte die Tabelle
+            sonst auf keinen Laptop-Bildschirm. */}
         <table className="table">
           <thead>
             <tr>
-              <th className="w-8"></th>
-              <th>Produkt</th>
-              <th>Produktart</th>
-              <th>Material</th>
-              <th>Maße</th>
-              <th>Druck</th>
-              <th>Kunde / Lieferant</th>
-              <th>Lagerplatz</th>
-              <th className="text-right">Bestand</th>
-              <th className="text-center">Aktionen</th>
+              <SortableTh sort={sort} columnKey="produkt" className="!px-2.5">Produkt</SortableTh>
+              <SortableTh sort={sort} columnKey="material" className="!px-2.5">Material</SortableTh>
+              <SortableTh sort={sort} columnKey="masse" className="!px-2.5">Maße</SortableTh>
+              <SortableTh sort={sort} columnKey="druck" className="!px-2.5">Druck</SortableTh>
+              <SortableTh sort={sort} columnKey="kunde" className="!px-2.5">Kunde / Lieferant</SortableTh>
+              <SortableTh sort={sort} columnKey="bestellung" className="!px-2.5">Bestellung</SortableTh>
+              <SortableTh sort={sort} columnKey="lagerplatz" className="!px-2.5">Lagerplatz</SortableTh>
+              <SortableTh sort={sort} columnKey="bestand" className="text-right !px-2.5">Bestand</SortableTh>
+              <th className="text-center !px-2.5">Aktionen</th>
             </tr>
           </thead>
           <tbody>
-            {samples.map((s) => {
+            {sort.sorted.map((s) => {
               const expanded = expandedIds.has(s.id);
               const isEmpty = (s.quantity || 0) === 0;
+              const material = materialText(s, resolveProperty);
+              const optik = optikText(s, resolveProperty);
+              const druck = druckText(s, resolveProperty);
+              const motiv = motivText(s, resolveProperty);
+              const kunden = kundenNamen(s);
+              const lieferanten = lieferantenNamen(s);
+              const bestellungen = bestellnummern(s);
               return (
                 <React.Fragment key={s.id}>
                   <tr
@@ -206,35 +266,62 @@ const SampleTable = ({
                     onClick={() => toggleExpand(s.id)}
                     data-testid={`sample-row-${s.id}`}
                   >
-                    <td className="py-2.5 px-3 text-center">
-                      <ChevronDown className={`h-3.5 w-3.5 text-gray-400 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+                    {/* Der Pfeil steht in der Produktzelle statt in einer
+                        eigenen Spalte - die 34 px braucht der Kundenname. */}
+                    <td className="!px-2.5">
+                      <div className="flex items-center gap-2">
+                        <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 text-gray-400 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+                        <div className="min-w-0">
+                          <p className="font-medium">{s.article_name || '–'}</p>
+                          {s.variant_number && <p className="text-xs text-gray-500">{s.variant_number}</p>}
+                        </div>
+                      </div>
                     </td>
-                    <td className="py-2.5 px-3">
-                      <p className="font-medium">{s.article_name || '–'}</p>
-                      {s.variant_number && <p className="text-xs text-gray-500">{s.variant_number}</p>}
+                    <td className="!px-2.5 text-sm text-gray-700" data-testid={`sample-material-${s.id}`}>
+                      <p>{material || '–'}</p>
+                      {optik && <p className="text-xs text-gray-500">{optik}</p>}
                     </td>
-                    <td className="py-2.5 px-3 text-sm text-gray-700">{s.template_name || '–'}</td>
-                    <td className="py-2.5 px-3 text-sm text-gray-700">{materialText(s)}</td>
-                    <td className="py-2.5 px-3 text-xs text-gray-600">{s.dimensions || '–'}</td>
-                    <td className="py-2.5 px-3 text-sm text-gray-700">{printText(s)}</td>
-                    <td className="py-2.5 px-3 text-xs">
-                      <p className="text-gray-800">{s.customer_name || '–'}</p>
-                      {s.supplier_name && <p className="text-gray-400">{s.supplier_name}</p>}
+                    <td className="!px-2.5 text-sm text-gray-700" data-testid={`sample-dimensions-${s.id}`}>
+                      <p className="whitespace-nowrap">{s.dimensions || '–'}</p>
+                      {s.dimensions_legend && <p className="text-[11px] text-gray-400">{s.dimensions_legend}</p>}
                     </td>
-                    <td className="py-2.5 px-3 text-xs text-gray-600">
+                    <td className="!px-2.5 text-sm text-gray-700" data-testid={`sample-print-${s.id}`}>
+                      <p>{druck || '–'}</p>
+                      {motiv && <p className="text-xs text-gray-500">{motiv}</p>}
+                    </td>
+                    {/* Eine Zeile je Name, gekürzt: sonst brach ein langer
+                        Firmenname auf fünf Zeilen um. Der ganze Name steht im
+                        Hinweis und aufgeklappt unter „Kunden“.
+                        `max-w-0` mit einer Breite in Prozent: die Spalte gibt
+                        nach, wenn der Bildschirm schmal ist, statt die
+                        Tabelle über den Rand zu schieben - und nutzt den
+                        Platz, wenn er da ist. Ebenso der Lagerplatz. */}
+                    <td className="!px-2.5 text-xs w-[22%] min-w-[7rem] max-w-0">
+                      {kunden.length > 0
+                        ? <Gekuerzt liste={kunden} className="text-gray-800" testid={`sample-customers-${s.id}`} />
+                        : <p className="text-gray-800">–</p>}
+                      <Gekuerzt liste={lieferanten} className="text-gray-400" testid={`sample-suppliers-${s.id}`} />
+                    </td>
+                    <td className="!px-2.5 text-xs text-gray-600 whitespace-nowrap">
+                      {bestellungen.length > 0
+                        ? <Gekuerzt liste={bestellungen} testid={`sample-orders-${s.id}`} />
+                        : '–'}
+                    </td>
+                    <td className="!px-2.5 text-xs text-gray-600 w-[12%] min-w-[5rem] max-w-0">
                       {s.location ? (
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="h-3 w-3 text-gray-400" />{s.location}
+                        <span className="flex items-center gap-1 min-w-0" title={s.location}>
+                          <MapPin className="h-3 w-3 text-gray-400 flex-shrink-0" />
+                          <span className="truncate">{s.location}</span>
                         </span>
                       ) : '–'}
                     </td>
-                    <td className="py-2.5 px-3 text-right">
+                    <td className="!px-2.5 text-right whitespace-nowrap">
                       <span className={`font-mono font-semibold ${isEmpty ? 'text-gray-400' : 'text-[#86154B]'}`}>
                         {(s.quantity || 0).toLocaleString('de-DE')}
                       </span>
                       <span className="text-xs text-gray-400"> Stk</span>
                     </td>
-                    <td className="py-2.5 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                    <td className="!px-2.5 text-center" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-center gap-1">
                         <Button
                           size="sm"
@@ -266,7 +353,7 @@ const SampleTable = ({
                   </tr>
                   {expanded && (
                     <tr>
-                      <td colSpan="10" className="p-0 bg-white border-t border-blue-200">
+                      <td colSpan="9" className="!p-0 bg-white border-t border-blue-200">
                         <SampleDetailPanel
                           sample={s}
                           movements={movements[s.id]}

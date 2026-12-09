@@ -48,7 +48,8 @@ from .stock_article import (
 
 # Muster (Sample) Models
 from .sample import (
-    SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
+    SampleArticle, SampleArticleRead, SampleArticleUpdate,
+    SampleMovement, SampleMovementRead, SampleMovementCreate,
     SampleFromIncomingCreate, SampleFromPackingItemCreate
 )
 
@@ -130,7 +131,8 @@ __all__ = [
     'normalize_variant_id',
 
     # Muster (Sample)
-    'SampleArticle', 'SampleArticleUpdate', 'SampleMovement', 'SampleMovementCreate',
+    'SampleArticle', 'SampleArticleRead', 'SampleArticleUpdate',
+    'SampleMovement', 'SampleMovementRead', 'SampleMovementCreate',
     'SampleFromIncomingCreate', 'SampleFromPackingItemCreate',
 
     # Invoice

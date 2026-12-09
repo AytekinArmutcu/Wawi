@@ -63,6 +63,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Versand-Dialoge: eine gemeinsame, größere Breite und höhere Vorschau – 2026-12-09
 - Auswahlfelder: gewählter Wert wieder lesbar (Geschäftsregeln, Gewichtsformel, Vorlagen, Zahlungsbedingungen) – 2026-12-09
 - Geschäftsregeln: Reiter „Einheiten“ entfernt (Einstellungen ohne Wirkung) – 2026-12-09
+- Musterlager überarbeitet: Maße, Spalten, Sortierung, Filter, Bewegungen – 2026-12-09
 
 ## November 2026
 

@@ -98,7 +98,7 @@ def incoming_item(session):
         _teardown(session, created)
 
 
-def _build_incoming_item(session, suffix, created):
+def _build_incoming_item(session, suffix, created, item=None):
     # Kunden-/Lieferantennummer explizit setzen: die Generatoren zählen Dokumente
     # (count + 1), sodass von anderen Suites zurückgelassene Datensätze sonst zu
     # einem Duplicate-Key führen würden.
@@ -123,7 +123,7 @@ def _build_incoming_item(session, suffix, created):
     assert sup.status_code == 200, sup.text
     created["supplier"] = sup.json()
 
-    item = _item_payload()
+    item = item or _item_payload()
     order = session.post(
         f"{BASE_URL}/api/purchase-orders/quick-create",
         json={
@@ -458,6 +458,107 @@ def test_list_contains_booked_sample(incoming_item):
 
     samples = ctx["session"].get(f"{BASE_URL}/api/samples", timeout=TIMEOUT).json()
     assert any(s["id"] == sample_id for s in samples)
+
+
+# ---------------------------------------------------------------------------
+# Was die Musterliste zeigt (seit 2026-12-09)
+# ---------------------------------------------------------------------------
+
+def test_masse_in_einer_zeile_wie_auf_den_belegen(incoming_item):
+    """Vorher „200.0 x 300.0 mm + BF 40.0“ - eigene Kürzel, roh mit „.0“."""
+    ctx = incoming_item
+    sample_id = _book_sample(ctx, 10).json()["sample_id"]
+    sample = ctx["session"].get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+    assert sample["dimensions"] == "200 x 300 + 40 mm"
+    assert sample["dimensions_legend"] is None
+
+    in_der_liste = next(
+        s for s in ctx["session"].get(f"{BASE_URL}/api/samples", timeout=TIMEOUT).json()
+        if s["id"] == sample_id)
+    assert in_der_liste["dimensions"] == "200 x 300 + 40 mm"
+
+
+def test_bewegung_nennt_wer_gebucht_hat(incoming_item):
+    """Gespeichert wird die Nutzer-ID, der Name kommt beim Lesen dazu. Die
+    Oberfläche las `created_by_email`, das niemand mehr schreibt."""
+    ctx = incoming_item
+    sample_id = _book_sample(ctx, 10).json()["sample_id"]
+    r = ctx["session"].post(
+        f"{BASE_URL}/api/samples/{sample_id}/movements",
+        json={"movement_type": "out", "quantity": 2}, timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+
+    movements = ctx["session"].get(
+        f"{BASE_URL}/api/samples/{sample_id}/movements", timeout=TIMEOUT).json()
+    assert len(movements) == 2
+    for m in movements:
+        assert m["created_by"], m
+        assert m["created_by_name"], m
+        assert m["created_by_name"] != m["created_by"], "die ID ist kein Name"
+        assert not m.get("created_by_email")
+
+
+def test_druckmotiv_und_optik_stehen_am_muster(session):
+    """Beide zählen zum Fingerprint: zwei Muster können sich allein darin
+    unterscheiden, und die Liste zeigte den Unterschied nicht."""
+    suffix = uuid.uuid4().hex[:6]
+    created = {"samples": []}
+    try:
+        item = _item_payload(print_motif="vollflaechig", material_look="transparent")
+        ctx = next(_build_incoming_item(session, suffix, created, item=item))
+        sample_id = _book_sample(ctx, 10).json()["sample_id"]
+        sample = session.get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+        assert sample["print_motif"] == "vollflaechig"
+        assert sample["material_look"] == "transparent"
+    finally:
+        _teardown(session, created)
+
+
+def test_muster_aus_zwei_bestellungen_zeigt_beide_kunden(session):
+    """Wächst ein Muster über zwei Bestellungen zusammen, stand weiter nur der
+    Kunde der ersten Buchung da."""
+    item = _item_payload()
+    erste, zweite = {"samples": []}, {"samples": []}
+    try:
+        ctx1 = next(_build_incoming_item(session, uuid.uuid4().hex[:6], erste, item=dict(item)))
+        ctx2 = next(_build_incoming_item(session, uuid.uuid4().hex[:6], zweite, item=dict(item)))
+
+        r1 = _book_sample(ctx1, 10)
+        assert r1.status_code == 200 and r1.json()["created"] is True, r1.text
+        r2 = _book_sample(ctx2, 5)
+        assert r2.status_code == 200, r2.text
+        assert r2.json()["created"] is False, "gleiche Spezifikation, gleiches Muster"
+        assert r2.json()["sample_id"] == r1.json()["sample_id"]
+        # Sonst löschte der zweite Teardown ein schon gelöschtes Muster - harmlos, aber unnötig.
+        zweite["samples"] = []
+
+        sample = session.get(
+            f"{BASE_URL}/api/samples/{r1.json()['sample_id']}", timeout=TIMEOUT).json()
+        assert sample["quantity"] == 15
+        # Die erste Buchung bleibt die Hauptangabe ...
+        assert sample["customer_id"] == ctx1["customer"]["id"]
+        # ... und beide stehen in der Liste, die erste vorn, mit Namen.
+        assert [k["id"] for k in sample["customers"]] == [ctx1["customer"]["id"], ctx2["customer"]["id"]]
+        assert [k["name"] for k in sample["customers"]] == [
+            ctx1["customer"]["company"], ctx2["customer"]["company"]]
+        assert [lf["id"] for lf in sample["suppliers"]] == [ctx1["supplier"]["id"], ctx2["supplier"]["id"]]
+        assert [lf["name"] for lf in sample["suppliers"]] == [
+            ctx1["supplier"]["name"], ctx2["supplier"]["name"]]
+        assert len(sample["source_order_numbers"]) == 2
+    finally:
+        _teardown(session, erste)
+        _teardown(session, zweite)
+
+
+def test_liste_nennt_die_gesamtzahl(incoming_item):
+    """Über `helpers.listen.uebersicht`: ab hier meldet die Oberfläche von
+    selbst, wenn mehr Muster da sind als geladen (`X-Truncated`)."""
+    ctx = incoming_item
+    _book_sample(ctx, 10)
+    r = ctx["session"].get(f"{BASE_URL}/api/samples", timeout=TIMEOUT)
+    assert r.status_code == 200
+    assert int(r.headers["X-Total-Count"]) >= len(r.json()) >= 1
+    assert "X-Truncated" not in r.headers
 
 
 def test_unknown_sample_returns_404(session):

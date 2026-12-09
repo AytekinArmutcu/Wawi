@@ -213,8 +213,12 @@ def test_rechnungstext_und_musterlager():
     from routes.invoices import build_article_description
     from services.sample_service import build_dimensions
     assert "Breite 400 mm" in asyncio.run(build_article_description(dict(FOLIE)))
-    assert build_dimensions({"width": 400, "length": None, "header_size": 30}) == "Breite 400 mm + H 30"
-    assert build_dimensions({"width": 100.0, "length": 200.0}) == "100.0 x 200.0 mm"
+    # Seit 2026-12-09 die Masszeile der Belege (`utils/format.masszeile`):
+    # keine Kuerzel, kein „.0“. Das Wort „Breite“ steht ohne weiteres Mass
+    # in der Zeile, mit einem weiteren in der Legende.
+    assert build_dimensions({"width": 400, "length": None}) == "Breite 400 mm"
+    assert build_dimensions({"width": 400, "length": None, "header_size": 30}) == "400 + 30 mm"
+    assert build_dimensions({"width": 100.0, "length": 200.0}) == "100 x 200 mm"
     assert build_dimensions({}) == ""
 
 
