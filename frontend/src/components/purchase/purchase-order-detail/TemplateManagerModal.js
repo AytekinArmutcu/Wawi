@@ -38,7 +38,7 @@ const TemplateManagerModal = ({
               <div className="col-span-1">
                 <label className="block text-xs font-medium text-gray-600 mb-1">Kategorie</label>
                 <select
-                  className="form-input h-9 w-full text-sm"
+                  className="form-input form-input-flach h-9 w-full text-sm"
                   value={newTemplate.category}
                   onChange={(e) => setNewTemplate({ ...newTemplate, category: e.target.value })}
                 >
@@ -82,7 +82,7 @@ const TemplateManagerModal = ({
                         className="h-8"
                       />
                       <select
-                        className="form-input h-8 text-sm"
+                        className="form-input form-input-flach h-8 text-sm"
                         value={editingTemplate.category}
                         onChange={(e) => setEditingTemplate({ ...editingTemplate, category: e.target.value })}
                       >

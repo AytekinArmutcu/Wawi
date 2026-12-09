@@ -198,7 +198,7 @@ const DeliveryAddressBlock = ({
             <p className="text-sm text-gray-500">Zahlungsbedingungen</p>
             {editing ? (
               <select
-                className="form-input mt-1 h-9 w-full rounded-md border border-gray-200 bg-white px-3 text-sm"
+                className="form-input mt-1 w-full rounded-md border border-gray-200 bg-white text-sm"
                 value={paymentTerms || ''}
                 onChange={e => onPaymentTermsChange(e.target.value || null)}
                 data-testid="payment-terms-select"

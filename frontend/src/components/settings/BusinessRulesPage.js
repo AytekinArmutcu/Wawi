@@ -568,7 +568,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                         ))}
                       </div>
                       {articleNames.filter(a => !allAssigned.includes(a.value)).length > 0 ? (
-                        <select className="form-input text-sm h-9 w-72" value="" onChange={(e) => {
+                        <select className="form-input text-sm w-72" value="" onChange={(e) => {
                           if (!e.target.value) return;
                           const formulas = [...rules.weight_calculation.formulas];
                           formulas[fIdx] = { ...formula, product_types: [...(formula.product_types || []), e.target.value] };
@@ -645,7 +645,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                           </span>
                         ))}
                       </div>
-                      <select className="form-input text-sm h-8" value="" onChange={(e) => {
+                      <select className="form-input text-sm" value="" onChange={(e) => {
                         if (!e.target.value) return;
                         const adjs = [...rules.weight_calculation.length_adjustments];
                         adjs[aIdx] = { ...adj, product_types: [...(adj.product_types || []), e.target.value] };
@@ -671,7 +671,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                           </span>
                         ))}
                       </div>
-                      <select className="form-input text-sm h-8" value="" onChange={(e) => {
+                      <select className="form-input text-sm" value="" onChange={(e) => {
                         if (!e.target.value) return;
                         const adjs = [...rules.weight_calculation.length_adjustments];
                         adjs[aIdx] = { ...adj, materials: [...(adj.materials || []), e.target.value] };
@@ -765,7 +765,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                 <div className="border rounded-lg p-4 space-y-3">
                   <label className="text-sm font-medium">Gewicht (Speicherung)</label>
                   <p className="text-xs text-gray-500">Einheit, in der <code className="bg-gray-100 px-1 rounded">weight_per_1000</code> auf Artikeln gespeichert wird</p>
-                  <select className="form-input text-sm h-9 w-full" data-testid="weight-storage-unit"
+                  <select className="form-input text-sm w-full" data-testid="weight-storage-unit"
                     value={rules.unit_settings?.weight_storage_unit || 'g'}
                     onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, weight_storage_unit: e.target.value}})}>
                     <option value="g">Gramm (g)</option>
@@ -780,7 +780,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                 <div className="border rounded-lg p-4 space-y-3">
                   <label className="text-sm font-medium">Gewicht (Anzeige)</label>
                   <p className="text-xs text-gray-500">Einheit, in der Gewichte im Frontend angezeigt werden</p>
-                  <select className="form-input text-sm h-9 w-full" data-testid="weight-display-unit"
+                  <select className="form-input text-sm w-full" data-testid="weight-display-unit"
                     value={rules.unit_settings?.weight_display_unit || 'kg'}
                     onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, weight_display_unit: e.target.value}})}>
                     <option value="g">Gramm (g)</option>
@@ -792,7 +792,7 @@ const BusinessRulesPage = ({ apiClient }) => {
                 <div className="border rounded-lg p-4 space-y-3">
                   <label className="text-sm font-medium">Abmessungen</label>
                   <p className="text-xs text-gray-500">Einheit für Breite, Länge, Höhe etc.</p>
-                  <select className="form-input text-sm h-9 w-full" data-testid="dimension-unit"
+                  <select className="form-input text-sm w-full" data-testid="dimension-unit"
                     value={rules.unit_settings?.dimension_unit || 'mm'}
                     onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, dimension_unit: e.target.value}})}>
                     <option value="mm">Millimeter (mm)</option>
