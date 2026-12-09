@@ -13,17 +13,23 @@ Stelle dazukam, fehlte an den anderen (Preis, USt-ID, Angaben aus dem
 Laufzettel - jeweils erst an einer Stelle gemerkt). Hier steht die Liste
 einmal.
 
-**Dieser Umbau aendert kein Verhalten.** Die automatische Rechnung hat noch
-ihre eigene Form (``position_automatisch``): ohne Template-Werte, mit
-``unit``/``unit_price`` und der Spezifikation aus dem Angebot. Das ist der
-Stand von vorher, hier nur sichtbar gemacht; angeglichen wird sie in einem
-eigenen Schritt.
+Der Umbau selbst hat kein Verhalten geaendert. Danach (ebenfalls 2026-12-09)
+ist die automatische Rechnung in fuenf Punkten an die Vorbelegungen
+angeglichen worden, die auf ihrem PDF fehlten: Template-Werte, Skonto,
+Lieferschein-Nummer, "Bestellt am" und die Positions-ID, an der die Zeile
+"Bestellmenge" haengt. Ihre uebrigen Eigenheiten (``position_automatisch``:
+``unit``/``unit_price``, Spezifikation zuerst aus dem Angebot, eigene Regel
+fuer die Artikelnummer) sind geblieben - jede ist eine eigene Entscheidung.
 
 Der Preis kommt in jedem Fall aus ``utils/pricing.invoice_position_price`` -
 ``tests/test_rechnungsbetrag.py`` haelt das fest.
 """
+from datetime import datetime, timedelta
+
+from models.enums import PaymentTerms
 from utils.pricing import effective_quantity, invoice_position_price
 
+from .business import get_skonto_config
 from .confirmations import angebotsposition, versandte_menge
 from .laufzettel import kundenreferenz, rechnungsangaben
 from .pricing import rechnungsfracht
@@ -147,7 +153,7 @@ def position_automatisch(*, ab_position: dict | None, verpackung: dict | None = 
 
     * die Spezifikation zuerst aus der **Angebots**position, dann aus der AB,
       und nur gesetzte Felder; dazu ``decorations``;
-    * **keine** Template-Werte, keine ``variant_id``/``variant_number``;
+    * keine ``variant_id``/``variant_number``;
     * ``unit`` und ``unit_price``;
     * die Artikelnummer nach eigener Regel (Artikel der AB, Produktstamm).
     """
@@ -186,8 +192,55 @@ def position_automatisch(*, ab_position: dict | None, verpackung: dict | None = 
         wert = angebot.get(feld) or ab.get(feld)
         if wert is not None:
             position[feld] = wert
+    # Die Template-Werte (Stanzung, Buendelung ...) samt Template und Version,
+    # aus derselben Quelle wie die Spezifikation: Angebot vor AB. Bis
+    # 2026-12-09 fehlten sie - die automatische Rechnung zeigte auf dem PDF
+    # nur Masse, Material und Druck, die aus dem Lieferschein angelegte
+    # dagegen jedes Merkmal.
+    quelle = angebot if angebot.get("template_values") else ab
+    if quelle.get("template_values"):
+        position["template_id"] = quelle.get("template_id")
+        position["template_version"] = quelle.get("template_version")
+        position["template_values"] = quelle["template_values"]
     position.update(kunden_artikelnummer(ab, angebot))
     return position
+
+
+def skonto_angaben(zahlungsziel, rechnungsdatum: datetime) -> dict:
+    """``skonto_days``, ``skonto_percentage`` und ``skonto_deadline`` einer
+    Rechnung - die Regel aus ``get_skonto_config``, die Frist ab dem
+    Rechnungsdatum als ISO-Text, wie ``create_invoice`` sie schreibt.
+
+    Fuer die automatische Rechnung beim Warenausgang: sie schreibt ihr
+    Dokument selbst und liess das Skonto bis 2026-12-09 weg. Dem Kunden stand
+    damit "zahlbar bis" ohne sein Skonto auf der Rechnung, und der
+    Zahlungsdialog bot es nicht an (``skonto_gilt`` liest diese Felder).
+    Ein unbekanntes Zahlungsziel heisst: kein Skonto.
+    """
+    try:
+        regel = get_skonto_config(PaymentTerms(zahlungsziel))
+    except ValueError:
+        regel = {"skonto_days": None, "skonto_percentage": None}
+    tage = regel.get("skonto_days")
+    return {
+        "skonto_days": tage,
+        "skonto_percentage": regel.get("skonto_percentage"),
+        "skonto_deadline": (rechnungsdatum + timedelta(days=tage)).isoformat() if tage else None,
+    }
+
+
+def bestellt_am(ab: dict | None):
+    """"Bestellt am" einer Rechnung: das Datum der AB, wie in
+    ``kopfangaben``. Als ``datetime`` oder ``None`` - ein Datum als Text aus
+    Altbestand wird gelesen, ein unlesbares faellt weg (das Feld ist ein
+    Datum, CLAUDE.md 5.10)."""
+    wert = (ab or {}).get("confirmation_date") or (ab or {}).get("created_at")
+    if isinstance(wert, str):
+        try:
+            wert = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return wert if isinstance(wert, datetime) else None
 
 
 async def kopfangaben(db, *, ab: dict | None, kunde: dict | None,

@@ -15,9 +15,11 @@ from pathlib import Path
 
 os.environ.setdefault("JWT_SECRET", "nur-fuer-den-testimport-0123456789abcdef")
 
+from datetime import datetime, timezone  # noqa: E402
+
 from routes.helpers.rechnungsentwurf import (  # noqa: E402
-    SPEZIFIKATION, STEUERSATZ, kunden_artikelnummer, position_aus_ab,
-    position_aus_lieferschein, position_aus_versand, position_automatisch,
+    SPEZIFIKATION, STEUERSATZ, bestellt_am, kunden_artikelnummer, position_aus_ab,
+    position_aus_lieferschein, position_aus_versand, position_automatisch, skonto_angaben,
 )
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -118,16 +120,87 @@ def test_automatisch_ohne_ab_position():
     assert "width" not in p, "nur gesetzte Felder - die Verpackungsposition beschreibt hier nichts"
 
 
-def test_automatisch_weicht_noch_ab_wie_vor_dem_umbau():
-    """Was die automatische Rechnung von den Vorbelegungen unterscheidet -
-    festgehalten, damit der Umbau es nicht still aendert. Angeglichen wird in
-    einem eigenen Schritt; dann faellt dieser Test mit Absicht."""
+def test_automatisch_weicht_nur_noch_in_der_artikelzuordnung_ab():
+    """Was der automatischen Rechnung gegenueber den Vorbelegungen noch fehlt.
+    Die Template-Werte sind seit 2026-12-09 dabei; `variant_id` und
+    `variant_number` nicht - die Artikelnummer bildet sie nach eigener Regel,
+    und das anzugleichen ist eine eigene Entscheidung."""
     # Jedes Feld der Ware gesetzt: die automatische Rechnung uebernimmt nur
     # gesetzte, ein leeres fehlte sonst aus diesem Grund.
     voll = {**AB_POSITION, **{f: AB_POSITION.get(f) or 1.0 for f in SPEZIFIKATION}}
     p = position_automatisch(ab_position=voll, verpackung=VERPACKUNG)
     fehlt = set(position_aus_versand(VERPACKUNG, voll)) - set(p)
-    assert fehlt == {"template_id", "template_version", "template_values", "variant_id", "variant_number"}
+    assert fehlt == {"variant_id", "variant_number"}
+
+
+def test_automatisch_traegt_die_template_werte():
+    """Bis 2026-12-09 fehlten sie: das PDF der automatischen Rechnung zeigte
+    Masse, Material und Druck, aber keine Stanzung und keine Buendelung."""
+    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG)
+    assert p["template_values"] == {"stanzung": "euroloch"}
+    assert (p["template_id"], p["template_version"]) == ("tpl-1", 2)
+
+
+def test_template_werte_aus_dem_angebot_vor_der_ab():
+    """Dieselbe Reihenfolge wie bei der Spezifikation - und Template, Version
+    und Werte stammen immer aus derselben Quelle."""
+    angebot = {"template_id": "tpl-9", "template_version": 5, "template_values": {"stanzung": "rund"}}
+    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG, angebot_position=angebot)
+    assert (p["template_id"], p["template_version"], p["template_values"]) == ("tpl-9", 5, {"stanzung": "rund"})
+    # Ein Angebot ohne Werte ueberschreibt die der AB nicht mit leer.
+    leer = {"template_id": "tpl-9", "template_values": {}}
+    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG, angebot_position=leer)
+    assert (p["template_id"], p["template_values"]) == ("tpl-1", {"stanzung": "euroloch"})
+
+
+def test_ohne_template_werte_keine_leeren_felder():
+    ohne = {k: v for k, v in AB_POSITION.items() if not k.startswith("template_")}
+    p = position_automatisch(ab_position=ohne, verpackung=VERPACKUNG)
+    assert not [k for k in p if k.startswith("template_")]
+
+
+# ---------------------------------------------------------------------------
+# Skonto und "Bestellt am" der automatischen Rechnung
+# ---------------------------------------------------------------------------
+
+JETZT = datetime(2026, 12, 9, 10, 0, tzinfo=timezone.utc)
+
+
+def test_skonto_aus_dem_zahlungsziel():
+    """Dieselbe Regel wie beim Anlegen ueber das Formular (`get_skonto_config`):
+    14 Tage 2 % bei 30 und 60 Tagen netto."""
+    for ziel in ("net_30", "net_60"):
+        angaben = skonto_angaben(ziel, JETZT)
+        assert (angaben["skonto_days"], angaben["skonto_percentage"]) == (14, 2.0), ziel
+        assert angaben["skonto_deadline"] == "2026-12-23T10:00:00+00:00"
+
+
+def test_kein_skonto_bei_kurzem_ziel_vorkasse_und_unbekanntem_wert():
+    for ziel in ("net_14", "net_7", "immediate", "prepayment", "30 Tage netto", "", None):
+        assert skonto_angaben(ziel, JETZT) == {
+            "skonto_days": None, "skonto_percentage": None, "skonto_deadline": None}, ziel
+
+
+def test_skonto_stimmt_mit_dem_formularweg_ueberein():
+    """`create_invoice` rechnet die Frist selbst; liefe das auseinander, stuende
+    auf zwei Rechnungen desselben Kunden ein verschiedenes Skonto."""
+    from datetime import timedelta
+    from models.enums import PaymentTerms
+    from routes.helpers import get_skonto_config
+    for ziel in PaymentTerms:
+        regel = get_skonto_config(ziel)
+        frist = (JETZT + timedelta(days=regel["skonto_days"])).isoformat() if regel["skonto_days"] else None
+        assert skonto_angaben(ziel.value, JETZT) == {**regel, "skonto_deadline": frist}, ziel
+
+
+def test_bestellt_am_ist_das_datum_der_ab():
+    tag = datetime(2026, 12, 1, 8, 0)
+    assert bestellt_am({"confirmation_date": tag, "created_at": JETZT}) == tag
+    assert bestellt_am({"created_at": JETZT}) == JETZT
+    # Altbestand mit einem Datum als Text wird gelesen, Unlesbares faellt weg.
+    assert bestellt_am({"created_at": "2026-12-01T08:00:00"}) == tag
+    assert bestellt_am({"created_at": "irgendwann"}) is None
+    assert bestellt_am(None) is None and bestellt_am({}) is None
 
 
 def test_kunden_artikelnummer_ab_vor_angebot():
