@@ -3578,9 +3578,38 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
   gebucht ist eine Rechnung nicht mehr änderbar (§5.6a), es muss also vorher
   auffallen.
 
-> `tests/test_rechnungsbetrag.py` hält das mit einem **Sucher** über die drei
-> Funktionen fest: jede muss `invoice_position_price` rufen und darf keine
-> eigene `÷ 1000 ×`-Formel enthalten.
+> `tests/test_rechnungsbetrag.py` hält das mit einem **Sucher** fest: die
+> Bausteine müssen `invoice_position_price` rufen, und keiner der drei Wege
+> darf den Preis daneben holen oder eine eigene `÷ 1000 ×`-Formel enthalten.
+
+**Die Rechnungsposition steht einmal** (seit 2026-12-09):
+`routes/helpers/rechnungsentwurf.py`. Bis dahin schrieb jeder der drei Wege
+seine Position von Hand, mit den Rückfällen zusammen fünfmal dieselbe
+Feldliste. Die Kopien liefen auseinander.
+
+| Baustein | benutzt von |
+|---|---|
+| `position_aus_ab` (freigegebene Menge) | Vorbelegung aus der AB; Rückfall der Vorbelegung aus dem Lieferschein |
+| `position_aus_versand` (versandte Menge) | Vorbelegung aus dem Lieferschein |
+| `position_aus_lieferschein` | letzter Rückfall ohne Verpackungsposition und ohne AB |
+| `position_automatisch` | automatische Rechnung beim Warenausgang, in ihrer bisherigen Form |
+| `kopfangaben` | beide Vorbelegungen: Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag, Zahlungsziel |
+
+- **Wer ein Feld der Ware ergänzt, trägt es in `SPEZIFIKATION` ein**, nirgends
+  sonst. `tests/test_rechnungsentwurf.py` meldet jedes dieser Felder, das
+  wieder wörtlich in einem der drei Wege steht.
+- **Der Umbau hat kein Verhalten geändert.** Verglichen an derselben
+  Datenbank, altes und neues Backend nebeneinander: jede Vorbelegung aus AB
+  und Lieferschein und jede automatische Rechnung Feld für Feld gleich.
+- **Die automatische Rechnung weicht noch ab**, wie vorher: keine
+  Template-Werte, keine `variant_id`/`variant_number`, dafür `unit`,
+  `unit_price` und die Spezifikation zuerst aus der Angebotsposition
+  (`test_automatisch_weicht_noch_ab_wie_vor_dem_umbau`). Sie schreibt ihr
+  Dokument außerdem selbst, am Weg des Formulars vorbei: ohne Skonto, ohne
+  Lieferschein-Nummer und „Bestellt am“, ohne Positions-IDs (damit ohne die
+  Zeile „Bestellmenge“ auf dem PDF).
+- Beschreibung und Artikelnummer je Position setzt
+  `invoices._positionen_abschliessen` für beide Vorbelegungen.
 
 **Der Vorgangsbezug muss mit** (seit 2026-09-18). `order_confirmation_id`,
 `order_confirmation_number`, `sales_quote_id`, `quote_number`, `order_number`,
@@ -3771,8 +3800,9 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 > **Das Kundenkennzeichen `frei_haus` zählt hier nicht.** Es ist ein Hinweis
 > fürs Lager (Laufzettel, Fracht-Badge) und war noch nie eine Preisregel.
 
-> **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — an sechs
-> Stellen in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur
+> **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — seit
+> 2026-12-09 an einer Stelle (`rechnungsentwurf.STEUERSATZ`), vorher an sechs
+> in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur
 > auf **Belegebene** (`QuoteItem` hat kein solches Feld); ein Beleg mit 7 % käme
 > auf der Rechnung trotzdem mit 19 % an. Die Frachtaufteilung ist auf gemischte
 > Sätze vorbereitet, der Fall entsteht heute nur nicht.

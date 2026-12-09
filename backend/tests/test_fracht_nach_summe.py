@@ -165,10 +165,16 @@ def test_belegfracht_der_ab_zaehlt_die_bestaetigte_menge():
         treffer = re.findall(muster, quelle)
         assert treffer, f"{datei}: kein Aufruf gefunden"
         assert all("bestaetigt=True" in t for t in treffer), (datei, treffer)
-    for datei, aufrufe in (("routes/invoices.py", 2), ("routes/warehouse.py", 1)):
+    # Beide Vorbelegungen holen die Fracht seit 2026-12-09 ueber
+    # `rechnungsentwurf.kopfangaben` - dort steht der eine Aufruf.
+    for datei, aufrufe in (("routes/invoices.py", 0),
+                          ("routes/helpers/rechnungsentwurf.py", 1),
+                          ("routes/warehouse.py", 1)):
         quelle = (BACKEND / datei).read_text(encoding="utf-8")
         assert quelle.count("await rechnungsfracht(db, ") == aufrufe, datei
         assert "belegfracht(" not in quelle, f"{datei}: Rechnungsfracht an `rechnungsfracht` vorbei"
+    rechnungen = (BACKEND / "routes/invoices.py").read_text(encoding="utf-8")
+    assert rechnungen.count("await kopfangaben(") == 2
 
 
 def test_nur_eine_fassung_der_regel():

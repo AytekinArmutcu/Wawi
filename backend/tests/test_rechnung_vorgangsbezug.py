@@ -93,9 +93,16 @@ def test_beide_vorbelegungen_liefern_den_bezug(funktion):
     start = quelle.index(f"async def {funktion}(")
     ende = quelle.index("\n@router", start)
     rumpf = quelle[start:ende]
+    # Den Bezug fuellt seit 2026-12-09 `rechnungsentwurf.kopfangaben` fuer
+    # beide - eine Stelle, die keine von beiden vergessen kann. Der
+    # Kundenname bleibt bei der Vorbelegung (die AB kennt einen Rueckfall).
+    assert "await kopfangaben(" in rumpf, f"{funktion} fuellt den Kopf am Baustein vorbei"
+    assert '"customer_name"' in rumpf, f"{funktion} liefert customer_name nicht"
+    baustein = (BACKEND / "routes" / "helpers" / "rechnungsentwurf.py").read_text(encoding="utf-8")
+    kopf = baustein[baustein.index("async def kopfangaben("):]
     for feld in ("sales_quote_id", "quote_number", "order_number",
-                 "order_confirmation_number", "customer_name", "payment_terms"):
-        assert f'"{feld}"' in rumpf, f"{funktion} liefert {feld} nicht"
+                 "order_confirmation_number", "payment_terms"):
+        assert f'"{feld}"' in kopf, f"kopfangaben liefert {feld} nicht"
 
 
 def test_das_formular_traegt_den_bezug_und_haelt_ihn_beim_bearbeiten():
