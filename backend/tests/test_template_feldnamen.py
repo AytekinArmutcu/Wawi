@@ -27,9 +27,10 @@ from services.template_renderer import (  # noqa: E402
     build_template_lines,
     build_template_lines_keyed,
     build_template_specs,
+    build_template_specs_html,
     field_label,
     field_unit,
-    name_in_der_mail,
+    name_zeigen,
     split_group_specs,
 )
 
@@ -243,15 +244,15 @@ def _tpl_ohne_namen(*schluessel):
     return tpl
 
 
-def test_name_in_der_mail_vorgabe_an():
-    assert name_in_der_mail({"type": "number"}) is True
-    assert name_in_der_mail({"type": "number", "show_label_in_mail": None}) is True   # Altbestand
-    assert name_in_der_mail({"type": "number", "show_label_in_mail": True}) is True
-    assert name_in_der_mail({"type": "number", "show_label_in_mail": False}) is False
-    assert name_in_der_mail({"type": "date", "show_label_in_mail": False}) is False
+def test_name_zeigen_vorgabe_an():
+    assert name_zeigen({"type": "number"}) is True
+    assert name_zeigen({"type": "number", "show_label_in_mail": None}) is True   # Altbestand
+    assert name_zeigen({"type": "number", "show_label_in_mail": True}) is True
+    assert name_zeigen({"type": "number", "show_label_in_mail": False}) is False
+    assert name_zeigen({"type": "date", "show_label_in_mail": False}) is False
     # Ein Schalter-Feld zeigt seinen Namen immer - "Ja" allein sagt nichts.
-    assert name_in_der_mail({"type": "toggle", "show_label_in_mail": False}) is True
-    assert name_in_der_mail(None) is True
+    assert name_zeigen({"type": "toggle", "show_label_in_mail": False}) is True
+    assert name_zeigen(None) is True
 
 
 def test_feld_ohne_namen_zeigt_nur_den_wert():
@@ -279,11 +280,56 @@ def test_schalter_behaelt_den_namen_auch_abgeschaltet():
     assert zeilen["Neutrale Verpackung"] == "Ja"
 
 
-def test_pdf_zeigt_den_namen_immer():
-    """Der Schalter gilt nur fuer die Mail der Einkaufsanfrage."""
+def test_pdf_ohne_namen_wie_die_mail():
+    """Seit 2026-12-09 gilt der Schalter auch fuer die PDFs (Rueckmeldung des
+    Kunden: abgeschaltet stand die Bezeichnung im PDF weiter da)."""
     tmap = _tmap(_tpl_ohne_namen("stanzung", "karton", "termin"))
-    assert dict(build_template_specs(_item(VOLL), tmap, "de"))["Karton"] == "500 Stück"
-    assert "Stanzung" in dict(build_template_specs(_item(VOLL), tmap, "de"))
+    paare = build_template_specs(_item(VOLL), tmap, "de")
+    assert paare == [
+        ("", "Luftloch"),                       # Stanzung ohne Namen
+        ("Durchmesser", "5 mm"),                # ihr Unterfeld entscheidet fuer sich
+        ("", "500 Stück"),
+        ("Neutrale Verpackung", "Ja"),          # ein Schalter-Feld zeigt den Namen immer
+        ("", "12.03.2027"),
+        ("Hinweis", "Bitte flach packen"),
+    ]
+    zeilen = build_template_specs_html(_item(VOLL), tmap, "de")
+    assert zeilen[0] == "Luftloch" and zeilen[2] == "500 Stück"
+    assert zeilen[1] == "<b>Durchmesser:</b> 5 mm"
+    assert "Stanzung" not in "".join(zeilen) and "Karton" not in "".join(zeilen)
+
+
+def test_pdf_schalter_behaelt_den_namen():
+    tmap = _tmap(_tpl_ohne_namen("neutral"))
+    assert dict(build_template_specs(_item(VOLL), tmap, "de"))["Neutrale Verpackung"] == "Ja"
+
+
+def test_pdf_mehrere_eintraege_ohne_namen():
+    tpl = {"id": "tpl-1", "version": 1, "fields": [
+        {"key": "stanzung", "label": "Stanzung", "type": "select", "order": 0,
+         "allow_multiple": True, "show_label_in_mail": False,
+         "options": [{"value": "luft", "label": "Luftloch"}, {"value": "stern", "label": "Stern"}]},
+        {"key": "durchmesser", "label": "Durchmesser", "type": "number", "order": 1, "unit": "mm",
+         "show_label_in_mail": False,
+         "condition": {"field_key": "stanzung", "values": ["luft", "stern"]}},
+    ]}
+    werte = {"stanzung": [
+        {"stanzung": "luft", "children": {"durchmesser": 5}},
+        {"stanzung": "stern", "children": {"durchmesser": 3}},
+    ]}
+    assert build_template_specs_html(_item(werte), _tmap(tpl), "de") == [
+        "Luftloch", "↳ 5 mm", "Stern", "↳ 3 mm"]
+
+
+def test_angebot_pdf_ohne_namen():
+    """Das Angebot reiht die Template-Werte mit „ · “ - auch dort nur der Wert."""
+    from services.pdf_service import PDFService
+
+    dienst = PDFService()
+    dienst.set_templates_data(_tmap(_tpl_ohne_namen("stanzung", "karton")))
+    text = dienst._angebot_beutel(_item(VOLL), {"alternativ": "alternativ"}, "de")
+    assert text.startswith("Luftloch · <b>Durchmesser:</b> 5 mm · 500 Stück · ")
+    assert "Stanzung" not in text and "Karton" not in text
 
 
 def test_mail_ohne_namen():
@@ -362,9 +408,55 @@ def test_pdf_zeilen_mit_uebersetztem_namen_und_einheit():
     assert en["Punching"] == "Air hole"
     assert en["Diameter"] == "5 mm"
     assert "Karton" not in en
-    # Der Schalter steht im PDF wie bisher mit Ja und Nein da.
-    assert dict(build_template_specs(_item({"neutral": False}), _tmap(), "de")) == {
-        "Neutrale Verpackung": "Nein"}
+
+
+def test_pdf_ausgeschalteter_schalter_faellt_weg():
+    """Seit 2026-12-09 wie in der Mail: ein ausgeschalteter Schalter steht
+    nicht im PDF (vorher „Neutrale Verpackung: Nein“)."""
+    assert build_template_specs(_item({"neutral": False}), _tmap(), "de") == []
+    assert dict(build_template_specs(_item({"neutral": True}), _tmap(), "de")) == {
+        "Neutrale Verpackung": "Ja"}
+    ohne = dict(build_template_specs(_item({**VOLL, "neutral": False}), _tmap(), "de"))
+    assert "Neutrale Verpackung" not in ohne and ohne["Karton"] == "500 Stück"
+
+
+def test_pdf_ausgeschalteter_schalter_mit_unterfeld_bleibt():
+    """Haengt an „Aus“ ein sichtbares Unterfeld, bleibt der Schalter stehen -
+    ohne ihn waere das Unterfeld nicht zu verstehen."""
+    tpl = {"id": "tpl-1", "version": 1, "fields": [
+        {"key": "bedruckt", "label": "Bedruckt", "type": "toggle", "order": 0},
+        {"key": "grund", "label": "Grund", "type": "text", "order": 1,
+         "condition": {"field_key": "bedruckt", "values": ["false"]}},
+    ]}
+    mit = build_template_specs(_item({"bedruckt": False, "grund": "Kunde druckt selbst"}), _tmap(tpl), "de")
+    assert mit == [("Bedruckt", "Nein"), ("Grund", "Kunde druckt selbst")]
+    # Ohne Wert im Unterfeld faellt der Schalter weg.
+    assert build_template_specs(_item({"bedruckt": False, "grund": ""}), _tmap(tpl), "de") == []
+
+
+def test_rechnungstext_folgt_denselben_regeln():
+    """`routes/invoices.build_article_description` (der Beschreibungstext der
+    Rechnungsposition) laesst die Bezeichnung und den ausgeschalteten Schalter
+    ebenfalls weg."""
+    import asyncio
+
+    from routes.invoices import build_article_description
+
+    class Sammlung:
+        def __init__(self, doc):
+            self.doc = doc
+
+        async def find_one(self, *args, **kwargs):
+            return self.doc
+
+    class Db:
+        product_settings = Sammlung({})
+        product_template_versions = Sammlung(None)
+        product_templates = Sammlung(_tpl_ohne_namen("karton"))
+
+    text = asyncio.run(build_article_description(
+        _item({"karton": 500, "neutral": False, "hinweis": "Bitte flach packen"}), Db()))
+    assert text.splitlines() == ["500", "Hinweis: Bitte flach packen"]
 
 
 def test_pdf_ohne_neue_angaben_unveraendert():

@@ -76,13 +76,16 @@ describe('FieldEditor – Einheit', () => {
   });
 });
 
-describe('FieldEditor – Bezeichnung in der Mail zeigen', () => {
+describe('FieldEditor – Bezeichnung zeigen (Mail und PDFs)', () => {
   it('ist an und lässt sich abschalten, auch am Zahlenfeld', () => {
     let letzter = null;
     render(<Editor start={feld()} onDraft={(d) => { letzter = d; }} />);
     const schalter = screen.getByTestId('field-mail-label-toggle');
     expect(schalter.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByTestId('field-mail-label-block').textContent).toContain('„Karton: Wert“');
+    // Seit 2026-12-09 gilt der Schalter auch für die PDFs.
+    expect(screen.getByTestId('field-mail-label-block').textContent).toContain('In Mails und auf den PDFs');
+    expect(screen.getByTestId('field-mail-label-block').textContent).not.toContain('immer');
 
     fireEvent.click(schalter);
     expect(letzter.show_label_in_mail).toBe(false);

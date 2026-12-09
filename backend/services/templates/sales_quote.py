@@ -25,6 +25,7 @@ from utils.mengentoleranz import AB_GRENZE, GRENZE, UNTER_GRENZE
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .kopfblock import anschriften, kopfblock_css
+from .brief import FALZMARKEN_HTML, brief_css
 from .order_confirmation import stueck
 
 #: Stil der Ueberschrift „Druck: …“ eines Druck-Blocks (inline, siehe
@@ -345,7 +346,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
             <style>
                 @page {{
                     size: A4;
-                    margin: 36mm 15mm 36mm 15mm;
+                    margin: 36mm 15mm 36mm 25mm;
                     @top-right {{ content: element(kopf); vertical-align: middle; }}
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
@@ -355,6 +356,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 6px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 {kopfblock_css(primary)}
+                {brief_css(rand_oben=36)}
                 .brief {{ margin: 18px 0 14px 0; font-size: 10.5px; }}
                 .ref {{ width: 100%; border-collapse: collapse; font-size: 9.5px; margin-bottom: 6px; }}
                 .ref td {{ text-align: center; padding: 2px; vertical-align: top; }}
@@ -385,6 +387,7 @@ def render(*, nummer, kopf, absenderzeile, customer_name, customer_address, anre
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             <div class="kopf">{logo_html}</div>
             <div class="fuss">{fuss}</div>
 

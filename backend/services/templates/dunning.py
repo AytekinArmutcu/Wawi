@@ -22,6 +22,7 @@ schon escaped, ``logo_html`` ist fertiges Markup.
 from datetime import date, datetime
 
 from services.pdf_security import esc
+from services.templates.brief import FALZMARKEN_HTML, brief_css, px
 from utils.format import kunden_anzeige, number_de
 from utils.tax import country_code
 
@@ -282,7 +283,7 @@ def render(*, firma: dict, kunde: dict | None, zeilen: list, datum, frist,
             <style>
                 @page {{
                     size: A4;
-                    margin: 15mm 15mm 32mm 22mm;
+                    margin: 15mm 15mm 32mm 25mm;
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
                 body {{ font-family: Arial, Helvetica, sans-serif; font-size: 10.5px; line-height: 1.5; color: #111827; margin: 0; padding: 0; }}
@@ -292,6 +293,7 @@ def render(*, firma: dict, kunde: dict | None, zeilen: list, datum, frist,
                 .absender {{ font-size: 7.5px; text-decoration: underline; margin-top: 28px; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 .empfaenger {{ font-size: 11.5px; line-height: 1.45; min-height: 95px; }}
+                {brief_css(rand_oben=15, davor=px(62))}
                 .ort-datum {{ text-align: right; font-size: 11px; margin-top: 18px; }}
                 h1 {{ font-size: 21px; font-weight: 700; margin: 34px 0 14px 0; letter-spacing: 0.2px; }}
                 .brief p {{ margin: 0 0 10px 0; }}
@@ -312,11 +314,12 @@ def render(*, firma: dict, kunde: dict | None, zeilen: list, datum, frist,
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             {fusszeile(info)}
             <div class="logo">{firma.get('logo_html') or ''}</div>
 
             <div class="absender">{absender}</div>
-            <div class="empfaenger">{empfaenger}</div>
+            <div class="empfaenger fenster">{empfaenger}</div>
 
             <div class="ort-datum">{ort_datum}</div>
 

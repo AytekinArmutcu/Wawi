@@ -51,7 +51,8 @@ from .helpers import (
 from utils.pricing import (calculate_item_cliche, document_lines, effective_quantity, getilgt,
                           invoice_position_price, positions_without_price,
                           resolve_cliche_multiplier, skonto_gilt, skontobetrag)
-from utils.format import kunden_anzeige, masse_text, masszahl
+from utils.format import kunden_anzeige, masslegende, masszahl, masszeile
+from services.template_renderer import name_zeigen
 from utils.liefertermine import als_speicherdatum, deutsche_zeit
 
 import logging
@@ -2890,11 +2891,6 @@ async def create_final_invoice(invoice_id: str, data: dict = Body(...), current_
 
 FINISH_MAP = {"matte": "MATT", "glossy": "GLÄNZEND", "semi_gloss": "HALBGLÄNZEND"}
 SIDES_MAP = {"one_sided": "1-seitig", "two_sided": "2-seitig"}
-EXTRA_DIM_FIELDS = [
-    ('bottom_width', 'Breite unten'), ('bottom_fold', 'Bodenfalte'),
-    ('header_size', 'Header'), ('side_pocket', 'Seitentasche'),
-    ('folds', 'Falten'), ('flap', 'Klappe'),
-]
 
 async def resolve_article_number(item: dict, db) -> str:
     """Resolve article_number from item fields or articles collection."""
@@ -2948,18 +2944,12 @@ async def build_article_description(item: dict, db=None) -> str:
     # 1. Dimensions
     # masse_text (mit masszahl): roh stand hier "89.0 x 67.0 mm" auf der
     # Rechnung (bis 2026-09-28), ohne Laenge "400 x - mm" (bis 2026-11-26).
-    format_text = masse_text(item.get('width'), item.get('length'))
+    # Alle Masse in einer Zeile wie auf den Belegen ("160 x 250 + 50 mm",
+    # `utils/format.masszeile`, seit 2026-12-09), die Legende in Klammern.
+    format_text = masszeile(item)
     if format_text:
-        lines.append(format_text)
-
-    # Extra dimensions
-    extras = []
-    for field, lbl in EXTRA_DIM_FIELDS:
-        v = item.get(field)
-        if v:
-            extras.append(f"{lbl}: {masszahl(v)} mm")
-    if extras:
-        lines.append(" | ".join(extras))
+        legende = masslegende(item)
+        lines.append(f"{format_text} ({legende})" if legende else format_text)
 
     # 2. Weight
     weight = item.get('weight_per_1000')
@@ -3071,7 +3061,12 @@ async def build_article_description(item: dict, db=None) -> str:
                 rendered = resolve_single(f, raw)
                 if rendered is None or rendered == '':
                     continue
-                lines.append(f"{f.get('label') or key}: {rendered}")
+                # Wie auf den Belegen (`template_renderer.build_template_specs`,
+                # seit 2026-12-09): ein ausgeschalteter Schalter faellt weg,
+                # ein Feld ohne Bezeichnung zeigt nur den Wert.
+                if f.get('type') == 'toggle' and not raw:
+                    continue
+                lines.append(f"{f.get('label') or key}: {rendered}" if name_zeigen(f) else rendered)
 
     return '\n'.join(lines)
 
