@@ -130,6 +130,11 @@ class SampleMovement(BaseModel):
     # Ziel bei OUT
     customer_id: Optional[str] = None
     customer_name: Optional[str] = None
+    #: Bei IN: der Kunde, aus dessen Ware zugebucht wurde (seit 2026-12-09).
+    #: Nur die ID - darueber findet die Auskunft nach Art. 15 die Zubuchung
+    #: (`auskunft.KUNDE`). Ein eigenes Feld, damit `customer_id` das Ziel
+    #: einer Entnahme bleibt. Aeltere Zubuchungen haben es nicht.
+    origin_customer_id: Optional[str] = None
 
     note: Optional[str] = None
     created_by: Optional[str] = None

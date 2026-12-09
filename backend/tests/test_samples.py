@@ -561,6 +561,64 @@ def test_liste_nennt_die_gesamtzahl(incoming_item):
     assert "X-Truncated" not in r.headers
 
 
+# ---------------------------------------------------------------------------
+# Auskunft und Loeschen (seit 2026-12-09)
+# ---------------------------------------------------------------------------
+
+def test_zubuchung_merkt_sich_den_kunden_als_kennung(incoming_item):
+    """Darueber findet die Auskunft nach Art. 15 die Zubuchung."""
+    ctx = incoming_item
+    sample_id = _book_sample(ctx, 10).json()["sample_id"]
+    bewegung = ctx["session"].get(
+        f"{BASE_URL}/api/samples/{sample_id}/movements", timeout=TIMEOUT).json()[0]
+    assert bewegung["movement_type"] == "in"
+    assert bewegung["origin_customer_id"] == ctx["customer"]["id"]
+    assert not bewegung.get("customer_id"), "das bleibt das Ziel einer Entnahme"
+
+
+def test_auskunft_nennt_das_muster_ohne_die_gegenseite(incoming_item):
+    """Kunde und Lieferant finden ihr Muster in der Auskunft - der Kunde ohne
+    den Lieferanten, der Lieferant ohne den Kunden, beide ohne Lagerplatz."""
+    ctx = incoming_item
+    s = ctx["session"]
+    sample_id = _book_sample(ctx, 10, location="Regal Geheim").json()["sample_id"]
+
+    for pfad, gegenseite in (
+            (f"/api/customers/{ctx['customer']['id']}/export", ctx["supplier"]["name"]),
+            (f"/api/suppliers/{ctx['supplier']['id']}/export", ctx["customer"]["company"])):
+        r = s.get(f"{BASE_URL}{pfad}", timeout=TIMEOUT)
+        assert r.status_code == 200, r.text
+        daten = r.json()["daten"]
+        assert [m["id"] for m in daten["sample_articles"]["eintraege"]] == [sample_id], pfad
+        assert daten["sample_articles"]["eintraege"][0]["quantity"] == 10
+        bewegungen = daten["sample_movements"]["eintraege"]
+        assert [(b["movement_type"], b["quantity"]) for b in bewegungen] == [("in", 10)], pfad
+        muster_teil = repr(daten["sample_articles"]) + repr(daten["sample_movements"])
+        assert gegenseite not in muster_teil, pfad
+        assert "Regal Geheim" not in muster_teil, pfad
+
+
+def test_geloeschter_kunde_verschwindet_vom_muster(incoming_item):
+    """Das Muster und sein Bestand bleiben, Name und Kennung gehen - auch wenn
+    der Kunde wegen seiner Bestellung nur gesperrt wird."""
+    ctx = incoming_item
+    s = ctx["session"]
+    sample_id = _book_sample(ctx, 10).json()["sample_id"]
+
+    r = s.delete(f"{BASE_URL}/api/customers/{ctx['customer']['id']}", timeout=TIMEOUT)
+    assert r.status_code == 200, r.text
+    assert r.json()["muster"] == {"muster": 1, "bewegungen": 1}
+
+    sample = s.get(f"{BASE_URL}/api/samples/{sample_id}", timeout=TIMEOUT).json()
+    assert sample["quantity"] == 10
+    assert sample["customer_id"] is None and sample["customer_name"] is None
+    assert sample["customers"] == [] and sample["customer_ids"] == []
+    # Der Lieferant ist nicht geloescht worden.
+    assert sample["supplier_id"] == ctx["supplier"]["id"]
+    bewegung = s.get(f"{BASE_URL}/api/samples/{sample_id}/movements", timeout=TIMEOUT).json()[0]
+    assert bewegung["origin_customer_id"] is None and bewegung["quantity"] == 10
+
+
 def test_unknown_sample_returns_404(session):
     r = session.get(f"{BASE_URL}/api/samples/{uuid.uuid4()}", timeout=TIMEOUT)
     assert r.status_code == 404

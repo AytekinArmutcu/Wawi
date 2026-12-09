@@ -106,11 +106,17 @@ def test_ein_betreuter_kunde_ist_kein_beleg(wegwerf):
         "der betreute Kunde wurde wie ein Beleg bereinigt"
 
 
-def test_nur_die_partnertabelle_hat_verweise():
+def test_verweise_sind_abgezaehlt():
+    """Ein Verweis haelt die Person nicht fest und wird beim Loeschen nicht wie
+    ein Beleg bereinigt - jeder braucht deshalb eine Stelle, die ihn abraeumt.
+    Der Partner: `kunden_ohne_vertreter` im Loesch-Endpunkt. Das Musterlager
+    (seit 2026-12-09): `sample_service.herkunft_entfernen`."""
     from routes.helpers import auskunft
 
-    for tabelle in (auskunft.KUNDE, auskunft.LIEFERANT, auskunft.MITARBEITER):
-        assert not [f for f in tabelle if f.verweis]
+    muster = ["sample_articles", "sample_movements"]
+    assert [f.sammlung for f in auskunft.KUNDE if f.verweis] == muster
+    assert [f.sammlung for f in auskunft.LIEFERANT if f.verweis] == muster
+    assert not [f for f in auskunft.MITARBEITER if f.verweis]
     assert [f.sammlung for f in auskunft.PARTNER if f.verweis] == ["customers"]
 
 

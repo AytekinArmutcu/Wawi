@@ -38,6 +38,8 @@ import re
 import secrets
 from datetime import datetime, timezone
 
+from services.sample_service import herkunft_entfernen
+
 from . import auskunft
 from .auth import hash_password
 
@@ -379,6 +381,11 @@ async def ganz_weg(db, fundstellen: tuple, werte: list) -> dict:
 # Die drei Wege
 # ---------------------------------------------------------------------------
 
+#: Wessen Angaben am Musterlager haengen, und unter welchem Namen
+#: `sample_service.herkunft_entfernen` sie entgegennimmt.
+MUSTER_HERKUNFT = {"customers": "kunde_id", "suppliers": "lieferant_id"}
+
+
 async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
                                     fundstellen: tuple, werte: list,
                                     pseudonym) -> dict:
@@ -391,6 +398,15 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
     kennung = satz["id"]
     haengt_dran = await referenzen(db, fundstellen, werte, ohne=(sammlung,) + GANZ_WEG)
 
+    # Das Musterlager: Name und Kennung gehen, das Muster bleibt (seit
+    # 2026-12-09). In **beiden** Ausgaengen - auch ein Kunde, der wegen seiner
+    # Belege gesperrt stehen bleibt, verschwindet vom Muster; dort gibt es
+    # keine Aufbewahrungspflicht. Vor dem Loeschen des Satzes: scheitert das,
+    # fehlt nur der Name an einem Muster.
+    muster = {}
+    if sammlung in MUSTER_HERKUNFT:
+        muster = await herkunft_entfernen(db, **{MUSTER_HERKUNFT[sammlung]: kennung})
+
     # Was ohne Belegfunktion an ihr haengt, geht in jedem Fall.
     entfernt = await ganz_weg(db, fundstellen, werte)
 
@@ -400,6 +416,7 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
             "art": "geloescht",
             "meldung": "Es hing kein Beleg daran - der Datensatz ist vollstaendig geloescht.",
             "entfernt": entfernt,
+            "muster": muster,
         }
 
     bereinigt = await belege_bereinigen(
@@ -415,6 +432,7 @@ async def loesche_geschaeftspartner(db, *, sammlung: str, satz: dict,
         "belege": haengt_dran,
         "bereinigt": bereinigt,
         "entfernt": entfernt,
+        "muster": muster,
     }
 
 

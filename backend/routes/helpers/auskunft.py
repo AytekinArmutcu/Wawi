@@ -130,6 +130,27 @@ INTERN_PROVISION_IM_KUNDENEXPORT = (
     "commission_rate", "commission_amount", "partner_id", "partner_name",
 )
 
+#: Was die Auskunft von einem **Muster** nennt (Entscheidung des Nutzers,
+#: 2026-12-09): die Ware und ihren Bestand. Nicht den Lagerplatz, nicht die
+#: interne Notiz - und vor allem keine Namen und Kennungen: ein Muster waechst
+#: ueber die Ware mehrerer Kunden zusammen, ``customer_name`` ist der der
+#: **ersten** Buchung und damit oft der eines anderen. Eine Positivliste,
+#: damit ein neues Feld am Muster nicht von selbst in die Auskunft geraet.
+MUSTER_IN_DER_AUSKUNFT = (
+    "id", "article_name", "variant_number", "width", "length", "bottom_width",
+    "bottom_fold", "header_size", "side_pocket", "folds", "flap", "material",
+    "material_thickness", "material_look", "compound_materials", "print_sides",
+    "color_count", "print_motif", "template_values", "quantity", "created_at",
+    "updated_at",
+)
+
+#: Ebenso von einer Muster-Bewegung: Art, Menge, Bestand danach, Datum und
+#: die Bestellnummer. Ohne Notiz (interner Freitext), ohne Namen.
+MUSTERBEWEGUNG_IN_DER_AUSKUNFT = (
+    "id", "sample_id", "movement_type", "quantity", "quantity_after",
+    "source_order_number", "created_at",
+)
+
 KUNDE: tuple = (
     Fundstelle("customers", ("id",), "Stammsatz"),
     Fundstelle("customer_history", ("customer_id",), "Kontakthistorie",
@@ -175,6 +196,19 @@ KUNDE: tuple = (
                "Kommissionierung und Lagerbestand"),
     Fundstelle("registered_freight", ("customer_id",), "Angemeldete Fracht"),
     Fundstelle("delivery_notes", ("customer_id",), "Lieferscheine"),
+
+    # Das Musterlager (seit 2026-12-09; bis dahin fehlte es hier, obwohl am
+    # Muster Name und Kennung des Kunden stehen). **Nur ein Verweis**: ein
+    # Muster haelt den Kunden nicht fest; beim Loeschen leert
+    # `sample_service.herkunft_entfernen` Name und Kennung, das Muster bleibt.
+    Fundstelle("sample_articles", ("customer_id", "customer_ids"),
+               "Muster aus Ware dieses Kunden",
+               nur=MUSTER_IN_DER_AUSKUNFT, verweis=True),
+    # `customer_id`: ein Muster ging an ihn. `origin_customer_id`: aus seiner
+    # Ware wurde zugebucht.
+    Fundstelle("sample_movements", ("customer_id", "origin_customer_id"),
+               "Muster: Zubuchungen aus seiner Ware und Entnahmen an ihn",
+               nur=MUSTERBEWEGUNG_IN_DER_AUSKUNFT, verweis=True),
     # `packing_lists` wird nur noch gelesen (Belegzeitachse des Kunden,
     # `customers.py::get_customer_documents`); geschrieben hat sie zuletzt eine
     # aeltere Fassung. Sie steht hier, weil eine Auskunft nicht davon abhaengen
@@ -221,6 +255,14 @@ LIEFERANT: tuple = (
                ohne=("file_data",)),
     Fundstelle("invoices", ("supplier_id",), "Eingangsrechnungen (Buchhaltung)"),
     Fundstelle("articles", ("supplier_id",), "Produkte mit diesem Lieferanten"),
+    # Das Musterlager, spiegelbildlich zum Kunden - ohne den Kunden, ohne
+    # Lagerplatz und Notiz. Nur ein Verweis (siehe `KUNDE`).
+    Fundstelle("sample_articles", ("supplier_id", "supplier_ids"),
+               "Muster aus Ware dieses Lieferanten",
+               nur=MUSTER_IN_DER_AUSKUNFT, verweis=True),
+    Fundstelle("sample_movements", ("supplier_id",),
+               "Muster: Zubuchungen aus seinen Lieferungen",
+               nur=MUSTERBEWEGUNG_IN_DER_AUSKUNFT, verweis=True),
     Fundstelle("sent_emails", ("supplier_id",), "Versendete E-Mails",
                sortierung="sent_at"),
 )
