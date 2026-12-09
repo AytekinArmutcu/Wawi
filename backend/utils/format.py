@@ -108,6 +108,101 @@ def masse_text(breite, laenge, sprache: str = "de", zahl=masszahl,
 
 
 
+#: Die weiteren Masse einer Position in der Reihenfolge des Formulars, mit
+#: ihrer Bezeichnung je Belegsprache. Eine Liste fuer Mail und PDFs - bis
+#: 2026-12-09 stand sie in `pdf_service` (dort weiter als `EXTRA_DIM_FIELDS`
+#: importierbar) und ein zweites Mal, nur deutsch, in `routes/invoices`.
+WEITERE_MASSE = [
+    ('bottom_width', {'de': 'Breite unten', 'en': 'Bottom width', 'tr': 'Taban genişliği'}),
+    ('bottom_fold', {'de': 'Bodenfalte', 'en': 'Bottom gusset', 'tr': 'Taban körüğü'}),
+    ('header_size', {'de': 'Header', 'en': 'Header', 'tr': 'Başlık'}),
+    ('side_pocket', {'de': 'Seitentasche', 'en': 'Side gusset', 'tr': 'Yan körük'}),
+    ('folds', {'de': 'Falten', 'en': 'Folds', 'tr': 'Katlar'}),
+    ('flap', {'de': 'Klappe', 'en': 'Flap', 'tr': 'Kapak'}),
+]
+
+
+def weiteres_mass_label(feld: str, sprache: str = "de") -> str:
+    """Die Bezeichnung eines weiteren Masses in der Belegsprache; unbekannte
+    Sprache heisst Deutsch, ein unbekanntes Feld sein Schluessel."""
+    for name, labels in WEITERE_MASSE:
+        if name == feld:
+            return labels.get(sprache) or labels["de"]
+    return feld
+
+
+def weitere_masse(item: dict) -> list:
+    """``[(feld, wert)]`` der gesetzten weiteren Masse (`WEITERE_MASSE`),
+    roh; leer, ``None`` und 0 zaehlen nicht."""
+    return [(feld, item.get(feld)) for feld, _labels in WEITERE_MASSE
+            if not mass_fehlt(item.get(feld))]
+
+
+def masszeile(item: dict, sprache: str = "de", zahl=masszahl) -> str:
+    """Alle Masse einer Position in **einer** Zeile, die Einheit einmal am
+    Ende - die eine Regel fuer die Einkaufsanfrage-Mail und alle Beleg-PDFs
+    (seit 2026-12-09, vom Kunden so verlangt).
+
+    * ohne weiteres Mass wie `masse_text`: ``160 x 250 mm``, ``Breite 400 mm``
+    * mit weiteren Massen: ``160 x 250 + 50 mm``, ``160 x 250 + 35 + 50 mm``
+    * ohne Laenge (Rollenware): ``400 + 30 mm``
+    * nur weitere Masse: ``30 + 40 mm``
+
+    Was die Zahlen bedeuten, sagt `masslegende`. Vorher schrieb das PDF jedes
+    weitere Mass in eine eigene Zeile mit Namen („Klappe: 50 mm“), die Mail
+    haengte an jedes Mass ein eigenes „mm“ („160 x 250 mm + 50 mm“), davor
+    Kuerzel („+ K 50“).
+
+    ``zahl`` formatiert jede Zahl (Vorgabe `masszahl`; die Mail gibt ihr
+    ``_fmt_dim`` mit). Nicht escaped, wie `masse_text`.
+    """
+    breite, laenge = item.get('width'), item.get('length')
+    weitere = weitere_masse(item)
+    if not weitere:
+        return masse_text(breite, laenge, sprache, zahl=zahl)
+    hat_breite, hat_laenge = not mass_fehlt(breite), not mass_fehlt(laenge)
+    if hat_breite and hat_laenge:
+        teile = [f"{zahl(breite)} x {zahl(laenge)}"]
+    elif hat_breite or hat_laenge:
+        # Das Wort „Breite“ wandert in die Legende.
+        teile = [str(zahl(breite if hat_breite else laenge))]
+    else:
+        teile = []
+    teile += [str(zahl(wert)) for _feld, wert in weitere]
+    return " + ".join(teile) + " mm"
+
+
+def masslegende(item: dict, sprache: str = "de", immer: bool = False) -> str:
+    """Was die Zahlen von `masszeile` der Reihe nach bedeuten, in der
+    Belegsprache: ``Breite x Länge + Falten + Klappe``. Steht klein unter der
+    Masszeile.
+
+    * kein weiteres Mass: keine Legende
+    * **genau ein** weiteres Mass neben Breite und Laenge: keine Legende
+      (``160 x 250 + 50 mm`` - beim Produkt meist eindeutig, so vom Nutzer
+      entschieden); ``immer=True`` zeigt sie trotzdem (das Angebot, das unter
+      dem Format schon immer „Breite x Länge“ nennt)
+    * ab zwei weiteren Massen: immer
+    * ohne Breite oder ohne Laenge schon ab einem weiteren Mass
+      (``Breite + Bodenfalte``) - die Masszeile nennt das Wort dann nicht mehr
+    """
+    weitere = weitere_masse(item)
+    if not weitere:
+        return ""
+    hat_breite = not mass_fehlt(item.get('width'))
+    hat_laenge = not mass_fehlt(item.get('length'))
+    wort_breite, wort_laenge = MASS_WOERTER.get(sprache) or MASS_WOERTER["de"]
+    if hat_breite and hat_laenge:
+        if len(weitere) < 2 and not immer:
+            return ""
+        teile = [f"{wort_breite} x {wort_laenge}"]
+    elif hat_breite or hat_laenge:
+        teile = [wort_breite if hat_breite else wort_laenge]
+    else:
+        teile = []
+    return " + ".join(teile + [weiteres_mass_label(feld, sprache) for feld, _wert in weitere])
+
+
 def komma_text(value, decimals: int = 2) -> str:
     """12.5 → ``12,50`` - ohne Tausenderpunkt, wie der Transport-Dialog im
     Browser (``toFixed(2).replace('.', ',')``) es an den Make-Webhook schickt."""

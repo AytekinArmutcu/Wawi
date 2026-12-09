@@ -159,7 +159,8 @@ def test_zahlungsfrist_als_zahl_in_der_sprache():
 
 def test_lieferant_mit_land_und_ansprechpartner():
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="tr")
-    empfaenger = html.split('<td class="empfaenger">')[1].split("</td>")[0]
+    # Die Anschrift steht im Fenster des Briefumschlags (`templates/brief`).
+    empfaenger = html.split('<td class="empfaenger"><div class="fenster">')[1].split("</div>")[0]
     assert empfaenger == ("AS Plastik Ambalaj<br>Yassiören Mah. Mediha Sok.<br>"
                           "34277 Arnavutköy - Istanbul<br>Türkei<br>İlgili kişi: Ayşe Demir")
     # Absenderzeile wie Lieferschein und Gutschrift
@@ -367,7 +368,8 @@ def test_fusszeile_dreispaltig_wie_die_rechnung_in_der_sprache(sprache, zeilen):
 def test_fusszeile_als_running_element_mit_platz_wie_die_rechnung():
     html = _service().generate_purchase_order_html(_bestellung(), LIEFERANT, language="de")
     assert "@bottom-left { content: element(fuss); vertical-align: top; width: 100%; }" in html
-    assert "margin: 36mm 15mm 36mm 15mm;" in html
+    # Linker Rand 25 mm seit dem Briefaufbau nach DIN 5008 (2026-12-09).
+    assert "margin: 36mm 15mm 36mm 25mm;" in html
     assert ".fuss { position: running(fuss); width: 100%; padding-top: 8px;" in html
     assert "text-align: center" not in html.split(".fuss {")[1].split("}")[0]
 

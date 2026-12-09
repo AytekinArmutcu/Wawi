@@ -20,6 +20,7 @@ from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
 from .kopfblock import anschriften, kopfblock_css
+from .brief import FALZMARKEN_HTML, brief_css
 
 LANG = {
     "de": {
@@ -97,7 +98,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
     """
     t = texte(sprache)
     kopfblock = anschriften(empfaenger_html, beschriftungen=t["kopf"], nummer=nummer,
-                            datum=kopf.get("datum", ""), kopf=kopf)
+                            datum=kopf.get("datum", ""), kopf=kopf, mit_bearbeiter=False)
     # Nummer und Datum stehen nur im Kopfblock (Entscheidung des Betreibers,
     # keine Dopplung); die drei Kaesten: Kunde/Projekt, Termine, Konditionen.
     kasten1 = kasten([(t["customer_nr"], kopf.get("kundennummer", "")),
@@ -129,7 +130,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             <style>
                 @page {{
                     size: A4;
-                    margin: 36mm 15mm 36mm 15mm;
+                    margin: 36mm 15mm 36mm 25mm;
                     @top-right {{ content: element(kopf); vertical-align: middle; }}
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
@@ -139,7 +140,8 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 {kopfblock_css(primary)}
-                h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
+                {brief_css(rand_oben=36)}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 16px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 30px; }}
                 .positionen th {{ text-align: left; font-size: 11px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
@@ -161,6 +163,7 @@ def render(*, sprache, nummer, kopf, absenderzeile, empfaenger_html, logo_html,
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             <div class="kopf">{logo_html}</div>
             <div class="fuss">{fuss}</div>
 

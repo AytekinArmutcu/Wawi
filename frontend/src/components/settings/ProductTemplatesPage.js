@@ -801,10 +801,10 @@ const ProductTemplatesPage = ({ apiClient, embedded = false }) => {
                             <Badge
                               variant="outline"
                               className="text-xs text-gray-500"
-                              title="In der Mail der Einkaufsanfrage steht nur der Wert, ohne die Bezeichnung davor."
+                              title="In Mails und auf den PDFs steht nur der Wert, ohne die Bezeichnung davor."
                               data-testid={`field-mail-label-badge-${f.id}`}
                             >
-                              Mail ohne Bezeichnung
+                              Ohne Bezeichnung
                             </Badge>
                           )}
                           {f.condition && f.condition.field_key && (() => {
@@ -1291,20 +1291,20 @@ export const FieldEditor = ({ draft, setDraft, needsOptions, addOption, updateOp
       )}
     </div>
 
-    {/* Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert? Ein
-        Ja/Nein-Feld zeigt ihn immer - „Ja“ allein sagt nichts. */}
+    {/* Steht der Feldname vor dem Wert - in der Mail der Einkaufsanfrage und
+        auf allen Beleg-PDFs (seit 2026-12-09 auch dort)? Ein Ja/Nein-Feld
+        zeigt ihn immer - „Ja“ allein sagt nichts. */}
     {draft.type !== 'toggle' && (
       <div
         className="border-t border-gray-100 pt-3 flex items-start justify-between gap-4"
         data-testid="field-mail-label-block"
       >
         <div>
-          <Label>Bezeichnung in der Mail zeigen</Label>
+          <Label>Bezeichnung zeigen</Label>
           <p className="text-[11px] text-gray-500">
             {draft.show_label_in_mail !== false
-              ? `In der Mail der Einkaufsanfrage steht „${draft.label || 'Bezeichnung'}: Wert“.`
-              : 'In der Mail der Einkaufsanfrage steht nur der Wert.'}
-            {' '}Auf den PDFs steht die Bezeichnung immer.
+              ? `In Mails und auf den PDFs steht „${draft.label || 'Bezeichnung'}: Wert“.`
+              : 'In Mails und auf den PDFs steht nur der Wert, ohne die Bezeichnung davor.'}
           </p>
         </div>
         <Switch

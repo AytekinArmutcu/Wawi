@@ -120,7 +120,7 @@ def _text(html: str) -> str:
 
 def _info(html: str) -> str:
     """Text des Kopfblocks rechts neben der Anschrift."""
-    return _text("<body>" + html.split('<td class="info">')[1].split("</table></td>")[0])
+    return _text("<body>" + html.split('<td class="info">')[1].split("</table></div></td>")[0])
 
 
 def _kaesten(html: str) -> list:
@@ -139,9 +139,9 @@ def _firma():
 
 def test_kopfwerte_mit_durchwahl_und_eigener_adresse():
     from services.templates.kopfblock import kopfwerte
+    # Seit 2026-12-09 ohne Fax (Rueckmeldung des Kunden).
     assert kopfwerte(BEARBEITER, _firma()) == {
-        "bearbeiter": "Nur Okuslu", "tel": "0451 880523-14",
-        "fax": "0451 880523-99", "email": "nur@enol.example"}
+        "bearbeiter": "Nur Okuslu", "tel": "0451 880523-14", "email": "nur@enol.example"}
 
 
 @pytest.mark.parametrize("bearbeiter", [
@@ -152,7 +152,7 @@ def test_kopfwerte_ohne_durchwahl_und_adresse_die_firma(bearbeiter):
     from services.templates.kopfblock import kopfwerte
     werte = kopfwerte(bearbeiter, _firma())
     assert werte["tel"] == "0451 880523-0"
-    assert werte["fax"] == "0451 880523-99"
+    assert "fax" not in werte
     assert werte["email"] == "info@enol.example"
     assert werte["bearbeiter"] == ("Nur Okuslu" if bearbeiter and bearbeiter.get("last_name") else "")
 
@@ -173,16 +173,22 @@ def test_kopfwerte_escaped():
     assert werte["email"] == "a&lt;b&gt;@x.example"
 
 
-def test_ohne_firmenfax_bleibt_die_zeile_stehen():
-    from services.pdf_service import PDFService
-    s = PDFService()
-    s.set_company_info({**FIRMA, "fax": None})
-    s.set_translation_data({}, [])
-    s.set_templates_data({})
-    s.set_cliche_multipliers({})
-    html = s.generate_purchase_order_html(_bestellung(), LIEFERANT, language="de",
-                                          kontext={"bearbeiter": BEARBEITER})
-    assert "Tel.: 0451 880523-14 Fax: E-Mail: nur@enol.example" in _info(html)
+@pytest.mark.parametrize("beleg", ["bestellung", "rechnung", "angebot"])
+def test_kein_fax_im_kopfblock(beleg):
+    """Seit 2026-12-09 steht das Fax in keinem Kopfblock mehr - auch wenn die
+    Firmendaten eines tragen (in der Fusszeile bleibt es)."""
+    if beleg == "bestellung":
+        html = _bestell_html()
+    elif beleg == "rechnung":
+        html = _rechnungs_html()
+    else:
+        angebot = {"id": "a-1", "quote_number": "ANG-2026-00077", "customer_id": "k-1",
+                   "quote_date": "2026-10-21T00:00:00", "items": []}
+        html = _service().generate_sales_quote_html(angebot, KUNDE, language="de",
+                                                    business_rules={}, kontext={"bearbeiter": BEARBEITER})
+    info = _info(html)
+    assert "Fax" not in info and "0451 880523-99" not in info
+    assert "Tel.:" in info and "E-Mail:" in info
 
 
 # ---------------------------------------------------------------------------
@@ -190,17 +196,23 @@ def test_ohne_firmenfax_bleibt_die_zeile_stehen():
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("sprache,erwartet", [
-    ("de", "Bearbeiter: Nur Okuslu Bestell-Nr.: BEST-2026-00042 Bestelldatum: 21.10.2026 "
-           "Tel.: 0451 880523-14 Fax: 0451 880523-99 E-Mail: nur@enol.example"),
-    ("en", "Handled by: Nur Okuslu Order No.: BEST-2026-00042 Order date: 21.10.2026 "
-           "Phone: 0451 880523-14 Fax: 0451 880523-99 Email: nur@enol.example"),
-    ("tr", "İlgili: Nur Okuslu Sipariş No: BEST-2026-00042 Sipariş tarihi: 21.10.2026 "
-           "Tel.: 0451 880523-14 Faks: 0451 880523-99 E-posta: nur@enol.example"),
+    ("de", "Bestell-Nr.: BEST-2026-00042 Bestelldatum: 21.10.2026 "
+           "Tel.: 0451 880523-0 E-Mail: info@enol.example"),
+    ("en", "Order No.: BEST-2026-00042 Order date: 21.10.2026 "
+           "Phone: 0451 880523-0 Email: info@enol.example"),
+    ("tr", "Sipariş No: BEST-2026-00042 Sipariş tarihi: 21.10.2026 "
+           "Tel.: 0451 880523-0 E-posta: info@enol.example"),
 ])
 def test_bestellung_kopfblock_je_sprache(sprache, erwartet):
+    """Seit 2026-12-09 (Rueckmeldung des Kunden): kein Bearbeiter, Zentrale
+    und allgemeine Adresse der Firma, kein Fax. Vorher standen Name,
+    Durchwahl und Adresse des Anlegers da - fuer den Lieferanten oft der
+    falsche Name."""
     html = _bestell_html(sprache)
     assert _info(html) == erwartet
     assert '<td class="nr">BEST-2026-00042</td>' in html
+    for wort in ("Nur Okuslu", "Bearbeiter", "Handled by", "İlgili:", "880523-14", "nur@enol.example"):
+        assert wort not in _info(html), wort
 
 
 def test_bestellung_kopfblock_wie_im_angebot():
@@ -211,7 +223,10 @@ def test_bestellung_kopfblock_wie_im_angebot():
     html = _bestell_html()
     assert kopfblock_css(PRIMARY_COLOR) in html
     assert f".info .nr {{ color: {PRIMARY_COLOR}; font-weight: 700; }}" in html
-    assert "width: 58%" in html and "width: 42%; border-left: 1px solid" in html
+    assert "width: 58%" in html and "width: 42%" in html
+    # Die Linie haengt am Block, nicht an der (hohen) Zelle.
+    assert ".infoblock { display: inline-block; border-left: 1px solid" in html
+    assert '<td class="info"><div class="infoblock"><table>' in html
     assert "position: running(kopf)" in html
     stellen = [html.index(t) for t in ('<div class="absender">', '<td class="empfaenger">',
                                        '<td class="info">', "<h1>")]
@@ -220,10 +235,11 @@ def test_bestellung_kopfblock_wie_im_angebot():
                                          .split("</td>")[0])
 
 
-def test_bestellung_ohne_bearbeiter_die_firmendaten():
-    info = _info(_bestell_html(bearbeiter=None))
-    assert info == ("Bearbeiter: Bestell-Nr.: BEST-2026-00042 Bestelldatum: 21.10.2026 "
-                    "Tel.: 0451 880523-0 Fax: 0451 880523-99 E-Mail: info@enol.example")
+def test_bestellung_gleich_mit_und_ohne_bearbeiter():
+    """Der Anleger spielt fuer den Kopfblock der Bestellung keine Rolle mehr."""
+    assert _info(_bestell_html(bearbeiter=None)) == _info(_bestell_html()) == (
+        "Bestell-Nr.: BEST-2026-00042 Bestelldatum: 21.10.2026 "
+        "Tel.: 0451 880523-0 E-Mail: info@enol.example")
 
 
 def test_bestellung_bestelldatum_vor_dem_anlagedatum():
@@ -249,7 +265,7 @@ def test_rechnung_kopfblock():
     html = _rechnungs_html()
     assert _info(html) == ("Bearbeiter: Nur Okuslu Rechnungs-Nr.: AR-2026-00042 "
                            "Rechnungsdatum: 22.10.2026 Tel.: 0451 880523-14 "
-                           "Fax: 0451 880523-99 E-Mail: nur@enol.example")
+                           "E-Mail: nur@enol.example")
     assert '<td class="nr">AR-2026-00042</td>' in html
     stellen = [html.index(t) for t in ('<div class="absender">', '<td class="empfaenger">',
                                        '<td class="info">', "<h1>RECHNUNG</h1>")]
@@ -261,7 +277,7 @@ def test_rechnung_kopfblock():
 def test_rechnung_ohne_bearbeiter_die_firmendaten():
     info = _info(_rechnungs_html(bearbeiter=None))
     assert info == ("Bearbeiter: Rechnungs-Nr.: AR-2026-00042 Rechnungsdatum: 22.10.2026 "
-                    "Tel.: 0451 880523-0 Fax: 0451 880523-99 E-Mail: info@enol.example")
+                    "Tel.: 0451 880523-0 E-Mail: info@enol.example")
 
 
 def test_rechnung_kasten_eins_mit_lieferschein_und_referenz():
@@ -287,9 +303,13 @@ def test_rechnung_datum_aus_dem_anlagedatum():
 def test_kopfblock_escaped(beleg):
     feind = {"first_name": FETT, "last_name": "O", "phone": "<i>14</i>", "email": "a<b>@x.example"}
     html = _bestell_html(bearbeiter=feind) if beleg == "bestellung" else _rechnungs_html(bearbeiter=feind)
-    info = html.split('<td class="info">')[1].split("</table></td>")[0]
+    info = html.split('<td class="info">')[1].split("</table></div></td>")[0]
     assert FETT not in html and "<i>14</i>" not in html and "a<b>@" not in html
-    assert FETT_ESC in info and "&lt;i&gt;14&lt;/i&gt;" in info and "a&lt;b&gt;@x.example" in info
+    if beleg == "rechnung":
+        assert FETT_ESC in info and "&lt;i&gt;14&lt;/i&gt;" in info and "a&lt;b&gt;@x.example" in info
+    else:
+        # Die Bestellung liest den Bearbeiter gar nicht mehr.
+        assert "FETT" not in info and "x.example" not in info
 
 
 def test_angebot_mit_demselben_kopfblock():
@@ -304,7 +324,7 @@ def test_angebot_mit_demselben_kopfblock():
     assert kopfblock_css(PRIMARY_COLOR) in html
     assert _info(html) == ("Bearbeiter: Nur Okuslu Angebots-Nr.: ANG-2026-00077 "
                            "Angebotsdatum: 21.10.2026 Tel.: 0451 880523-14 "
-                           "Fax: 0451 880523-99 E-Mail: nur@enol.example")
+                           "E-Mail: nur@enol.example")
 
 
 # ---------------------------------------------------------------------------
@@ -563,10 +583,12 @@ def test_api_bestellung_deutsch(daten, profil):
     assert bestellung["created_by"] == profil["id"]
     text = _pdf_text(daten, f"/api/purchase-orders/{bestellung['id']}/pdf")
     nummer = bestellung["order_number"]
-    kopf = (f"Bearbeiter:PetraPrüferBestell-Nr.:{nummer}"
+    # Seit 2026-12-09: Firmendaten statt Anleger, kein Fax.
+    kopf = (f"Bestell-Nr.:{nummer}"
             f"Bestelldatum:{_datum(bestellung.get('order_date') or bestellung['created_at'])}"
-            f"Tel.:045199-77Fax:0451880523-99E-Mail:{profil['email']}")
+            f"Tel.:0451880523-0E-Mail:info@kopfblock.example")
     assert kopf in text, text[:400]
+    assert "PetraPrüfer" not in text and "Bearbeiter" not in text and "045199-77" not in text
     assert text.index(kopf) < text.index("BESTELLUNG")
     assert text.count(nummer) == 1
     assert "UnsereKundennummer" in text and "Liefertermin" in text
@@ -577,10 +599,12 @@ def test_api_bestellung_tuerkisch(daten, profil):
     bestellung = _bestellung_bei(daten, daten.lieferant(language="tr"))
     text = _pdf_text(daten, f"/api/purchase-orders/{bestellung['id']}/pdf")
     nummer = bestellung["order_number"]
-    for teil in ("İlgili:PetraPrüfer", f"SiparişNo:{nummer}", "Sipariştarihi:",
-                 "Tel.:045199-77", "Faks:0451880523-99", f"E-posta:{profil['email']}", "SİPARİŞ"):
+    for teil in (f"SiparişNo:{nummer}", "Sipariştarihi:", "Tel.:0451880523-0",
+                 "E-posta:info@kopfblock.example", "SİPARİŞ"):
         assert teil in text, teil
     assert "Bearbeiter" not in text and text.count(nummer) == 1
+    kopf = text.split("SİPARİŞ")[0]
+    assert "İlgili:" not in kopf and "PetraPrüfer" not in text and "Faks:" not in kopf
 
 
 @pytest.fixture(scope="module")
@@ -649,7 +673,7 @@ def test_api_rechnung_aus_dem_formular(daten, profil, vorgang):
     nummer = rechnung["invoice_number"]
     kopf = (f"Bearbeiter:PetraPrüferRechnungs-Nr.:{nummer}"
             f"Rechnungsdatum:{_datum(rechnung['invoice_date'])}"
-            f"Tel.:045199-77Fax:0451880523-99E-Mail:{profil['email']}")
+            f"Tel.:045199-77E-Mail:{profil['email']}")
     assert kopf in text, text[:400]
     assert text.index(kopf) < text.index("RECHNUNG")
     assert text.count(nummer) == 1 and "Rechnungs-Datum" not in text
@@ -671,5 +695,5 @@ def test_api_automatische_rechnung_von_wer_abgeholt_setzte(daten, profil, vorgan
     assert r.status_code == 200, r.text
     text = _pdf_text(daten, pfad)
     assert f"Bearbeiter:Rechnungs-Nr.:{auto['invoice_number']}" in text, text[:400]
-    assert "Tel.:0451880523-0Fax:0451880523-99E-Mail:info@kopfblock.example" in text
+    assert "Tel.:0451880523-0E-Mail:info@kopfblock.example" in text.split("RECHNUNG")[0]
     assert "LenaLager" not in text and "Geloeschter" not in text

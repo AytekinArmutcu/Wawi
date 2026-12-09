@@ -211,20 +211,30 @@ dynamisches Formular-Template** (1:1-Bindung, Unique-Constraint).
     mit „alternativ“. In einer Gruppe „Weitere Maße“ steht ein Feld einmal
     oben, wenn es für alle gilt, sonst bei seiner Position
     (`split_group_specs` je Feld). Vorschau und Mail nutzen dieselben Zeilen.
-  - **Der Name ist je Feld abschaltbar** (`show_label_in_mail`, Vorgabe an;
-    im Editor „Bezeichnung in der Mail zeigen“). Abgeschaltet bleibt die
-    Zeile, nur der Name davor fällt weg („Euroloch“ statt „Stanzung:
-    Euroloch“); ein Unterfeld entscheidet für sich („Luftloch, 5 mm“).
-    Entschieden wird nur in `template_renderer.name_in_der_mail`. Ein
-    **Ja/Nein-Feld zeigt den Namen immer** („Ja“ allein sagt nichts): der
-    Editor bietet den Schalter dort nicht an, der Server setzt ihn zurück.
-    **Gilt nur für die Mail der Einkaufsanfrage**, die PDFs zeigen den Namen
-    immer. Gruppen ordnen deshalb über den Feld-Schlüssel zu
-    (`build_template_lines_keyed`), nicht über den Namen: zwei Felder ohne
-    Namen fielen sonst zusammen.
-  - **Ein ausgeschalteter Schalter fällt in der Mail weg**, außer an ihm hängt
-    ein sichtbares Unterfeld. Nie angefasst stand er schon immer nicht da,
-    „Nein“ kam nur nach An- und Ausschalten. Die PDFs zeigen „Nein“ weiter.
+  - **Der Name ist je Feld abschaltbar** (im Editor „Bezeichnung zeigen“,
+    Vorgabe an). Abgeschaltet bleibt die Zeile, nur der Name davor fällt weg
+    („Euroloch“ statt „Stanzung: Euroloch“); ein Unterfeld entscheidet für
+    sich („Luftloch, 5 mm“). Entschieden wird nur in
+    `template_renderer.name_zeigen`. Ein **Ja/Nein-Feld zeigt den Namen
+    immer** („Ja“ allein sagt nichts): der Editor bietet den Schalter dort
+    nicht an, der Server setzt ihn zurück.
+    - **Gilt für die Mail der Einkaufsanfrage und alle Beleg-PDFs** (seit
+      2026-12-09; vom 2026-12-04 bis dahin nur für die Mail, der Kunde
+      wollte ihn „komplett“). `build_template_specs` liefert dann `""` als
+      Namen, `build_template_specs_html` nur den Wert; auch der
+      Beschreibungstext der Rechnungsposition
+      (`invoices.build_article_description`) folgt dem.
+    - **Gespeichert als `show_label_in_mail`** – der Feldname stammt aus der
+      Zeit, als es nur die Mail war, und bleibt, damit bestehende Templates
+      ihre Einstellung behalten. Nicht umbenennen ohne Migration.
+    - Die App zeigt den Namen immer (Formular und `TemplateValuesDisplay`).
+    - Gruppen der Mail ordnen über den Feld-Schlüssel zu
+      (`build_template_lines_keyed`), nicht über den Namen: zwei Felder ohne
+      Namen fielen sonst zusammen.
+  - **Ein ausgeschalteter Schalter fällt weg, in Mail und PDF** (im PDF seit
+    2026-12-09, vorher stand dort „Nein“), außer an ihm hängt ein sichtbares
+    Unterfeld. Nie angefasst stand er schon immer nicht da, „Nein“ kam nur
+    nach An- und Ausschalten.
   - `tests/test_template_feldnamen.py`.
 - **Versionierung**: Jede Feldänderung erhöht `version` + Snapshot in
   `product_template_versions`. Belege speichern `template_id` + `template_version`.
@@ -2557,12 +2567,13 @@ Positionsnotiz, immer 19 %.
 
   | Zeile (de / en / tr) | Quelle |
   |---|---|
-  | Bearbeiter / Handled by / İlgili | Vor- und Nachname des Anlegers (`created_by`) |
   | Bestell-Nr. / Order No. / Sipariş No | `order_number`, Markenfarbe, fett |
   | Bestelldatum / Order date / Sipariş tarihi | `order_date`, sonst `created_at` (TT.MM.JJJJ) |
-  | Tel. / Phone / Tel. | **Durchwahl des Einkäufers** (Profilfeld `phone`), sonst Firmentelefon |
-  | Fax / Fax / Faks | Fax der Firma |
-  | E-Mail / Email / E-posta | Adresse des Anlegers, sonst die der Firma |
+  | Tel. / Phone / Tel. | Firmentelefon (Zentrale) |
+  | E-Mail / Email / E-posta | Adresse der Firma |
+
+  **Seit 2026-12-09 ohne Bearbeiter und ohne Fax** (§7 „Kopfblock ohne Fax“):
+  bis dahin standen dort Name, Durchwahl und Adresse des Anlegers.
 
   Beschriftungen in `purchase_order.LANG[…]["kopf"]`. Ein pseudonymisierter
   Anleger, „system“ oder kein Treffer: Bearbeiter leer, Telefon und E-Mail
@@ -2946,8 +2957,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
    unterstrichene Absenderzeile, Rechnungsanschrift (`_format_customer`).
    Rechts daneben mit senkrechter Linie „Bearbeiter“, „Angebots-Nr.“
    (Markenfarbe, fett), „Angebotsdatum“, dann „Tel.“ (Durchwahl des
-   Verkäufers, sonst Firmentelefon), „Fax“ (Firma), „E-Mail“ (des
-   Verkäufers, sonst der Firma). **Bearbeiter ist seit 2026-11-26 der
+   Verkäufers, sonst Firmentelefon) und „E-Mail“ (des Verkäufers, sonst der
+   Firma); das Fax steht seit 2026-12-09 nicht mehr da. **Bearbeiter ist seit 2026-11-26 der
    wirksame Verkäufer** (`seller_id`, §5.11 „Verkäufer“), nicht mehr der
    Anleger – nach „Einkaufsanfrage → Angebot“ stand dort der Einkäufer. Dieselbe
    Person unterschreibt auf Seite 2. Aufgelöst über
@@ -2967,8 +2978,8 @@ bauen über denselben Helfer `sales.angebots_pdf_html` (§5.5h, Sprache über
      `purchase.bestell_pdf_html` und `invoices._rechnungs_kontext`; die
      eigene Fassung des Angebots (`bearbeiter_des_angebots`) ist entfallen.
    - **Darstellen:** `services/templates/kopfblock.py` – `kopfwerte(bearbeiter,
-     firma)` (escaped; Durchwahl sonst Firmentelefon, Fax der Firma, Adresse
-     sonst die der Firma), `anschriften(empfaenger_html, beschriftungen=…,
+     firma)` (escaped; Durchwahl sonst Firmentelefon, Adresse sonst die der
+     Firma; ohne Bearbeiter die Firmendaten), `anschriften(empfaenger_html, beschriftungen=…,
      nummer=…, datum=…, kopf=…)` (die Zeile aus Anschrift und Block) und
      `kopfblock_css(primary)`. Angebot, Bestellung und Rechnung setzen ihren
      Kopf nur darüber; keine Vorlage baut `class="info"` selbst. Der
@@ -4175,8 +4186,9 @@ Helfer in §5.5i, „Kopfblock“), nur Deutsch:
 | Rechnungs-Nr. | `invoice_number`, Markenfarbe, fett |
 | Rechnungsdatum | `invoice_date`, sonst `created_at` |
 | Tel. | Durchwahl des Anlegers (Profilfeld `phone`), sonst Firmentelefon |
-| Fax | Fax der Firma |
 | E-Mail | Adresse des Anlegers, sonst die der Firma |
+
+Das Fax steht seit 2026-12-09 in keinem Kopfblock mehr.
 
 Anleger einer Rechnung aus dem Formular ist, wer sie angelegt hat; bei der
 **automatischen Rechnung beim Warenausgang**, wer „Abgeholt“ gesetzt hat
@@ -7338,21 +7350,62 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Rechnung, Angebot, AB und Bestellung. Die Mails behalten
   `email_service._fmt_dim` (auch EN/TR, dort wäre das Komma falsch).
   `tests/test_masszahlen.py`.
-- **Die Maßzeile der Einkaufsanfrage-Mail trägt nur Zahlen** (seit
-  2026-12-04, vom Nutzer so festgelegt), jedes Maß mit eigenem „mm“:
-  „200 x 300 mm + 35 mm + 42 mm“ (`email_service._format_dimensions_full`).
-  Was die Zahlen bedeuten, steht klein darunter (`_masse_legende`):
-  „Breite x Länge + Falten + Klappe“, in der Sprache der Mail, mit den
-  Wörtern und der Reihenfolge der PDFs (`pdf_service.EXTRA_DIM_FIELDS`).
-  - **Genau ein** weiteres Maß neben Breite und Länge: keine Legende.
-  - Ohne Länge (Rollenware) „400 mm + 30 mm“ mit „Breite + Bodenfalte“,
-    schon ab einem weiteren Maß; ohne weiteres Maß wie bisher „Breite 400 mm“.
-  - Gruppe „Weitere Maße“: die Legende einmal über der Liste, wenn sie für
-    alle Größen gilt, sonst unter jeder Größe.
-  - Vorher standen Kürzel da („200 x 300 + BF 30 + K 42 mm“), nirgends
-    erklärt und je Sprache anders („K“ war deutsch die Klappe, türkisch die
-    Falten). **Keine Kürzel wieder einführen.** Die PDFs schreiben weiter
-    „Bodenfalte: 80 mm“. `tests/test_mail_masszeile.py`.
+- **Alle Maße einer Position stehen in einer Zeile, „mm“ einmal am Ende**
+  (seit 2026-12-09, Rückmeldung des Kunden): „160 x 250 + 50 mm“,
+  „200 x 300 + 35 + 42 mm“. **Eine Regel für die Einkaufsanfrage-Mail und
+  alle Beleg-PDFs**: `utils/format.masszeile` und `masslegende`, die Liste
+  der weiteren Maße samt Wörtern in `utils/format.WEITERE_MASSE`
+  (Reihenfolge des Formulars). Was die Zahlen bedeuten, steht klein darunter:
+  „Breite x Länge + Falten + Klappe“, in der Belegsprache.
+  - **Genau ein** weiteres Maß neben Breite und Länge: keine Legende. Nur
+    das Angebot zeigt sie auch dann (`immer=True`) – unter dem Format stand
+    dort schon immer „Breite x Länge“.
+  - Ohne Länge (Rollenware) „400 + 30 mm“ mit „Breite + Bodenfalte“, schon ab
+    einem weiteren Maß; ohne weiteres Maß wie bisher „Breite 400 mm“. Nur
+    weitere Maße: „30 + 40 mm“ mit Legende.
+  - Gruppe „Weitere Maße“ der Mail: die Legende einmal über der Liste, wenn
+    sie für alle Größen gilt, sonst unter jeder Größe.
+  - Aufrufer: `email_service._format_dimensions_full` (Zahlen über
+    `_fmt_dim`), `pdf_service._masse_specs` (in `_build_item_specs`, also
+    AB, Bestellung, Rechnung, Storno, Gutschrift, Lieferschein, Pickliste),
+    `_angebot_format`, die Laufzettel-Zeile und der Beschreibungstext der
+    Rechnungsposition (`invoices.build_article_description`, Legende in
+    Klammern).
+  - **Vorher drei Schreibweisen:** im PDF „160 x 250 mm“ und darunter
+    „Klappe: 50 mm“; in der Mail seit 2026-12-04 „160 x 250 mm + 50 mm“
+    (jedes Maß mit eigenem „mm“), davor Kürzel („+ K 50“), nirgends erklärt
+    und je Sprache anders. **Keine Kürzel, kein zweites „mm“, keine eigene
+    Zeile je Maß wieder einführen.** `tests/test_mail_masszeile.py`.
+- **Briefaufbau nach DIN 5008 (Form B)** für alle Belege, die verschickt
+  werden (seit 2026-12-09, Rückmeldung des Kunden: gefaltet stand die
+  Anschrift nicht im Fenster des Umschlags). `services/templates/brief.py`
+  legt die Geometrie einmal fest, die acht Vorlagen (Angebot, AB, Bestellung,
+  Rechnung, Storno, Gutschrift, Mahnung, Lieferschein) binden `brief_css(…)`
+  und `FALZMARKEN_HTML` ein:
+  - Fenster des Umschlags DIN lang: 20–110 mm von links, 45–90 mm von oben.
+    Absenderzeile ab 46 mm, darunter die Anschrift (Klasse `fenster`), beide
+    ab 25 mm von links und höchstens 80 mm breit. Bis 90 mm bleibt der Platz
+    frei.
+  - **Linker Seitenrand 25 mm** auf allen acht (vorher 15, 20 oder 22 mm).
+  - Falzmarken bei 105 und 210 mm am linken Papierrand, nur auf Seite 1.
+    Keine Lochmarke.
+  - Jede Vorlage nennt nur, was über der Absenderzeile schon steht:
+    `rand_oben` und, wenn das Logo als Block im Fluss steht (Mahnung,
+    Lieferschein), dessen Höhe als `davor`.
+  - Die erste Seite hat dadurch rund 25 mm weniger Platz; ein Beleg, der
+    vorher gerade auf eine Seite passte, bricht um.
+  - Laufzettel und Pickliste sind interne Blätter und folgen dem nicht.
+  - **Wer eine Briefvorlage ergänzt, bindet `brief.py` ein.**
+    `tests/test_briefaufbau.py` prüft die Vorlagen per Sucher und misst im
+    gesetzten Dokument nach (Lage von Absenderzeile, Anschrift und Marken).
+- **Kopfblock ohne Fax, Bestellung ohne Bearbeiter** (seit 2026-12-09,
+  `templates/kopfblock.py`). Das Fax steht in keinem Kopfblock mehr (in der
+  Fußzeile nur, solange es in den Firmendaten eingetragen ist). Die
+  **Bestellung** nennt keinen Bearbeiter, sondern Zentrale und allgemeine
+  Adresse aus den Firmendaten (`kopfwerte(None, firma)`,
+  `anschriften(…, mit_bearbeiter=False)`): der Anleger war für den
+  Lieferanten oft der falsche Name. Angebot und Rechnung zeigen den
+  Bearbeiter weiter.
 - **Breite und Länge über `utils/format.masse_text` ↔ `shared/masse.js`**
   (seit 2026-11-26): „400 x 300 mm“, ohne Länge (Meterware) „Breite 400 mm“,
   ohne Breite „Länge 300 mm“ — **kein Strich als Ersatz** („400 x - mm“).

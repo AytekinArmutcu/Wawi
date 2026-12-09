@@ -173,7 +173,8 @@ def test_mail_einkaufsanfrage(sprache, legende):
     from services.email_service import EmailService
     anfrage = {"inquiry_number": "EA-1", "items": [dict(FOLIE, bottom_fold=30)]}
     html = EmailService().generate_purchase_inquiry_email_html(anfrage, None, sprache)
-    assert "<div>400 mm + 30 mm</div>" in html
+    # „mm“ einmal am Ende (seit 2026-12-09, vorher „400 mm + 30 mm“).
+    assert "<div>400 + 30 mm</div>" in html
     assert legende in html
     _ohne_strich(html)
 
