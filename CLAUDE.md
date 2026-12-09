@@ -7578,6 +7578,15 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   leer da, sobald die Produkteinstellungen fehlten (§5.8). Die Hauptdaten der
   Seite dürfen weiter scheitern. `tests/test_nachschlagedaten_lesen.py` sucht
   nach Nachschlagepfaden ohne `.catch` in einem `Promise.all`.
+- **Versand-Dialoge haben eine gemeinsame Breite** (seit 2026-12-09): die
+  Klasse `versand-dialog` aus `App.css`, 72rem (1152 px), an allen fünf
+  Dialogen, die eine Mail verschicken – Einkaufsanfrage, Angebot/AB,
+  Bestellung, Rechnung, Abweichung. Vorher 550 bis 896 px, je Dialog anders.
+  Die Mailvorschau (`shared/EmailPreviewPanel`) nutzt `versand-vorschau`:
+  `min(36rem, 60vh)` statt 288 px. Auf schmalen Fenstern gilt weiter die
+  Breite von `.modal` (90 %, am Handy mit Rand). **Ein neuer Versand-Dialog
+  bekommt die Klasse**; `shared/versandDialoge.test.js` sucht jede Komponente
+  mit eigenem Overlay und `send-email`-Aufruf und meldet eine ohne.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der
