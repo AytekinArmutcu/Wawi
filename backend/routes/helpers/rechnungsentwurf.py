@@ -13,13 +13,20 @@ Stelle dazukam, fehlte an den anderen (Preis, USt-ID, Angaben aus dem
 Laufzettel - jeweils erst an einer Stelle gemerkt). Hier steht die Liste
 einmal.
 
-Der Umbau selbst hat kein Verhalten geaendert. Danach (ebenfalls 2026-12-09)
-ist die automatische Rechnung in fuenf Punkten an die Vorbelegungen
-angeglichen worden, die auf ihrem PDF fehlten: Template-Werte, Skonto,
-Lieferschein-Nummer, "Bestellt am" und die Positions-ID, an der die Zeile
-"Bestellmenge" haengt. Ihre uebrigen Eigenheiten (``position_automatisch``:
-``unit``/``unit_price``, Spezifikation zuerst aus dem Angebot, eigene Regel
-fuer die Artikelnummer) sind geblieben - jede ist eine eigene Entscheidung.
+Der Umbau selbst hat kein Verhalten geaendert. Danach (ebenfalls 2026-12-09,
+mit dem Nutzer entschieden) ist die automatische Rechnung in zwei Schritten
+angeglichen worden:
+
+* Auf ihrem PDF fehlten Template-Werte, Skonto, Lieferschein-Nummer,
+  "Bestellt am" und die Positions-ID, an der die Zeile "Bestellmenge" haengt.
+* Sie baut ihre Positionen seitdem **genau wie die Vorbelegung aus dem
+  Lieferschein** (``position_aus_versand``, sonst ``position_aus_ab``). Ihre
+  eigene Form gibt es nicht mehr: die Spezifikation kam zuerst aus dem
+  Angebot, die Artikelnummer nach eigener Regel, dazu ``unit``/``unit_price``
+  und die Schmueckungen.
+
+**Schmueckungen stehen auf keiner Rechnung** (Entscheidung des Nutzers). Das
+Formular kannte sie nie; nur die automatische Rechnung uebernahm sie.
 
 Der Preis kommt in jedem Fall aus ``utils/pricing.invoice_position_price`` -
 ``tests/test_rechnungsbetrag.py`` haelt das fest.
@@ -127,83 +134,60 @@ def position_aus_lieferschein(lieferschein_position: dict) -> dict:
     }
 
 
-def kunden_artikelnummer(ab_position: dict, angebot_position: dict) -> dict:
-    """Die Kunden-Artikelnummer fuer die Rechnungsposition - ``{}`` ohne.
+def _plz_ort(adresse: dict, plz_feld: str = "postal_code", ort_feld: str = "city") -> str:
+    """"20457 Hamburg" - ohne ein woertliches "None", wenn eines fehlt."""
+    plz = adresse.get(plz_feld) or (adresse.get("zip") if plz_feld == "postal_code" else None)
+    return " ".join(str(teil) for teil in (plz, adresse.get(ort_feld)) if teil).strip()
 
-    **Die AB vor dem Angebot**, anders als die Spezifikation: die Nummer
-    laesst sich auf der AB nachtragen (CLAUDE.md 5.15), die spaetere Angabe
-    gilt. Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
-    Rechnungsposition (CLAUDE.md 5.6d).
+
+def lieferadresse_des_kunden(kunde: dict | None) -> dict:
+    """Die Lieferadresse einer Rechnung aus dem Kundenstamm: die **erste
+    Lieferadresse**, sonst die Rechnungsanschrift (CLAUDE.md 5.13).
+
+    Die PLZ heisst im Adressmodell ``postal_code``; ``zip`` bleibt als
+    Rueckfall fuer Altbestand.
     """
-    nummer = ((ab_position or {}).get("customer_article_number")
-              or (angebot_position or {}).get("customer_article_number"))
-    return {"customer_article_number": nummer} if nummer else {}
-
-
-def position_automatisch(*, ab_position: dict | None, verpackung: dict | None = None,
-                         angebot_position: dict | None = None,
-                         artikel: dict | None = None) -> dict:
-    """Die Position der **automatischen** Rechnung beim Warenausgang, in ihrer
-    bisherigen Form.
-
-    Mit ``verpackung`` die versandte Menge, ohne die freigegebene der AB
-    (Rueckfall fuer eine Fracht ohne Verpackungspositionen).
-
-    Sie weicht von den beiden Vorbelegungen ab, und zwar so wie vor dem Umbau:
-
-    * die Spezifikation zuerst aus der **Angebots**position, dann aus der AB,
-      und nur gesetzte Felder; dazu ``decorations``;
-    * keine ``variant_id``/``variant_number``;
-    * ``unit`` und ``unit_price``;
-    * die Artikelnummer nach eigener Regel (Artikel der AB, Produktstamm).
-    """
-    ab = ab_position or {}
-    angebot = angebot_position or {}
-    produkt = artikel or {}
-    if verpackung is not None:
-        artikel_id = verpackung.get("article_id")
-        name = verpackung.get("article_name") or ab.get("article_name") or produkt.get("name", "Artikel")
-        # Kommissionierte Menge, sonst die Menge der Position - nie ein
-        # Feld `quantity`, das es an der Verpackungsposition nicht gibt.
-        menge = versandte_menge(verpackung)
+    leer = {"delivery_address_name": "", "delivery_address_street": "",
+            "delivery_address_city": "", "delivery_address_country": ""}
+    if not kunde:
+        return leer
+    adressen = kunde.get("delivery_addresses") or []
+    if adressen:
+        adresse = adressen[0]
+        name = adresse.get("company") or adresse.get("name") or kunde.get("company") or ""
     else:
-        artikel_id = ab.get("article_id")
-        name = ab.get("article_name") or produkt.get("name", "Artikel")
-        menge = effective_quantity(ab)
-    # Ohne eindeutige AB-Position bleibt der Preis leer und
-    # `positions_without_price` meldet die Zeile - geraten wird nicht.
-    preis, betrag = invoice_position_price(ab, menge)
-    position = {
-        "article_id": artikel_id,
-        "article_name": name,
-        "article_number": (ab.get("variant_number") or produkt.get("article_number")
-                           or ab.get("article_number")),
-        "quantity": menge,
-        "unit": "Stk.",
-        "unit_price": preis / 1000 if preis else 0,
-        "price_per_1000": preis,
-        "total_price": betrag,
-        "tax_rate": STEUERSATZ,
-        # Angebots-Positionsnummer der AB-Position: darueber findet das
-        # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
-        "quote_position_number": angebotsposition(ab),
+        adresse = kunde.get("billing_address") or {}
+        name = (kunde.get("company")
+                or f'{kunde.get("first_name", "")} {kunde.get("last_name", "")}'.strip())
+    return {
+        "delivery_address_name": name,
+        "delivery_address_street": adresse.get("street", ""),
+        "delivery_address_city": _plz_ort(adresse),
+        "delivery_address_country": adresse.get("country", ""),
     }
-    for feld in (*SPEZIFIKATION, "decorations"):
-        wert = angebot.get(feld) or ab.get(feld)
-        if wert is not None:
-            position[feld] = wert
-    # Die Template-Werte (Stanzung, Buendelung ...) samt Template und Version,
-    # aus derselben Quelle wie die Spezifikation: Angebot vor AB. Bis
-    # 2026-12-09 fehlten sie - die automatische Rechnung zeigte auf dem PDF
-    # nur Masse, Material und Druck, die aus dem Lieferschein angelegte
-    # dagegen jedes Merkmal.
-    quelle = angebot if angebot.get("template_values") else ab
-    if quelle.get("template_values"):
-        position["template_id"] = quelle.get("template_id")
-        position["template_version"] = quelle.get("template_version")
-        position["template_values"] = quelle["template_values"]
-    position.update(kunden_artikelnummer(ab, angebot))
-    return position
+
+
+def lieferadresse_des_lieferscheins(lieferschein: dict, kunde: dict | None) -> dict:
+    """Die Lieferadresse einer Rechnung aus ihrem Lieferschein - **dieselbe
+    Regel wie auf dem Lieferschein-PDF** (``logistics._lieferschein_empfaenger``).
+
+    Traegt der Lieferschein eine Anschrift, gilt sie. Steht dort gar keine
+    (eine Fracht ohne Lieferadresse), gilt die des Kunden. Bis 2026-12-09
+    schrieb die Vorbelegung dann woertlich "None None" als Lieferort.
+    """
+    if any(lieferschein.get(f) for f in ("recipient_address", "recipient_zip", "recipient_city")):
+        return {
+            "delivery_address_name": lieferschein.get("recipient_name") or "",
+            "delivery_address_street": lieferschein.get("recipient_address") or "",
+            "delivery_address_city": _plz_ort(lieferschein, "recipient_zip", "recipient_city"),
+            "delivery_address_country": lieferschein.get("recipient_country") or "",
+        }
+    adresse = lieferadresse_des_kunden(kunde)
+    if lieferschein.get("recipient_name"):
+        adresse["delivery_address_name"] = lieferschein["recipient_name"]
+    if not adresse["delivery_address_country"]:
+        adresse["delivery_address_country"] = lieferschein.get("recipient_country") or ""
+    return adresse
 
 
 def skonto_angaben(zahlungsziel, rechnungsdatum: datetime) -> dict:

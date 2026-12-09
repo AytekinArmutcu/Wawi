@@ -3590,10 +3590,11 @@ Feldliste. Die Kopien liefen auseinander.
 | Baustein | benutzt von |
 |---|---|
 | `position_aus_ab` (freigegebene Menge) | Vorbelegung aus der AB; Rückfall der Vorbelegung aus dem Lieferschein |
-| `position_aus_versand` (versandte Menge) | Vorbelegung aus dem Lieferschein |
+| `position_aus_versand` (versandte Menge) | Vorbelegung aus dem Lieferschein **und** automatische Rechnung |
 | `position_aus_lieferschein` | letzter Rückfall ohne Verpackungsposition und ohne AB |
-| `position_automatisch` | automatische Rechnung beim Warenausgang, in ihrer bisherigen Form |
 | `kopfangaben` | beide Vorbelegungen: Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag, Zahlungsziel |
+| `lieferadresse_des_lieferscheins`, `lieferadresse_des_kunden` | Lieferadresse der Rechnung (siehe unten) |
+| `skonto_angaben`, `bestellt_am` | automatische Rechnung |
 
 - **Wer ein Feld der Ware ergänzt, trägt es in `SPEZIFIKATION` ein**, nirgends
   sonst. `tests/test_rechnungsentwurf.py` meldet jedes dieser Felder, das
@@ -3608,7 +3609,7 @@ Feldliste. Die Kopien liefen auseinander.
 
   | fehlte | jetzt |
   |---|---|
-  | Template-Werte der Position (Stanzung, Bündelung …) | `position_automatisch`, Angebot vor AB wie die Spezifikation |
+  | Template-Werte der Position (Stanzung, Bündelung …) | über `position_aus_versand`, aus der AB-Position |
   | Skonto aus dem Zahlungsziel | `rechnungsentwurf.skonto_angaben`, dieselbe Regel wie `create_invoice` (`get_skonto_config`) |
   | Lieferschein-Nr. | aus dem Lieferschein der Fracht |
   | „Bestellt am“ | `rechnungsentwurf.bestellt_am`, das Datum der AB |
@@ -3620,17 +3621,31 @@ Feldliste. Die Kopien liefen auseinander.
   Dokument entsteht ohne das Modell `Invoice`.
   `tests/test_auto_rechnung_vollstaendig.py` führt einen Vorgang über beide
   Wege und vergleicht.
-- **Was an der automatischen Rechnung noch eigen ist** und jeweils eine
-  eigene Entscheidung wäre: `unit`/`unit_price`, keine
-  `variant_id`/`variant_number`, die Spezifikation zuerst aus der
-  Angebotsposition, eine eigene Regel für Artikelnummer und Name, und
-  `decorations` (Schmückungen) — die übernimmt nur sie, die beiden
-  Vorbelegungen nicht.
+- **Die automatische Rechnung entsteht genau wie die Vorbelegung aus dem
+  Lieferschein** (seit 2026-12-09, dritter Schritt, Entscheidung des
+  Nutzers): `position_aus_versand`, sonst `position_aus_ab`, danach
+  `invoices.positionen_abschliessen` (Beschreibung, Artikelnummer). Ihre
+  eigene Form gibt es nicht mehr — die Spezifikation kam zuerst aus der
+  Angebotsposition, Artikelnummer und Name nach eigener Regel, dazu `unit`
+  und `unit_price`. Maßgeblich ist die **AB-Position**; auch die
+  Kunden-Artikelnummer kommt nur noch von dort, nicht mehr ersatzweise aus
+  dem Angebot. `test_automatische_rechnung_hat_keine_eigene_form_mehr` meldet
+  eine Rückkehr.
+- **Schmückungen stehen auf keiner Rechnung** (Entscheidung des Nutzers,
+  2026-12-09). Das Formular kannte `decorations` nie; nur die automatische
+  Rechnung übernahm sie von der Angebotsposition.
+- **Die Lieferadresse der Rechnung** folgt der Regel des Lieferschein-PDFs
+  (`logistics._lieferschein_empfaenger`): die Anschrift des Lieferscheins;
+  trägt er keine (eine Fracht ohne Lieferadresse), die erste Lieferadresse
+  des Kunden, sonst seine Rechnungsanschrift. Gilt für die Vorbelegung aus
+  dem Lieferschein und die automatische Rechnung. Vorher schrieb die
+  Vorbelegung dann wörtlich „None None“ als Lieferort, und die automatische
+  Rechnung setzte die Felder nicht (das PDF lud die Adresse nach).
 - **Rechnungen von vor dem 2026-12-09 bleiben, wie sie sind.** Eine
   Migration gibt es nicht; ein gebuchter Beleg ist ohnehin unveränderlich
   (§5.6a).
 - Beschreibung und Artikelnummer je Position setzt
-  `invoices._positionen_abschliessen` für beide Vorbelegungen.
+  `invoices.positionen_abschliessen` für alle drei Wege.
 
 **Der Vorgangsbezug muss mit** (seit 2026-09-18). `order_confirmation_id`,
 `order_confirmation_number`, `sales_quote_id`, `quote_number`, `order_number`,

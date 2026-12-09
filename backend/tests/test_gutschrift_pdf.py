@@ -573,27 +573,21 @@ def test_vorbelegungen_uebernehmen_die_kunden_artikelnummer(funktion):
     assert position_aus_versand({"customer_article_number": "X"}, None)["customer_article_number"] is None
 
 
-def test_automatische_rechnung_nimmt_die_ab_vor_dem_angebot():
-    from routes.warehouse import _kunden_artikelnummer
-    assert _kunden_artikelnummer({"customer_article_number": "AB-1"},
-                                 {"customer_article_number": "ANG-1"}) == {"customer_article_number": "AB-1"}
-    assert _kunden_artikelnummer({}, {"customer_article_number": "ANG-1"}) == {"customer_article_number": "ANG-1"}
-    assert _kunden_artikelnummer({}, {}) == {}
-    # Beide Zweige der automatischen Rechnung (versandte Ware, Rueckfall auf
-    # die AB) bauen ihre Position ueber den Baustein, und der wendet die Regel an.
-    from routes.helpers.rechnungsentwurf import position_automatisch
+def test_automatische_rechnung_nimmt_die_nummer_der_ab_position():
+    """Die automatische Rechnung baut ihre Positionen seit 2026-12-09 wie die
+    Vorbelegung aus dem Lieferschein: die Nummer kommt von der AB-Position.
+    Den Rueckfall auf die Angebotsposition (`_kunden_artikelnummer`) gibt es
+    nicht mehr - die AB traegt, was auf ihr nachgetragen wurde (CLAUDE.md 5.15)."""
+    from routes.helpers.rechnungsentwurf import position_aus_ab, position_aus_versand
+    ab_position = {"customer_article_number": "AB-1", "quantity": 1000, "price_per_1000": 10}
+    assert position_aus_versand({"quantity_production": 10}, ab_position)["customer_article_number"] == "AB-1"
+    assert position_aus_ab(ab_position)["customer_article_number"] == "AB-1"
     quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
     start = quelle.index("async def _auto_create_outgoing_invoice(")
     ende = quelle.find("\nasync def ", start + 10)
     rumpf = quelle[start:ende if ende > 0 else None]
-    assert rumpf.count("position_automatisch(") == 2
-    assert position_automatisch(
-        ab_position={"customer_article_number": "AB-1"},
-        angebot_position={"customer_article_number": "ANG-1"})["customer_article_number"] == "AB-1"
-    assert position_automatisch(
-        ab_position={}, verpackung={"quantity_production": 10},
-        angebot_position={"customer_article_number": "ANG-1"})["customer_article_number"] == "ANG-1"
-    assert "customer_article_number" not in position_automatisch(ab_position={}, angebot_position={})
+    assert "position_aus_versand(" in rumpf and "position_aus_ab(" in rumpf
+    assert "_kunden_artikelnummer" not in quelle
 
 
 def test_das_formular_fuehrt_sie_und_die_gutschrift_uebernimmt_sie():

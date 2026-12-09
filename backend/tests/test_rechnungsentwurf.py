@@ -4,22 +4,25 @@ Der Rechnungsentwurf aus einem Vorgangsbeleg: eine Feldliste fuer drei Wege
 
 Vorher schrieben die Vorbelegung aus der AB, die aus dem Lieferschein und die
 automatische Rechnung beim Warenausgang ihre Position je selbst hin, zusammen
-fuenfmal. Dieser Umbau aendert kein Verhalten; dass alt und neu Feld fuer Feld
-dasselbe liefern, ist beim Umbau an derselben Datenbank verglichen worden.
-Hier steht, was die Bausteine zusagen - und ein Sucher, der eine sechste
-Kopie der Feldliste meldet.
+fuenfmal. Seit dem Umbau bauen alle drei ueber dieselben Bausteine; die
+automatische Rechnung entsteht genau wie die Vorbelegung aus dem Lieferschein.
+
+Hier steht, was die Bausteine zusagen - und Sucher, die eine weitere Kopie
+der Feldliste, einen zweiten Steuersatz oder eine eigene Form der
+automatischen Rechnung melden.
 """
 import ast
 import os
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 os.environ.setdefault("JWT_SECRET", "nur-fuer-den-testimport-0123456789abcdef")
 
-from datetime import datetime, timezone  # noqa: E402
-
+from routes.helpers import rechnungsentwurf  # noqa: E402
 from routes.helpers.rechnungsentwurf import (  # noqa: E402
-    SPEZIFIKATION, STEUERSATZ, bestellt_am, kunden_artikelnummer, position_aus_ab,
-    position_aus_lieferschein, position_aus_versand, position_automatisch, skonto_angaben,
+    SPEZIFIKATION, STEUERSATZ, bestellt_am, lieferadresse_des_kunden,
+    lieferadresse_des_lieferscheins, position_aus_ab, position_aus_lieferschein,
+    position_aus_versand, skonto_angaben,
 )
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -35,13 +38,14 @@ AB_POSITION = {
     "cliche_costs": 120.0, "compound_materials": [{"material": "pet", "thickness": 12}],
     "template_id": "tpl-1", "template_version": 2, "template_values": {"stanzung": "euroloch"},
     "customer_article_number": "KA-77",
+    "decorations": {"material": "lebensmittelecht"},
 }
 VERPACKUNG = {"article_id": "art-1", "article_name": "Flachbeutel 200x300", "width": 1.0,
               "quantity_production": 9500, "quantity_packed": 9000}
 
 
 # ---------------------------------------------------------------------------
-# Die Vorbelegungen
+# Die Positionen
 # ---------------------------------------------------------------------------
 
 def test_position_aus_ab_nimmt_die_freigegebene_menge_und_alle_angaben():
@@ -71,7 +75,7 @@ def test_position_aus_versand_nimmt_die_versandte_menge_zum_preis_der_ab():
 
 def test_position_aus_versand_ohne_ab_position_raet_keinen_preis():
     """Ohne eindeutige AB-Position (AUDIT.md #67) bleibt der Preis 0 - die
-    Vorbelegung meldet die Zeile, statt einen Preis zu raten."""
+    Zeile wird gemeldet, statt einen Preis zu raten."""
     p = position_aus_versand(VERPACKUNG, None)
     assert (p["price_per_1000"], p["total_price"]) == (0, 0)
     assert p["quantity"] == 9000 and p["width"] == 1.0
@@ -79,7 +83,7 @@ def test_position_aus_versand_ohne_ab_position_raet_keinen_preis():
     assert p["template_values"] == {}
 
 
-def test_beide_vorbelegungen_haben_dieselben_felder():
+def test_beide_wege_haben_dieselben_felder():
     assert set(position_aus_ab(AB_POSITION)) == set(position_aus_versand(VERPACKUNG, AB_POSITION))
 
 
@@ -89,74 +93,116 @@ def test_position_aus_lieferschein_ist_der_letzte_rueckfall():
                  "price_per_1000": 0, "total_price": 0, "tax_rate": STEUERSATZ}
 
 
+def test_keine_schmueckung_auf_der_rechnung():
+    """Entscheidung des Nutzers (2026-12-09): Schmueckungen stehen auf keiner
+    Rechnung. Das Formular kannte sie nie; nur die automatische Rechnung
+    uebernahm sie bis dahin von der Angebotsposition."""
+    assert "decorations" not in SPEZIFIKATION
+    for position in (position_aus_ab(AB_POSITION), position_aus_versand(VERPACKUNG, AB_POSITION)):
+        assert "decorations" not in position
+
+
 # ---------------------------------------------------------------------------
-# Die automatische Rechnung, in ihrer bisherigen Form
+# Die automatische Rechnung entsteht wie die aus dem Lieferschein
 # ---------------------------------------------------------------------------
 
-def test_automatisch_mit_versandter_ware():
-    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG,
-                             angebot_position={"width": 210.0, "decorations": {"material": "x"}},
-                             artikel={"name": "Stammname", "article_number": "P-1"})
-    assert p["quantity"] == 9000 and p["total_price"] == 855.0
-    assert p["unit"] == "Stk." and p["unit_price"] == 0.095
-    assert p["article_name"] == "Flachbeutel 200x300"
-    assert p["article_number"] == "1234567", "die Artikelnummer der AB-Position zuerst"
-    # Die Spezifikation zuerst aus dem Angebot, dann aus der AB.
-    assert p["width"] == 210.0 and p["length"] == 300.0
-    assert p["decorations"] == {"material": "x"}
-    assert p["customer_article_number"] == "KA-77" and p["quote_position_number"] == 2
+def _rumpf(datei: str, funktion: str) -> str:
+    quelle = (BACKEND / datei).read_text(encoding="utf-8")
+    knoten = next(k for k in ast.walk(ast.parse(quelle))
+                  if isinstance(k, (ast.FunctionDef, ast.AsyncFunctionDef)) and k.name == funktion)
+    return ast.get_source_segment(quelle, knoten)
 
 
-def test_automatisch_ohne_verpackung_nimmt_die_ab():
-    p = position_automatisch(ab_position=dict(AB_POSITION, selected_quantity=20000))
-    assert p["quantity"] == 20000 and p["total_price"] == 1900.0
-    assert p["article_id"] == "art-1" and p["article_name"] == "Flachbeutel"
+def test_automatische_rechnung_hat_keine_eigene_form_mehr():
+    """Bis 2026-12-09 baute sie ihre Position selbst: Spezifikation zuerst aus
+    dem Angebot, eigene Regel fuer Artikelnummer und Name, `unit`,
+    `unit_price`, Schmueckungen - und ohne Template-Werte. Jetzt dieselben
+    Bausteine und derselbe Abschluss wie im Formular."""
+    rumpf = _rumpf("routes/warehouse.py", "_auto_create_outgoing_invoice")
+    assert "position_aus_versand(" in rumpf and "position_aus_ab(" in rumpf
+    assert "await positionen_abschliessen(db, invoice_items)" in rumpf
+    for alt in ("position_automatisch", "sales_quotes", "articles_map", "unit_price", "decorations"):
+        assert alt not in rumpf, f"die automatische Rechnung fuehrt wieder {alt}"
+    assert not hasattr(rechnungsentwurf, "position_automatisch")
+    # Das Kennzeichen "Preis fehlt" ist fuers Formular, nicht fuer den Beleg.
+    assert 'inv_item.pop("price_missing", None)' in rumpf
 
 
-def test_automatisch_ohne_ab_position():
-    p = position_automatisch(ab_position={}, verpackung=VERPACKUNG, artikel={"name": "Stammname"})
-    assert p["quantity"] == 9000 and not p["price_per_1000"] and not p["total_price"]
-    assert p["unit_price"] == 0
-    assert "width" not in p, "nur gesetzte Felder - die Verpackungsposition beschreibt hier nichts"
+def test_vorbelegungen_und_automatik_schliessen_an_derselben_stelle_ab():
+    for funktion in ("prefill_invoice_from_delivery_note", "prefill_invoice_from_order_confirmation"):
+        assert "await positionen_abschliessen(db, invoice_items)" in _rumpf("routes/invoices.py", funktion)
+    abschluss = _rumpf("routes/invoices.py", "positionen_abschliessen")
+    assert "build_article_description(item, db)" in abschluss
+    assert "resolve_article_number(item, db)" in abschluss
 
 
-def test_automatisch_weicht_nur_noch_in_der_artikelzuordnung_ab():
-    """Was der automatischen Rechnung gegenueber den Vorbelegungen noch fehlt.
-    Die Template-Werte sind seit 2026-12-09 dabei; `variant_id` und
-    `variant_number` nicht - die Artikelnummer bildet sie nach eigener Regel,
-    und das anzugleichen ist eine eigene Entscheidung."""
-    # Jedes Feld der Ware gesetzt: die automatische Rechnung uebernimmt nur
-    # gesetzte, ein leeres fehlte sonst aus diesem Grund.
-    voll = {**AB_POSITION, **{f: AB_POSITION.get(f) or 1.0 for f in SPEZIFIKATION}}
-    p = position_automatisch(ab_position=voll, verpackung=VERPACKUNG)
-    fehlt = set(position_aus_versand(VERPACKUNG, voll)) - set(p)
-    assert fehlt == {"variant_id", "variant_number"}
+# ---------------------------------------------------------------------------
+# Die Lieferadresse
+# ---------------------------------------------------------------------------
+
+KUNDE = {
+    "company": "Nordwind Feinkost GmbH",
+    "billing_address": {"street": "Großer Burstah 21", "postal_code": "20457", "city": "Hamburg",
+                        "country": "Deutschland"},
+    "delivery_addresses": [{"company": "Zentrallager Billbrook", "street": "Pinkertweg 18",
+                            "postal_code": "22113", "city": "Hamburg", "country": "Deutschland"}],
+}
 
 
-def test_automatisch_traegt_die_template_werte():
-    """Bis 2026-12-09 fehlten sie: das PDF der automatischen Rechnung zeigte
-    Masse, Material und Druck, aber keine Stanzung und keine Buendelung."""
-    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG)
-    assert p["template_values"] == {"stanzung": "euroloch"}
-    assert (p["template_id"], p["template_version"]) == ("tpl-1", 2)
+def test_lieferadresse_des_kunden_erste_lieferadresse_sonst_rechnungsanschrift():
+    assert lieferadresse_des_kunden(KUNDE) == {
+        "delivery_address_name": "Zentrallager Billbrook", "delivery_address_street": "Pinkertweg 18",
+        "delivery_address_city": "22113 Hamburg", "delivery_address_country": "Deutschland"}
+    ohne = {k: v for k, v in KUNDE.items() if k != "delivery_addresses"}
+    assert lieferadresse_des_kunden(ohne) == {
+        "delivery_address_name": "Nordwind Feinkost GmbH", "delivery_address_street": "Großer Burstah 21",
+        "delivery_address_city": "20457 Hamburg", "delivery_address_country": "Deutschland"}
+    privat = {"first_name": "Carla", "last_name": "Klein", "billing_address": {"city": "Kiel"}}
+    assert lieferadresse_des_kunden(privat)["delivery_address_name"] == "Carla Klein"
+    assert lieferadresse_des_kunden(privat)["delivery_address_city"] == "Kiel"
+    assert set(lieferadresse_des_kunden(None).values()) == {""}
 
 
-def test_template_werte_aus_dem_angebot_vor_der_ab():
-    """Dieselbe Reihenfolge wie bei der Spezifikation - und Template, Version
-    und Werte stammen immer aus derselben Quelle."""
-    angebot = {"template_id": "tpl-9", "template_version": 5, "template_values": {"stanzung": "rund"}}
-    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG, angebot_position=angebot)
-    assert (p["template_id"], p["template_version"], p["template_values"]) == ("tpl-9", 5, {"stanzung": "rund"})
-    # Ein Angebot ohne Werte ueberschreibt die der AB nicht mit leer.
-    leer = {"template_id": "tpl-9", "template_values": {}}
-    p = position_automatisch(ab_position=AB_POSITION, verpackung=VERPACKUNG, angebot_position=leer)
-    assert (p["template_id"], p["template_values"]) == ("tpl-1", {"stanzung": "euroloch"})
+def test_altbestand_mit_zip_statt_postal_code():
+    kunde = {"company": "Alt GmbH", "billing_address": {"zip": "10115", "city": "Berlin"}}
+    assert lieferadresse_des_kunden(kunde)["delivery_address_city"] == "10115 Berlin"
 
 
-def test_ohne_template_werte_keine_leeren_felder():
-    ohne = {k: v for k, v in AB_POSITION.items() if not k.startswith("template_")}
-    p = position_automatisch(ab_position=ohne, verpackung=VERPACKUNG)
-    assert not [k for k in p if k.startswith("template_")]
+def test_lieferschein_mit_anschrift_gilt():
+    lieferschein = {"recipient_name": "Filiale Nord", "recipient_address": "Hafenstraße 1",
+                    "recipient_zip": "24103", "recipient_city": "Kiel", "recipient_country": "Deutschland"}
+    assert lieferadresse_des_lieferscheins(lieferschein, KUNDE) == {
+        "delivery_address_name": "Filiale Nord", "delivery_address_street": "Hafenstraße 1",
+        "delivery_address_city": "24103 Kiel", "delivery_address_country": "Deutschland"}
+
+
+def test_lieferschein_ohne_anschrift_nimmt_die_des_kunden():
+    """Eine Fracht ohne Lieferadresse: bis 2026-12-09 stand als Lieferort
+    woertlich "None None" auf der Rechnung. Jetzt die Regel des
+    Lieferschein-PDFs (`logistics._lieferschein_empfaenger`)."""
+    lieferschein = {"recipient_name": "Nordwind Feinkost GmbH", "recipient_address": None,
+                    "recipient_zip": None, "recipient_city": None, "recipient_country": "Deutschland"}
+    adresse = lieferadresse_des_lieferscheins(lieferschein, KUNDE)
+    assert adresse == {
+        "delivery_address_name": "Nordwind Feinkost GmbH", "delivery_address_street": "Pinkertweg 18",
+        "delivery_address_city": "22113 Hamburg", "delivery_address_country": "Deutschland"}
+    assert "None" not in " ".join(adresse.values())
+
+
+def test_kein_woertliches_none_bei_halber_anschrift():
+    lieferschein = {"recipient_address": "Hafenstraße 1", "recipient_zip": None, "recipient_city": "Kiel"}
+    adresse = lieferadresse_des_lieferscheins(lieferschein, None)
+    assert adresse["delivery_address_city"] == "Kiel"
+    assert "None" not in " ".join(adresse.values())
+    assert set(lieferadresse_des_lieferscheins({}, None).values()) == {""}
+
+
+def test_dieselbe_regel_wie_das_lieferschein_pdf():
+    """Beide entscheiden an denselben drei Feldern, ob der Lieferschein eine
+    Anschrift traegt."""
+    felder = '("recipient_address", "recipient_zip", "recipient_city")'
+    assert felder in _rumpf("routes/logistics.py", "_lieferschein_empfaenger")
+    assert felder in _rumpf("routes/helpers/rechnungsentwurf.py", "lieferadresse_des_lieferscheins")
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +230,6 @@ def test_kein_skonto_bei_kurzem_ziel_vorkasse_und_unbekanntem_wert():
 def test_skonto_stimmt_mit_dem_formularweg_ueberein():
     """`create_invoice` rechnet die Frist selbst; liefe das auseinander, stuende
     auf zwei Rechnungen desselben Kunden ein verschiedenes Skonto."""
-    from datetime import timedelta
     from models.enums import PaymentTerms
     from routes.helpers import get_skonto_config
     for ziel in PaymentTerms:
@@ -203,13 +248,6 @@ def test_bestellt_am_ist_das_datum_der_ab():
     assert bestellt_am(None) is None and bestellt_am({}) is None
 
 
-def test_kunden_artikelnummer_ab_vor_angebot():
-    assert kunden_artikelnummer({"customer_article_number": "AB"}, {"customer_article_number": "ANG"}) == {
-        "customer_article_number": "AB"}
-    assert kunden_artikelnummer(None, {"customer_article_number": "ANG"}) == {"customer_article_number": "ANG"}
-    assert kunden_artikelnummer({}, None) == {}
-
-
 # ---------------------------------------------------------------------------
 # Eine Liste, nicht sechs
 # ---------------------------------------------------------------------------
@@ -217,13 +255,6 @@ def test_kunden_artikelnummer_ab_vor_angebot():
 AUFRUFER = (("routes/invoices.py", "prefill_invoice_from_delivery_note"),
             ("routes/invoices.py", "prefill_invoice_from_order_confirmation"),
             ("routes/warehouse.py", "_auto_create_outgoing_invoice"))
-
-
-def _rumpf(datei: str, funktion: str) -> str:
-    quelle = (BACKEND / datei).read_text(encoding="utf-8")
-    knoten = next(k for k in ast.walk(ast.parse(quelle))
-                  if isinstance(k, (ast.FunctionDef, ast.AsyncFunctionDef)) and k.name == funktion)
-    return ast.get_source_segment(quelle, knoten)
 
 
 def test_kein_weg_fuehrt_eine_eigene_feldliste():
@@ -239,7 +270,7 @@ def test_kein_weg_fuehrt_eine_eigene_feldliste():
 def test_der_steuersatz_steht_einmal():
     baustein = (BACKEND / "routes/helpers/rechnungsentwurf.py").read_text(encoding="utf-8")
     assert baustein.count("19.0") == 1
-    assert baustein.count('"tax_rate": STEUERSATZ') == 4   # je Baustein einmal
+    assert baustein.count('"tax_rate": STEUERSATZ') == 3   # je Baustein einmal
 
 
 def test_der_sucher_erkennt_eine_kopie():

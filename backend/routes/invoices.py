@@ -47,7 +47,8 @@ from .helpers import (
     ab_position_zur_verpackung, lade_bestellpositionen,
     lade_abs_zur_verpackung, ab_zur_verpackung,
 )
-from .helpers.rechnungsentwurf import (kopfangaben, position_aus_ab,
+from .helpers.rechnungsentwurf import (kopfangaben, lieferadresse_des_kunden,
+                                       lieferadresse_des_lieferscheins, position_aus_ab,
                                        position_aus_lieferschein, position_aus_versand)
 from utils.pricing import (calculate_item_cliche, document_lines, getilgt,
                           positions_without_price,
@@ -3072,7 +3073,7 @@ async def build_article_description(item: dict, db=None) -> str:
     return '\n'.join(lines)
 
 
-async def _positionen_abschliessen(db, invoice_items: list) -> list:
+async def positionen_abschliessen(db, invoice_items: list) -> list:
     """Beschreibung und Artikelnummer je Position, dazu das Kennzeichen fuer
     einen fehlenden Preis. Gibt die Positionen ohne Preis zurueck.
 
@@ -3168,13 +3169,7 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     if not invoice_items and dn.get("items"):
         invoice_items = [position_aus_lieferschein(dni) for dni in dn["items"]]
 
-    # Delivery address from recipient
-    da_name = dn.get("recipient_name", "")
-    da_street = dn.get("recipient_address", "")
-    da_city = f'{dn.get("recipient_zip", "")} {dn.get("recipient_city", "")}'.strip()
-    da_country = dn.get("recipient_country", "")
-
-    ohne_preis = await _positionen_abschliessen(db, invoice_items)
+    ohne_preis = await positionen_abschliessen(db, invoice_items)
 
     return {
         # Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag und
@@ -3187,10 +3182,9 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
         "customer_id": customer_id or "",
         "delivery_note_number": dn.get("delivery_note_number", ""),
         "order_confirmation_id": ab_id or "",
-        "delivery_address_name": da_name,
-        "delivery_address_street": da_street,
-        "delivery_address_city": da_city,
-        "delivery_address_country": da_country,
+        # Die Anschrift des Lieferscheins, ohne eine die des Kunden - wie auf
+        # dem Lieferschein-PDF.
+        **lieferadresse_des_lieferscheins(dn, customer),
         "items": invoice_items,
         "customer_name": kunden_anzeige(customer),
     }
@@ -3218,40 +3212,12 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     # (`rechnungsentwurf.position_aus_ab`).
     invoice_items = [position_aus_ab(abi) for abi in (ab.get("items") or [])]
 
-    # Delivery address from customer (first delivery address or billing).
-    # Die PLZ heisst im Adressmodell `postal_code` (`models/common.Address`);
-    # bis 2026-10-21 stand hier `zip`, und die Lieferadresse der Rechnung kam
-    # ohne Postleitzahl - derselbe Fehler wie beim Lieferschein (CLAUDE.md
-    # 5.8). `zip` bleibt nur als Rueckfall fuer Altbestand.
-    def plz_ort(adresse: dict) -> str:
-        plz = adresse.get("postal_code") or adresse.get("zip") or ""
-        return f'{plz} {adresse.get("city") or ""}'.strip()
-
-    da_name = ""
-    da_street = ""
-    da_city = ""
-    da_country = ""
-    if customer:
-        delivery_addrs = customer.get("delivery_addresses") or []
-        if delivery_addrs:
-            addr = delivery_addrs[0]
-            da_name = addr.get("company") or addr.get("name") or customer.get("company") or ""
-            da_street = addr.get("street", "")
-            da_city = plz_ort(addr)
-            da_country = addr.get("country", "")
-        else:
-            billing = customer.get("billing_address") or {}
-            da_name = customer.get("company") or f'{customer.get("first_name", "")} {customer.get("last_name", "")}'.strip()
-            da_street = billing.get("street", "")
-            da_city = plz_ort(billing)
-            da_country = billing.get("country", "")
-
     # Load running sheet for additional info
     running_sheet = None
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    ohne_preis = await _positionen_abschliessen(db, invoice_items)
+    ohne_preis = await positionen_abschliessen(db, invoice_items)
 
     return {
         # Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag und
@@ -3263,10 +3229,8 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
         "order_confirmation_id": confirmation_id,
         "confirmation_number": ab.get("confirmation_number", ""),
         "delivery_note_number": "",
-        "delivery_address_name": da_name,
-        "delivery_address_street": da_street,
-        "delivery_address_city": da_city,
-        "delivery_address_country": da_country,
+        # Erste Lieferadresse des Kunden, sonst seine Rechnungsanschrift.
+        **lieferadresse_des_kunden(customer),
         "items": invoice_items,
         "customer_name": kunden_anzeige(customer) or ab.get("customer_name", ""),
     }
