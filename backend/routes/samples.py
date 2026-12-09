@@ -26,7 +26,7 @@ Achtung Route-Reihenfolge: literale Pfade (``/samples/from-incoming``,
 ``/samples/from-packing-item``, ``/samples/packing-request/…``) müssen VOR
 ``/samples/{sample_id}`` deklariert werden, sonst verschattet der Platzhalter sie.
 """
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Response
 from typing import List
 from datetime import datetime, timezone
 
@@ -34,12 +34,15 @@ from pymongo import ReturnDocument
 
 from models import (
     User, UserRole,
-    SampleArticle, SampleArticleUpdate, SampleMovement, SampleMovementCreate,
+    SampleArticleRead, SampleArticleUpdate,
+    SampleMovement, SampleMovementRead, SampleMovementCreate,
     SampleFromIncomingCreate, SampleFromPackingItemCreate, SampleMovementType
 )
-from services.sample_service import book_sample_in, build_dimensions  # noqa: F401
+from services.sample_service import book_sample_in, build_dimensions, fuer_anzeige  # noqa: F401
 from services.logistics_service import resolve_source_order_item, append_warehouse_note
 from .helpers import get_db, get_current_user, nutzer_label, quelle_der_bestellposition
+from .helpers.listen import MAX_LISTE, uebersicht
+from .helpers.nutzer import mit_namen
 
 router = APIRouter()
 
@@ -451,22 +454,29 @@ async def cancel_packing_sample_request(
 # MUSTERLAGER CRUD
 # ============================================================================
 
-@router.get("/samples", response_model=List[SampleArticle])
-async def get_samples(current_user: User = Depends(get_current_user)):
-    """Alle Musterartikel. Filterung/Suche passiert im Frontend."""
+@router.get("/samples", response_model=List[SampleArticleRead])
+async def get_samples(antwort: Response, current_user: User = Depends(get_current_user)):
+    """Alle Musterartikel. Filterung/Suche passiert im Frontend.
+
+    Über `helpers.listen.uebersicht` (seit 2026-12-09): `X-Total-Count` steht
+    immer dabei, `X-Truncated`, sobald mehr Muster da sind als geladen - die
+    Oberfläche meldet das von selbst (`apiClient`). Vorher endete die Liste
+    nach 1.000 Mustern ohne jeden Hinweis.
+    """
     db = get_db()
-    samples = await db.sample_articles.find({}, {"_id": 0}).sort("updated_at", -1).limit(1000).to_list(1000)
-    return [SampleArticle(**s) for s in samples]
+    samples = await uebersicht(db, "sample_articles", {}, antwort=antwort,
+                               limit=MAX_LISTE, sortierung="updated_at")
+    return [SampleArticleRead(**s) for s in await fuer_anzeige(db, samples)]
 
 
-@router.get("/samples/{sample_id}", response_model=SampleArticle)
+@router.get("/samples/{sample_id}", response_model=SampleArticleRead)
 async def get_sample(sample_id: str, current_user: User = Depends(get_current_user)):
     """Einzelnen Musterartikel laden"""
     sample = await _load_sample(sample_id)
-    return SampleArticle(**sample)
+    return SampleArticleRead(**await fuer_anzeige(get_db(), sample))
 
 
-@router.patch("/samples/{sample_id}", response_model=SampleArticle)
+@router.patch("/samples/{sample_id}", response_model=SampleArticleRead)
 async def update_sample(
     sample_id: str,
     update_data: SampleArticleUpdate,
@@ -481,7 +491,7 @@ async def update_sample(
     await db.sample_articles.update_one({"id": sample_id}, {"$set": update_fields})
 
     sample = await db.sample_articles.find_one({"id": sample_id}, {"_id": 0})
-    return SampleArticle(**sample)
+    return SampleArticleRead(**await fuer_anzeige(db, sample))
 
 
 @router.delete("/samples/{sample_id}")
@@ -532,14 +542,20 @@ async def delete_sample(sample_id: str, current_user: User = Depends(get_current
 # BEWEGUNGEN
 # ============================================================================
 
-@router.get("/samples/{sample_id}/movements", response_model=List[SampleMovement])
+@router.get("/samples/{sample_id}/movements", response_model=List[SampleMovementRead])
 async def get_sample_movements(sample_id: str, current_user: User = Depends(get_current_user)):
-    """Bewegungshistorie eines Musterartikels"""
+    """Bewegungshistorie eines Musterartikels, mit dem Namen des Buchenden.
+
+    `created_by` trägt seit AUDIT.md #35 die Nutzer-ID; der Name kommt beim
+    Lesen dazu (`created_by_name`, seit 2026-12-09). Die Oberfläche las bis
+    dahin `created_by_email`, das seit #35 niemand mehr schreibt - wer gebucht
+    hat, stand nirgends.
+    """
     db = get_db()
     movements = await db.sample_movements.find(
         {"sample_id": sample_id}, {"_id": 0}
     ).sort("created_at", -1).limit(500).to_list(500)
-    return [SampleMovement(**m) for m in movements]
+    return [SampleMovementRead(**m) for m in await mit_namen(db, movements)]
 
 
 @router.post("/samples/{sample_id}/movements", response_model=SampleMovement)

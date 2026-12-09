@@ -20,35 +20,92 @@ from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from models import SampleArticle, SampleMovement, SampleMovementType
-from utils.format import masse_text
+from utils.format import kunden_anzeige, masslegende, masszeile
 
 
 def build_dimensions(spec: dict) -> str:
-    """Maß-Anzeigestring aufbauen.
+    """Die Maße eines Musters in einer Zeile: ``160 x 250 + 50 mm``.
 
-    Gleiche Logik wie in ``routes/warehouse.py::get_incoming_items``, damit die
-    Darstellung im Musterlager mit dem Wareneingang übereinstimmt.
+    Seit 2026-12-09 dieselbe Regel wie Einkaufsmail und Beleg-PDFs
+    (``utils/format.masszeile``): alle weiteren Maße, die Einheit einmal am
+    Ende, „89“ statt „89.0“. Vorher eine eigene Fassung mit Kürzeln
+    („200.0 x 300.0 mm + BF 30“), in der Falten und Klappe fehlten.
 
-    Breite und Laenge ueber ``utils/format.masse_text``: ohne Laenge
-    (Meterware) "Breite 400 mm", kein Strich als Ersatz (seit 2026-11-26).
-    Die Zahlen bleiben roh (``str``) wie bisher - der Text wird beim Anlegen
-    gespeichert, und gleiche Muster sollen weiter gleich aussehen.
+    Der Text steht zwar am Muster (`dimensions`), angezeigt wird aber, was
+    `fuer_anzeige` beim Lesen aus den Zahlen bildet - so sehen auch Muster
+    aus der Zeit davor richtig aus, ohne Migration.
     """
-    dims = masse_text(spec.get("width"), spec.get("length"), zahl=str)
-    if not dims:
-        return ""
-    extras = []
-    if spec.get("header_size"):
-        extras.append(f"H {spec['header_size']}")
-    if spec.get("bottom_fold"):
-        extras.append(f"BF {spec['bottom_fold']}")
-    if spec.get("bottom_width"):
-        extras.append(f"BU {spec['bottom_width']}")
-    if spec.get("side_pocket"):
-        extras.append(f"ST {spec['side_pocket']}")
-    if extras:
-        dims += " + " + " + ".join(extras)
-    return dims
+    return masszeile(spec)
+
+
+def _zuerst(erste, weitere) -> list:
+    """IDs ohne Dubletten und Leerwerte, die der ersten Buchung vorn."""
+    reihe = []
+    for wert in [erste, *(weitere or [])]:
+        if wert and wert not in reihe:
+            reihe.append(wert)
+    return reihe
+
+
+async def fuer_anzeige(db, muster):
+    """Muster um alles ergänzen, was die Oberfläche zeigt und was sich
+    ableiten lässt (seit 2026-12-09). Gespeichert wird davon nichts.
+
+    * ``dimensions`` und ``dimensions_legend`` aus den Zahlen des Musters;
+      ohne Maße bleibt der gespeicherte Text stehen.
+    * ``customers`` und ``suppliers`` als ``[{id, name}]``, die der ersten
+      Buchung zuerst. Für die erste gilt der am Muster gespeicherte Name, für
+      jede weitere der heutige aus dem Stamm. **Ein** Zugriff je Stamm für
+      alle Muster, nicht einer je Muster.
+
+    ``muster`` darf ein Dokument oder eine Liste sein; die Rückgabe hat
+    dieselbe Form.
+    """
+    einzeln = isinstance(muster, dict)
+    liste = [muster] if einzeln else list(muster or [])
+
+    kunden_ids, lieferanten_ids = set(), set()
+    for m in liste:
+        m["_kunden"] = _zuerst(m.get("customer_id"), m.get("customer_ids"))
+        m["_lieferanten"] = _zuerst(m.get("supplier_id"), m.get("supplier_ids"))
+        # Der Name der ersten Buchung steht am Muster; nachgeschlagen wird
+        # er nur, wenn er dort fehlt.
+        kunden_ids.update(i for i in m["_kunden"]
+                          if i != m.get("customer_id") or not m.get("customer_name"))
+        lieferanten_ids.update(i for i in m["_lieferanten"]
+                               if i != m.get("supplier_id") or not m.get("supplier_name"))
+
+    kunden = {}
+    if kunden_ids:
+        async for k in db.customers.find(
+                {"id": {"$in": sorted(kunden_ids)}},
+                {"_id": 0, "id": 1, "company": 1, "first_name": 1, "last_name": 1}):
+            kunden[k["id"]] = kunden_anzeige(k)
+    lieferanten = {}
+    if lieferanten_ids:
+        async for lief in db.suppliers.find(
+                {"id": {"$in": sorted(lieferanten_ids)}}, {"_id": 0, "id": 1, "name": 1}):
+            lieferanten[lief["id"]] = lief.get("name") or ""
+
+    for m in liste:
+        zeile = masszeile(m)
+        if zeile:
+            m["dimensions"] = zeile
+        m["dimensions_legend"] = masslegende(m) or None
+        m["customers"] = [
+            {"id": i, "name": (m.get("customer_name") if i == m.get("customer_id") else None)
+                              or kunden.get(i) or ""}
+            for i in m.pop("_kunden")]
+        m["suppliers"] = [
+            {"id": i, "name": (m.get("supplier_name") if i == m.get("supplier_id") else None)
+                              or lieferanten.get(i) or ""}
+            for i in m.pop("_lieferanten")]
+        # Ein Muster ohne ID (Altbestand), aber mit Namen: der Name bleibt sichtbar.
+        if not m["customers"] and m.get("customer_name"):
+            m["customers"] = [{"id": None, "name": m["customer_name"]}]
+        if not m["suppliers"] and m.get("supplier_name"):
+            m["suppliers"] = [{"id": None, "name": m["supplier_name"]}]
+    return liste[0] if einzeln else liste
 
 
 async def book_sample_in(
@@ -118,9 +175,11 @@ async def book_sample_in(
             dimensions=build_dimensions(spec),
             material=spec.get("material"),
             material_thickness=spec.get("material_thickness"),
+            material_look=spec.get("material_look"),
             compound_materials=spec.get("compound_materials") or [],
             print_sides=spec.get("print_sides"),
             color_count=spec.get("color_count"),
+            print_motif=spec.get("print_motif"),
             weight_per_1000=spec.get("weight_per_1000"),
             template_id=spec.get("template_id"),
             template_version=spec.get("template_version"),
@@ -130,6 +189,8 @@ async def book_sample_in(
             customer_name=customer_name,
             supplier_id=supplier_id,
             supplier_name=supplier_name,
+            customer_ids=[customer_id] if customer_id else [],
+            supplier_ids=[supplier_id] if supplier_id else [],
             source_order_numbers=[source_order_number] if source_order_number else [],
             location=location,
             created_by=getattr(current_user, "id", None),
@@ -160,8 +221,17 @@ async def book_sample_in(
             update["$set"]["location"] = location
         # Bestellnummer für den Filter mitführen — ein Muster wächst über
         # mehrere Wareneingänge zusammen, daher $addToSet statt Überschreiben.
-        if source_order_number:
-            update["$addToSet"] = {"source_order_numbers": source_order_number}
+        # Ebenso Kunde und Lieferant (seit 2026-12-09): das Muster zeigte
+        # sonst für immer nur die der ersten Buchung. Nur die ID - der Name
+        # kommt beim Lesen aus dem Stamm (`fuer_anzeige`).
+        gesammelt = {
+            "source_order_numbers": source_order_number,
+            "customer_ids": customer_id,
+            "supplier_ids": supplier_id,
+        }
+        gesammelt = {feld: wert for feld, wert in gesammelt.items() if wert}
+        if gesammelt:
+            update["$addToSet"] = gesammelt
         nachher = await db.sample_articles.find_one_and_update(
             {"id": existing["id"]}, update,
             projection={"_id": 0, "quantity": 1},

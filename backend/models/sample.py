@@ -45,11 +45,16 @@ class SampleArticle(BaseModel):
     # Material
     material: Optional[str] = None
     material_thickness: Optional[float] = None
+    # Optik (transparent, weiss ...). Zaehlt wie das Druckmotiv zum
+    # `property_hash`: zwei Muster koennen sich allein darin unterscheiden.
+    # Seit 2026-12-09 gespeichert; aeltere Muster haben den Wert nicht.
+    material_look: Optional[str] = None
     compound_materials: Optional[List[Dict[str, Any]]] = []
 
     # Druck
     print_sides: Optional[str] = None
     color_count: Optional[str] = None
+    print_motif: Optional[str] = None  # seit 2026-12-09, wie `material_look`
     weight_per_1000: Optional[float] = None
 
     # Dynamic Product Template (Form Builder)
@@ -63,6 +68,13 @@ class SampleArticle(BaseModel):
     customer_name: Optional[str] = None
     supplier_id: Optional[str] = None
     supplier_name: Optional[str] = None
+    # Alle Kunden und Lieferanten, aus deren Ware zugebucht wurde (seit
+    # 2026-12-09). `customer_id`/`supplier_id` oben bleiben die der ersten
+    # Buchung. Hier stehen nur IDs - die Namen loest
+    # `sample_service.fuer_anzeige` beim Lesen auf, kopiert werden sie nicht.
+    # Aeltere Muster haben die Listen nicht; dort gilt allein die erste Buchung.
+    customer_ids: List[str] = []
+    supplier_ids: List[str] = []
     # Bestellungen, aus denen zugebucht wurde. Ein Muster kann über mehrere
     # Wareneingänge zusammenwachsen, deshalb eine Liste. Wahrheit bleiben die
     # Bewegungen (`sample_movements.source_order_number`) — hier steht die
@@ -77,6 +89,22 @@ class SampleArticle(BaseModel):
     created_by: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SampleArticleRead(SampleArticle):
+    """Ein Muster, wie die Oberflaeche es liest (seit 2026-12-09).
+
+    Alles hier ist **abgeleitet** und wird nie gespeichert - deshalb ein
+    eigenes Modell: `SampleArticle` geht als `dict()` in die Datenbank.
+    `dimensions` wird beim Lesen ebenfalls neu aus den Zahlen gebildet
+    (`sample_service.fuer_anzeige`).
+    """
+    #: Was die Zahlen der Masszeile bedeuten (`utils/format.masslegende`),
+    #: leer, wenn sie fuer sich spricht.
+    dimensions_legend: Optional[str] = None
+    #: ``[{id, name}]`` - der Kunde der ersten Buchung zuerst.
+    customers: List[Dict[str, Any]] = []
+    suppliers: List[Dict[str, Any]] = []
 
 
 class SampleArticleUpdate(BaseModel):
@@ -111,6 +139,15 @@ class SampleMovement(BaseModel):
     #: alte Bewegungen nicht beim Lesen wegvalidiert werden.
     created_by_email: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class SampleMovementRead(SampleMovement):
+    """Eine Bewegung mit dem Namen dessen, der gebucht hat.
+
+    Der Name kommt beim Lesen aus `helpers.nutzer.mit_namen`; gespeichert wird
+    nur die ID (CLAUDE.md 5.11).
+    """
+    created_by_name: Optional[str] = None
 
 
 class SampleMovementCreate(BaseModel):

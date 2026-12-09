@@ -5,13 +5,15 @@ import { useSamples } from './samples/useSamples';
 import SampleFilterBar, { EMPTY_FILTERS, applySampleFilters } from './samples/SampleFilterBar';
 import SampleTable from './samples/SampleTable';
 import SampleAdjustModal from './samples/SampleAdjustModal';
+import { eintraege } from './samples/musterAnzeige';
 
 /**
  * Musterlager (Stammdaten → Muster).
  *
- * Zeigt alle Musterartikel, die im Lager unter „Wareneingang" zurückbehalten
- * wurden. Ein Eintrag je Artikel/Variante; Entnahmen (z. B. Versand an einen
- * Kunden, der offline passiert) werden hier abgebucht.
+ * Zeigt alle Muster. Sie entstehen im Lager beim Wareneingang oder über
+ * „Muster entnehmen" in der Pickliste (CLAUDE.md §5.5b). Ein Eintrag je
+ * Artikel/Variante; Entnahmen (z. B. Versand an einen Kunden, der offline
+ * passiert) werden hier abgebucht.
  */
 const SamplesPage = ({ apiClient }) => {
   const confirm = useConfirm();
@@ -36,11 +38,11 @@ const SamplesPage = ({ apiClient }) => {
   const emptyCount = samples.length - availableCount;
 
   const visibleSamples = useMemo(() => {
-    let result = applySampleFilters(samples, filters);
+    let result = applySampleFilters(samples, filters, resolveProperty);
     if (stockFilter === 'available') result = result.filter((s) => (s.quantity || 0) > 0);
     else if (stockFilter === 'empty') result = result.filter((s) => (s.quantity || 0) === 0);
     return result;
-  }, [samples, filters, stockFilter]);
+  }, [samples, filters, stockFilter, resolveProperty]);
 
   const totalPieces = visibleSamples.reduce((sum, s) => sum + (s.quantity || 0), 0);
 
@@ -92,8 +94,8 @@ const SamplesPage = ({ apiClient }) => {
       <div className="seitenkopf">
         <div>
           <h1 className="text-2xl font-bold text-gray-900" data-testid="samples-page-title">Muster</h1>
-          <p className="text-gray-600">
-            Musterartikel aus dem Wareneingang – {visibleSamples.length} Eintrag(e), {totalPieces.toLocaleString('de-DE')} Stk.
+          <p className="text-gray-600" data-testid="samples-page-summary">
+            Muster aus Wareneingang und Pickliste – {eintraege(visibleSamples.length)}, {totalPieces.toLocaleString('de-DE')} Stk.
           </p>
         </div>
       </div>
