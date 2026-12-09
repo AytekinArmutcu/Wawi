@@ -212,10 +212,24 @@ def test_ohne_positionsnummer_zaehlt_die_reihenfolge():
 # ---------------------------------------------------------------------------
 
 #: Die drei Stellen, die eine Rechnung aus einem Vorgangsbeleg bauen.
-BAUER = {
+AUFRUFER = {
     "routes/invoices.py": ("prefill_invoice_from_delivery_note",
                            "prefill_invoice_from_order_confirmation"),
     "routes/warehouse.py": ("_auto_create_outgoing_invoice",),
+}
+
+#: Die Bausteine, ueber die sie ihre Positionen seit 2026-12-09 bauen
+#: (`helpers/rechnungsentwurf`). Dort wird der Preis geholt.
+BAUER = {
+    "routes/helpers/rechnungsentwurf.py": ("position_aus_ab", "position_aus_versand"),
+}
+
+#: Welcher Aufrufer welchen Baustein benutzen muss.
+BAUSTEINE = {
+    "prefill_invoice_from_delivery_note": ("position_aus_versand(", "position_aus_ab("),
+    "prefill_invoice_from_order_confirmation": ("position_aus_ab(",),
+    # Seit 2026-12-09 dieselben Bausteine wie die Vorbelegung aus dem Lieferschein.
+    "_auto_create_outgoing_invoice": ("position_aus_versand(", "position_aus_ab("),
 }
 
 #: Eine eigene Preisformel. Genau das stand dort dreimal nebeneinander.
@@ -251,6 +265,22 @@ def test_kein_bauer_rechnet_den_preis_selbst(datei, funktionen):
         codezeilen = [z for z in rumpf.splitlines() if not z.lstrip().startswith("#")]
         treffer = EIGENE_FORMEL.findall("\n".join(codezeilen))
         assert not treffer, datei + "::" + name + " rechnet den Preis wieder selbst"
+
+
+@pytest.mark.parametrize("datei,funktionen", list(AUFRUFER.items()))
+def test_die_aufrufer_bauen_ueber_den_baustein(datei, funktionen):
+    """Die drei Wege holen ihre Positionen aus `helpers/rechnungsentwurf` und
+    schreiben weder Preis noch Steuersatz noch einmal selbst hin."""
+    quelle = (BACKEND / datei).read_text(encoding="utf-8")
+    for name in funktionen:
+        rumpf = _funktion(quelle, name)
+        for aufruf in BAUSTEINE[name]:
+            assert aufruf in rumpf, datei + "::" + name + " baut an " + aufruf + " vorbei"
+        codezeilen = "\n".join(z for z in rumpf.splitlines() if not z.lstrip().startswith("#"))
+        assert "invoice_position_price(" not in codezeilen, name + " holt den Preis neben dem Baustein"
+        assert not EIGENE_FORMEL.findall(codezeilen), name + " rechnet den Preis wieder selbst"
+        assert '"tax_rate"' not in codezeilen, name + " setzt den Steuersatz neben dem Baustein"
+        assert '"price_per_1000"' not in codezeilen.replace('item.get("price_per_1000")', "")
 
 
 def test_die_klischeekosten_kommen_im_formular_an():

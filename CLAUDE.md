@@ -3607,9 +3607,74 @@ freigegebene Variante (selected_quantity → selected_vk_per_1000)
   gebucht ist eine Rechnung nicht mehr änderbar (§5.6a), es muss also vorher
   auffallen.
 
-> `tests/test_rechnungsbetrag.py` hält das mit einem **Sucher** über die drei
-> Funktionen fest: jede muss `invoice_position_price` rufen und darf keine
-> eigene `÷ 1000 ×`-Formel enthalten.
+> `tests/test_rechnungsbetrag.py` hält das mit einem **Sucher** fest: die
+> Bausteine müssen `invoice_position_price` rufen, und keiner der drei Wege
+> darf den Preis daneben holen oder eine eigene `÷ 1000 ×`-Formel enthalten.
+
+**Die Rechnungsposition steht einmal** (seit 2026-12-09):
+`routes/helpers/rechnungsentwurf.py`. Bis dahin schrieb jeder der drei Wege
+seine Position von Hand, mit den Rückfällen zusammen fünfmal dieselbe
+Feldliste. Die Kopien liefen auseinander.
+
+| Baustein | benutzt von |
+|---|---|
+| `position_aus_ab` (freigegebene Menge) | Vorbelegung aus der AB; Rückfall der Vorbelegung aus dem Lieferschein |
+| `position_aus_versand` (versandte Menge) | Vorbelegung aus dem Lieferschein **und** automatische Rechnung |
+| `position_aus_lieferschein` | letzter Rückfall ohne Verpackungsposition und ohne AB |
+| `kopfangaben` | beide Vorbelegungen: Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag, Zahlungsziel |
+| `lieferadresse_des_lieferscheins`, `lieferadresse_des_kunden` | Lieferadresse der Rechnung (siehe unten) |
+| `skonto_angaben`, `bestellt_am` | automatische Rechnung |
+
+- **Wer ein Feld der Ware ergänzt, trägt es in `SPEZIFIKATION` ein**, nirgends
+  sonst. `tests/test_rechnungsentwurf.py` meldet jedes dieser Felder, das
+  wieder wörtlich in einem der drei Wege steht.
+- **Der Umbau hat kein Verhalten geändert.** Verglichen an derselben
+  Datenbank, altes und neues Backend nebeneinander: jede Vorbelegung aus AB
+  und Lieferschein und jede automatische Rechnung Feld für Feld gleich.
+- **Die automatische Rechnung trägt, was die aus dem Lieferschein trägt**
+  (seit 2026-12-09, zweiter Schritt). Bis dahin fehlten auf ihr und ihrem PDF
+  fünf Angaben; sie baute eine kürzere Position und schreibt ihr Dokument
+  selbst, am Weg des Formulars (`create_invoice`) vorbei:
+
+  | fehlte | jetzt |
+  |---|---|
+  | Template-Werte der Position (Stanzung, Bündelung …) | über `position_aus_versand`, aus der AB-Position |
+  | Skonto aus dem Zahlungsziel | `rechnungsentwurf.skonto_angaben`, dieselbe Regel wie `create_invoice` (`get_skonto_config`) |
+  | Lieferschein-Nr. | aus dem Lieferschein der Fracht |
+  | „Bestellt am“ | `rechnungsentwurf.bestellt_am`, das Datum der AB |
+  | Zeile „Bestellmenge“ | jede Position bekommt eine ID; `bestellmengen_der_rechnung` ordnet darüber zu |
+
+  **Ohne Skonto-Felder bot auch der Zahlungsdialog kein Skonto an**
+  (`skonto_gilt` liest sie). Wer an dieser Rechnung ein weiteres Kopffeld
+  braucht, das `create_invoice` setzt, muss es hier ebenfalls setzen — das
+  Dokument entsteht ohne das Modell `Invoice`.
+  `tests/test_auto_rechnung_vollstaendig.py` führt einen Vorgang über beide
+  Wege und vergleicht.
+- **Die automatische Rechnung entsteht genau wie die Vorbelegung aus dem
+  Lieferschein** (seit 2026-12-09, dritter Schritt, Entscheidung des
+  Nutzers): `position_aus_versand`, sonst `position_aus_ab`, danach
+  `invoices.positionen_abschliessen` (Beschreibung, Artikelnummer). Ihre
+  eigene Form gibt es nicht mehr — die Spezifikation kam zuerst aus der
+  Angebotsposition, Artikelnummer und Name nach eigener Regel, dazu `unit`
+  und `unit_price`. Maßgeblich ist die **AB-Position**; auch die
+  Kunden-Artikelnummer kommt nur noch von dort, nicht mehr ersatzweise aus
+  dem Angebot. `test_automatische_rechnung_hat_keine_eigene_form_mehr` meldet
+  eine Rückkehr.
+- **Schmückungen stehen auf keiner Rechnung** (Entscheidung des Nutzers,
+  2026-12-09). Das Formular kannte `decorations` nie; nur die automatische
+  Rechnung übernahm sie von der Angebotsposition.
+- **Die Lieferadresse der Rechnung** folgt der Regel des Lieferschein-PDFs
+  (`logistics._lieferschein_empfaenger`): die Anschrift des Lieferscheins;
+  trägt er keine (eine Fracht ohne Lieferadresse), die erste Lieferadresse
+  des Kunden, sonst seine Rechnungsanschrift. Gilt für die Vorbelegung aus
+  dem Lieferschein und die automatische Rechnung. Vorher schrieb die
+  Vorbelegung dann wörtlich „None None“ als Lieferort, und die automatische
+  Rechnung setzte die Felder nicht (das PDF lud die Adresse nach).
+- **Rechnungen von vor dem 2026-12-09 bleiben, wie sie sind.** Eine
+  Migration gibt es nicht; ein gebuchter Beleg ist ohnehin unveränderlich
+  (§5.6a).
+- Beschreibung und Artikelnummer je Position setzt
+  `invoices.positionen_abschliessen` für alle drei Wege.
 
 **Der Vorgangsbezug muss mit** (seit 2026-09-18). `order_confirmation_id`,
 `order_confirmation_number`, `sales_quote_id`, `quote_number`, `order_number`,
@@ -3800,8 +3865,9 @@ einzelnen Ware. Deshalb steht es als Parameter an `document_lines` und
 > **Das Kundenkennzeichen `frei_haus` zählt hier nicht.** Es ist ein Hinweis
 > fürs Lager (Laufzettel, Fracht-Badge) und war noch nie eine Preisregel.
 
-> **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — an sechs
-> Stellen in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur
+> **Der Steuersatz der Rechnungsposition ist hartcodiert 19,0** — seit
+> 2026-12-09 an einer Stelle (`rechnungsentwurf.STEUERSATZ`), vorher an sechs
+> in `invoices.py` und `warehouse.py`. Das Angebot führt `tax_rate` nur
 > auf **Belegebene** (`QuoteItem` hat kein solches Feld); ein Beleg mit 7 % käme
 > auf der Rechnung trotzdem mit 19 % an. Die Frachtaufteilung ist auf gemischte
 > Sätze vorbereitet, der Fall entsteht heute nur nicht.

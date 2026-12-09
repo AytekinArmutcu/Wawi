@@ -64,6 +64,9 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Auswahlfelder: gewählter Wert wieder lesbar (Geschäftsregeln, Gewichtsformel, Vorlagen, Zahlungsbedingungen) – 2026-12-09
 - Geschäftsregeln: Reiter „Einheiten“ entfernt (Einstellungen ohne Wirkung) – 2026-12-09
 - Musterlager überarbeitet: Maße, Spalten, Sortierung, Filter, Bewegungen – 2026-12-09
+- Rechnung aus einem Vorgang: ein Baustein statt fünf Kopien (Umbau ohne Verhaltensänderung) – 2026-12-09
+- Automatische Rechnung beim Warenausgang: Skonto, Template-Werte, Lieferschein-Nr., „Bestellt am“, Bestellmenge – 2026-12-09
+- Automatische Rechnung wie aus dem Lieferschein; Lieferort ohne „None None“; keine Schmückung auf Rechnungen – 2026-12-09
 - Musterlager in Auskunft und Löschen (DSGVO): Muster in der Auskunft, Name geht beim Löschen, Skript für den Altbestand – 2026-12-09
 
 ## November 2026

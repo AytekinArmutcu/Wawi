@@ -12,7 +12,7 @@ import logging
 from pymongo import ReturnDocument
 
 from models import User
-from utils.format import masse_text
+from utils.format import kunden_anzeige, masse_text
 from utils.laufzettel import etiketten_text
 from utils.liefertermine import termine_bei_kw_verschiebung
 from utils.mengentoleranz import toleranz as mengentoleranz
@@ -20,19 +20,21 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.sammelbestellung import quelle_der_bestellposition
+from .helpers.rechnungsentwurf import (bestellt_am, lieferadresse_des_lieferscheins,
+                                       position_aus_ab, position_aus_versand,
+                                       skonto_angaben)
 from .helpers import (
     as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
     ab_zur_bestellposition, assert_mail_versendet, as_id, optional_id,
     fracht_sperre, rechnungsfracht, load_cliche_multipliers, mit_namen, alle_dokumente,
     protokolliere, absender_des_nutzers, absender_anzeige, pruefe_empfaenger,
-    quote_id_of, angebotsposition, versandte_menge, ab_position_zur_verpackung,
+    ab_position_zur_verpackung,
     lade_bestellpositionen, lade_abs_zur_verpackung, ab_zur_verpackung,
     projektnummer_der_anfrage, zahlungsziel_tage, ohne_wareneingang,
 )
 from utils.tax import document_totals
-from utils.pricing import (bestellposition_betrag, bestellsumme, effective_quantity,
-                          invoice_position_price, positions_without_price)
+from utils.pricing import bestellposition_betrag, bestellsumme, positions_without_price
 
 router = APIRouter()
 
@@ -1678,19 +1680,6 @@ async def _rechnung_zur_fracht(db, freight, current_user) -> dict:
     return ergebnis
 
 
-def _kunden_artikelnummer(ab_position: dict, angebotsposition: dict) -> dict:
-    """Die Kunden-Artikelnummer fuer die Rechnungsposition - ``{}`` ohne.
-
-    **Die AB vor dem Angebot**, anders als die Spezifikation: die Nummer
-    laesst sich auf der AB nachtragen (CLAUDE.md 5.15), die spaetere Angabe
-    gilt. Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
-    Rechnungsposition (CLAUDE.md 5.6d).
-    """
-    nummer = ((ab_position or {}).get("customer_article_number")
-              or (angebotsposition or {}).get("customer_article_number"))
-    return {"customer_article_number": nummer} if nummer else {}
-
-
 #: Anfang der Notiz, die die automatische Rechnung beim Warenausgang traegt.
 #: Ein interner Hinweis wie `logistics_service.AUTO_NOTIZ` am Lieferschein:
 #: das Rechnungs-PDF druckt eine Notiz, die so beginnt, nicht als Bemerkung
@@ -1701,7 +1690,7 @@ AUTO_RECHNUNGS_NOTIZ = "Automatisch erstellt bei Warenausgang"
 async def _auto_create_outgoing_invoice(db, freight, current_user):
     """Create an outgoing invoice from freight data when goods are picked up."""
     from models.invoice import InvoiceType
-    from .invoices import build_article_description
+    from .invoices import positionen_abschliessen
     
     customer_id = freight.get("customer_id")
     if not customer_id:
@@ -1712,10 +1701,8 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     
     # Fetch customer for payment terms and name
     customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
-    customer_name = ""
-    if customer:
-        customer_name = customer.get("company") or f"{customer.get('first_name', '')} {customer.get('last_name', '')}".strip()
-    
+    customer_name = kunden_anzeige(customer)
+
     # Fetch order confirmation for articles/prices
     oc_id = freight.get("order_confirmation_id")
     oc = None
@@ -1733,14 +1720,9 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     if oc_id:
         oc = await db.order_confirmations.find_one({"id": oc_id}, {"_id": 0})
     
-    # Fetch linked sales quote for rich article descriptions
-    quote = None
-    quote_id = None
-    if oc:
-        quote_id = oc.get("sales_quote_id") or oc.get("quote_id")
-        if quote_id:
-            quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
-    
+    # Das Angebot des Vorgangs: darueber haengen Laufzettel und Referenz.
+    quote_id = (oc.get("sales_quote_id") or oc.get("quote_id")) if oc else None
+
     # Positionen der Fracht, und je Position **ihre** AB-Position (AUDIT.md #67).
     # Bis 2026-09-24 lief die Zuordnung ueber `article_id` - das Produkt, nicht
     # der Artikel. Zwei Positionen desselben Produkts bekamen den Preis und die
@@ -1755,129 +1737,47 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     abs_ = await lade_abs_zur_verpackung(db, packing_items, oc)
     bestellpositionen = await lade_bestellpositionen(db, packing_items)
 
-    # Angebote je AB, fuer die Beschreibung (Masse, Material, Druck).
-    angebote = {quote_id: quote} if quote_id and quote else {}
-
-    async def angebotsposition_zur_ab(ab, ab_item) -> dict:
-        """Die Angebotsposition, aus der diese AB-Position stammt - ueber die
-        Angebots-Positionsnummer, nicht ueber das Produkt."""
-        qid = quote_id_of(ab or {})
-        if not qid or not ab_item:
-            return {}
-        if qid not in angebote:
-            angebote[qid] = await db.sales_quotes.find_one({"id": qid}, {"_id": 0})
-        nummer = angebotsposition(ab_item)
-        return next((q for q in (angebote[qid] or {}).get("items") or []
-                     if q.get("position_number") == nummer), {})
-
-    article_ids = {pi.get("article_id") for pi in packing_items if pi.get("article_id")}
-    for ab in abs_.values():
-        article_ids |= {it.get("article_id") for it in ab.get("items") or [] if it.get("article_id")}
-    articles_map = {}
-    if article_ids:
-        arts = await db.articles.find({"id": {"$in": list(article_ids)}}, {"_id": 0}).to_list(200)
-        articles_map = {a["id"]: a for a in arts}
-
-    # Spec fields to copy from OC/quote items
-    SPEC_FIELDS = [
-        'width', 'length', 'weight_per_1000', 'material', 'material_thickness',
-        'material_look',
-        'compound_materials', 'print_sides', 'color_count', 'print_motif',
-        'bottom_width', 'bottom_fold', 'header_size',
-        'side_pocket', 'folds', 'flap', 'cliche_costs', 'decorations',
-    ]
-
-    # Build invoice items from packing items or order confirmation
-    invoice_items = []
-
+    # Die Positionen entstehen **genau wie in der Vorbelegung aus dem
+    # Lieferschein** (`helpers/rechnungsentwurf`, seit 2026-12-09): die
+    # versandte Menge zum Preis ihrer AB-Position, die Beschreibung der Ware
+    # aus der AB. Ohne eindeutige AB-Position bleibt der Preis leer und
+    # `positions_without_price` meldet die Zeile - geraten wird nicht.
+    # Vorher eine eigene Form: Spezifikation zuerst aus dem Angebot, eigene
+    # Regel fuer Artikelnummer und Name, dazu die Schmueckungen.
     if packing_items:
-        for pi in packing_items:
-            article_id = pi.get("article_id")
-            ab = ab_zur_verpackung(pi, abs_, oc)
-            oc_item = ab_position_zur_verpackung(pi, ab, bestellpositionen) or {}
-            quote_item = await angebotsposition_zur_ab(ab, oc_item)
-            article = articles_map.get(article_id, {})
-            
-            article_name = pi.get("article_name") or oc_item.get("article_name") or article.get("name", "Artikel")
-            article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            # Kommissionierte Menge, sonst die Menge der Position - nie ein
-            # Feld `quantity`, das es an der Verpackungsposition nicht gibt.
-            quantity = versandte_menge(pi)
-
-            # Berechnet wird die versandte Menge zum Preis der AB
-            # (utils/pricing.invoice_position_price, CLAUDE.md §5.4). Ohne
-            # eindeutige AB-Position bleibt der Preis leer und
-            # `positions_without_price` meldet die Zeile - geraten wird nicht.
-            price_per_1000, total_price = invoice_position_price(oc_item, quantity)
-            unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-            
-            # Build item with full spec data
-            inv_item = {
-                "article_id": article_id,
-                "article_name": article_name,
-                "article_number": article_number,
-                "quantity": quantity,
-                "unit": "Stk.",
-                "unit_price": unit_price,
-                "price_per_1000": price_per_1000,
-                "total_price": total_price,
-                "tax_rate": 19.0,
-                # Angebots-Positionsnummer der AB-Position: darueber findet das
-                # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
-                "quote_position_number": angebotsposition(oc_item),
-            }
-            
-            # Copy spec fields from quote item (richest source), then OC item as fallback
-            for field in SPEC_FIELDS:
-                val = quote_item.get(field) or oc_item.get(field)
-                if val is not None:
-                    inv_item[field] = val
-            inv_item.update(_kunden_artikelnummer(oc_item, quote_item))
-            
-            # Build article description from specs
-            inv_item["description"] = await build_article_description(inv_item, db)
-            
-            invoice_items.append(inv_item)
+        invoice_items = [
+            position_aus_versand(pi, ab_position_zur_verpackung(
+                pi, ab_zur_verpackung(pi, abs_, oc), bestellpositionen))
+            for pi in packing_items]
     elif oc and oc.get("items"):
-        # Fallback: use all items from order confirmation
-        for oc_item in oc["items"]:
-            article_id = oc_item.get("article_id")
-            quote_item = await angebotsposition_zur_ab(oc, oc_item)
-            article = articles_map.get(article_id, {})
-            
-            article_name = oc_item.get("article_name") or article.get("name", "Artikel")
-            article_number = oc_item.get("variant_number") or article.get("article_number") or oc_item.get("article_number")
-            quantity = effective_quantity(oc_item)
-            price_per_1000, total_price = invoice_position_price(oc_item, quantity)
-            unit_price = price_per_1000 / 1000 if price_per_1000 else 0
-            
-            inv_item = {
-                "article_id": article_id,
-                "article_name": article_name,
-                "article_number": article_number,
-                "quantity": quantity,
-                "unit": "Stk.",
-                "unit_price": unit_price,
-                "price_per_1000": price_per_1000,
-                "total_price": total_price,
-                "tax_rate": 19.0,
-                # Angebots-Positionsnummer der AB-Position: darueber findet das
-                # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
-                "quote_position_number": angebotsposition(oc_item),
-            }
-            
-            for field in SPEC_FIELDS:
-                val = quote_item.get(field) or oc_item.get(field)
-                if val is not None:
-                    inv_item[field] = val
-            inv_item.update(_kunden_artikelnummer(oc_item, quote_item))
-            
-            inv_item["description"] = await build_article_description(inv_item, db)
-            
-            invoice_items.append(inv_item)
-    
+        # Rueckfall: eine Fracht ohne Verpackungspositionen nimmt die der AB.
+        invoice_items = [position_aus_ab(oc_item) for oc_item in oc["items"]]
+    else:
+        invoice_items = []
+
     if not invoice_items:
         return None, None, []
+
+    # Jede Position bekommt ihre ID, wie ueber das Formular (`InvoiceItem`).
+    # Diese Rechnung schreibt ihr Dokument selbst, am Modell vorbei - bis
+    # 2026-12-09 ohne IDs, und das PDF fand die Bestellmenge einer Position
+    # nicht (`bestellmengen_der_rechnung` ordnet ueber die ID zu).
+    for inv_item in invoice_items:
+        inv_item["id"] = str(uuid.uuid4())
+
+    # Beschreibung und Artikelnummer je Position, dieselbe Stelle wie im
+    # Formular. Das Kennzeichen "Preis fehlt" ist eine Angabe fuers
+    # Formular und gehoert nicht in den gespeicherten Beleg.
+    await positionen_abschliessen(db, invoice_items)
+    for inv_item in invoice_items:
+        inv_item.pop("price_missing", None)
+
+    # Die Nummer des Lieferscheins dieser Fracht, fuer den Rechnungskopf.
+    lieferschein_nr = lieferschein = None
+    if freight.get("delivery_note_id"):
+        lieferschein = await db.delivery_notes.find_one(
+            {"id": freight["delivery_note_id"]}, {"_id": 0})
+        lieferschein_nr = (lieferschein or {}).get("delivery_note_number")
 
     # Positionen ohne Preis melden. Die Rechnung entsteht trotzdem — die Ware
     # **ist** abgeholt, und ein Abbruch liesse den Warenausgang ohne Beleg
@@ -1939,6 +1839,12 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             "order_number": oc.get("order_number") if oc else None,
             "freight_id": freight.get("id"),
             "delivery_note_id": freight.get("delivery_note_id"),
+            # Lieferschein-Nr. und "Bestellt am" stehen im Kopf der Rechnung;
+            # beide fehlten hier bis 2026-12-09, die Felder blieben leer.
+            "delivery_note_number": lieferschein_nr,
+            "ordered_date": bestellt_am(oc),
+            # Die Lieferadresse wie in der Vorbelegung aus dem Lieferschein.
+            **lieferadresse_des_lieferscheins(lieferschein or {}, customer),
             "items": invoice_items,
             "status": "draft",
             # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
@@ -1947,6 +1853,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
             "payment_terms": zahlungsziel,
             "payment_terms_days": payment_days,
+            # Das Skonto aus dem Zahlungsziel, wie `create_invoice` es setzt
+            # (seit 2026-12-09). Ohne diese Felder stand auf der Rechnung nur
+            # "zahlbar bis", und der Zahlungsdialog bot kein Skonto an.
+            **skonto_angaben(zahlungsziel, jetzt),
             "transport_costs": fracht_kosten,
             "transport_provider": (oc or {}).get("transport_provider"),
             # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel

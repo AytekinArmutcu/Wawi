@@ -555,23 +555,39 @@ def test_put_der_rechnung_prueft_die_kunden_artikelnummer():
 @pytest.mark.parametrize("funktion", ["prefill_invoice_from_delivery_note",
                                       "prefill_invoice_from_order_confirmation"])
 def test_vorbelegungen_uebernehmen_die_kunden_artikelnummer(funktion):
+    """Beide bauen ihre Positionen ueber `helpers/rechnungsentwurf` (seit
+    2026-12-09), und die Bausteine tragen die Nummer aus der AB-Position."""
+    from routes.helpers.rechnungsentwurf import position_aus_ab, position_aus_versand
     quelle = (BACKEND / "routes" / "invoices.py").read_text(encoding="utf-8")
     start = quelle.index(f"async def {funktion}(")
     rumpf = quelle[start:quelle.index("\n@router", start)]
-    assert '"customer_article_number"' in rumpf
+    bausteine = {"prefill_invoice_from_delivery_note": ("position_aus_versand(", "position_aus_ab("),
+                 "prefill_invoice_from_order_confirmation": ("position_aus_ab(",)}[funktion]
+    for aufruf in bausteine:
+        assert aufruf in rumpf, f"{funktion} baut die Position an {aufruf} vorbei"
+    assert '"customer_article_number"' not in rumpf, "eine eigene Feldliste neben dem Baustein"
+    ab_position = {"customer_article_number": "KA-1", "quantity": 1000, "price_per_1000": 10}
+    assert position_aus_ab(ab_position)["customer_article_number"] == "KA-1"
+    assert position_aus_versand({"quantity_production": 500}, ab_position)["customer_article_number"] == "KA-1"
+    # Ohne AB-Position keine Nummer - die Verpackungsposition traegt sie nicht.
+    assert position_aus_versand({"customer_article_number": "X"}, None)["customer_article_number"] is None
 
 
-def test_automatische_rechnung_nimmt_die_ab_vor_dem_angebot():
-    from routes.warehouse import _kunden_artikelnummer
-    assert _kunden_artikelnummer({"customer_article_number": "AB-1"},
-                                 {"customer_article_number": "ANG-1"}) == {"customer_article_number": "AB-1"}
-    assert _kunden_artikelnummer({}, {"customer_article_number": "ANG-1"}) == {"customer_article_number": "ANG-1"}
-    assert _kunden_artikelnummer({}, {}) == {}
+def test_automatische_rechnung_nimmt_die_nummer_der_ab_position():
+    """Die automatische Rechnung baut ihre Positionen seit 2026-12-09 wie die
+    Vorbelegung aus dem Lieferschein: die Nummer kommt von der AB-Position.
+    Den Rueckfall auf die Angebotsposition (`_kunden_artikelnummer`) gibt es
+    nicht mehr - die AB traegt, was auf ihr nachgetragen wurde (CLAUDE.md 5.15)."""
+    from routes.helpers.rechnungsentwurf import position_aus_ab, position_aus_versand
+    ab_position = {"customer_article_number": "AB-1", "quantity": 1000, "price_per_1000": 10}
+    assert position_aus_versand({"quantity_production": 10}, ab_position)["customer_article_number"] == "AB-1"
+    assert position_aus_ab(ab_position)["customer_article_number"] == "AB-1"
     quelle = (BACKEND / "routes" / "warehouse.py").read_text(encoding="utf-8")
     start = quelle.index("async def _auto_create_outgoing_invoice(")
     ende = quelle.find("\nasync def ", start + 10)
     rumpf = quelle[start:ende if ende > 0 else None]
-    assert rumpf.count("_kunden_artikelnummer(oc_item, quote_item)") == 2
+    assert "position_aus_versand(" in rumpf and "position_aus_ab(" in rumpf
+    assert "_kunden_artikelnummer" not in quelle
 
 
 def test_das_formular_fuehrt_sie_und_die_gutschrift_uebernimmt_sie():
