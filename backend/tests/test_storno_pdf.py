@@ -513,13 +513,11 @@ def test_vorbelegungen_setzen_die_positionsnummer(funktion):
 
 def test_automatische_rechnung_setzt_die_positionsnummer():
     # Versandte Ware und der Rueckfall auf die AB: beide ueber den Baustein.
+    # Seit 2026-12-09 dieselben Bausteine wie die Vorbelegung aus dem
+    # Lieferschein - die setzen die Nummer (Test darueber).
     rumpf = _rumpf("warehouse.py", "_auto_create_outgoing_invoice")
-    assert rumpf.count("position_automatisch(") == 2
-    baustein = _rumpf("helpers/rechnungsentwurf.py", "position_automatisch")
-    assert baustein.count('"quote_position_number": angebotsposition(ab)') == 1
-    from routes.helpers.rechnungsentwurf import position_automatisch
-    assert position_automatisch(
-        ab_position={"quote_position_number": 4, "quantity": 100})["quote_position_number"] == 4
+    assert "position_aus_versand(" in rumpf and "position_aus_ab(" in rumpf
+    assert "quote_position_number" not in rumpf, "eine eigene Feldliste neben dem Baustein"
 
 
 def test_storno_kopiert_positionsnummer_und_spezifikation():

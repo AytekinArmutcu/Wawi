@@ -6,7 +6,8 @@ Bis dahin fehlten auf ihr und auf ihrem PDF fuenf Angaben: die Template-Werte
 der Position, das Skonto aus dem Zahlungsziel, die Lieferschein-Nummer,
 "Bestellt am" und - weil ihre Positionen keine ID bekamen - die Zeile
 "Bestellmenge". Sie baute eine kuerzere Position und schrieb ihr Dokument am
-Weg des Formulars vorbei.
+Weg des Formulars vorbei. Seitdem entstehen ihre Positionen genau wie in der
+Vorbelegung aus dem Lieferschein, und sie traegt dieselbe Lieferadresse.
 
 Ein Vorgang bis zur Fracht, dann beide Wege: die Rechnung aus der
 Vorbelegung "Aus Lieferschein" und die automatische beim Status "Abgeholt".
@@ -96,6 +97,28 @@ def test_position_traegt_template_werte_und_eine_id(vorgang):
     # Betrag und Menge waren schon vorher gleich - und bleiben es.
     for feld in ("quantity", "price_per_1000", "total_price", "tax_rate", "quote_position_number"):
         assert auto[feld] == formular[feld], feld
+
+
+def test_position_wie_aus_dem_lieferschein(vorgang):
+    """Dieselben Bausteine, also dieselben Angaben: Name, Artikelnummer,
+    Beschreibung, Masse, Material, Druck. Und keine Schmueckung."""
+    auto, formular = vorgang["auto"]["items"][0], vorgang["formular"]["items"][0]
+    for feld in ("article_id", "article_name", "article_number", "variant_number", "description",
+                 "width", "length", "material", "material_thickness", "print_sides", "color_count"):
+        assert auto.get(feld) == formular.get(feld), feld
+    assert not auto.get("decorations")
+
+
+def test_lieferadresse_wie_aus_dem_lieferschein(vorgang):
+    """Die Test-Fracht traegt keine Lieferadresse: beide Wege nehmen die des
+    Kunden, wie das Lieferschein-PDF. Vorher stand im Formular "None None",
+    und die automatische Rechnung setzte die Felder gar nicht."""
+    auto, formular = vorgang["auto"], vorgang["formular"]
+    for feld in ("delivery_address_name", "delivery_address_street",
+                 "delivery_address_city", "delivery_address_country"):
+        assert auto.get(feld) == formular.get(feld), feld
+        assert "None" not in str(auto.get(feld) or ""), feld
+    assert auto["delivery_address_name"], "der Name des Empfaengers fehlt"
 
 
 def test_das_pdf_zeigt_skonto_lieferschein_und_bestellmenge(vorgang):

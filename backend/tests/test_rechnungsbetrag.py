@@ -221,15 +221,15 @@ AUFRUFER = {
 #: Die Bausteine, ueber die sie ihre Positionen seit 2026-12-09 bauen
 #: (`helpers/rechnungsentwurf`). Dort wird der Preis geholt.
 BAUER = {
-    "routes/helpers/rechnungsentwurf.py": ("position_aus_ab", "position_aus_versand",
-                                           "position_automatisch"),
+    "routes/helpers/rechnungsentwurf.py": ("position_aus_ab", "position_aus_versand"),
 }
 
 #: Welcher Aufrufer welchen Baustein benutzen muss.
 BAUSTEINE = {
     "prefill_invoice_from_delivery_note": ("position_aus_versand(", "position_aus_ab("),
     "prefill_invoice_from_order_confirmation": ("position_aus_ab(",),
-    "_auto_create_outgoing_invoice": ("position_automatisch(",),
+    # Seit 2026-12-09 dieselben Bausteine wie die Vorbelegung aus dem Lieferschein.
+    "_auto_create_outgoing_invoice": ("position_aus_versand(", "position_aus_ab("),
 }
 
 #: Eine eigene Preisformel. Genau das stand dort dreimal nebeneinander.

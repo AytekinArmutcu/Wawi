@@ -66,6 +66,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Musterlager überarbeitet: Maße, Spalten, Sortierung, Filter, Bewegungen – 2026-12-09
 - Rechnung aus einem Vorgang: ein Baustein statt fünf Kopien (Umbau ohne Verhaltensänderung) – 2026-12-09
 - Automatische Rechnung beim Warenausgang: Skonto, Template-Werte, Lieferschein-Nr., „Bestellt am“, Bestellmenge – 2026-12-09
+- Automatische Rechnung wie aus dem Lieferschein; Lieferort ohne „None None“; keine Schmückung auf Rechnungen – 2026-12-09
 
 ## November 2026
 
