@@ -64,6 +64,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Auswahlfelder: gewählter Wert wieder lesbar (Geschäftsregeln, Gewichtsformel, Vorlagen, Zahlungsbedingungen) – 2026-12-09
 - Geschäftsregeln: Reiter „Einheiten“ entfernt (Einstellungen ohne Wirkung) – 2026-12-09
 - Musterlager überarbeitet: Maße, Spalten, Sortierung, Filter, Bewegungen – 2026-12-09
+- Rechnung aus einem Vorgang: ein Baustein statt fünf Kopien (Umbau ohne Verhaltensänderung) – 2026-12-09
 
 ## November 2026
 

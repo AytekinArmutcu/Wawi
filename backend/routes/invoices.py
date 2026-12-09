@@ -30,13 +30,12 @@ from .helpers import (
     validiere_gegen,
     assert_keine_negativen_betraege,
     as_id, as_ids, optional_id,
-    rechnungsfracht,
     get_db, get_current_user,
     generate_invoice_number, generate_credit_note_number, generate_dunning_number,
     generate_storno_number,
     calculate_due_date, calculate_commission, get_skonto_config,
     load_cliche_multipliers, inline_pdf,
-    laufzettel_zu_beleg, rechnungsangaben, zahlungsart_text, kundenreferenz,
+    laufzettel_zu_beleg, zahlungsart_text,
     filter_update, INVOICE_GESPERRT, assert_mail_versendet,
     kunden_artikelnummern_pruefen, bestellmengen_der_rechnung,
     invoice_gross, invoice_totals,
@@ -45,11 +44,13 @@ from .helpers import (
     erlaubte_adressen,
     STANDARD_LISTE, alle_dokumente, jahr_filter, such_filter, uebersicht,
     uebersicht_filter,
-    versandte_menge, ab_position_zur_verpackung, lade_bestellpositionen,
-    lade_abs_zur_verpackung, ab_zur_verpackung, angebotsposition,
+    ab_position_zur_verpackung, lade_bestellpositionen,
+    lade_abs_zur_verpackung, ab_zur_verpackung,
 )
-from utils.pricing import (calculate_item_cliche, document_lines, effective_quantity, getilgt,
-                          invoice_position_price, positions_without_price,
+from .helpers.rechnungsentwurf import (kopfangaben, position_aus_ab,
+                                       position_aus_lieferschein, position_aus_versand)
+from utils.pricing import (calculate_item_cliche, document_lines, getilgt,
+                          positions_without_price,
                           resolve_cliche_multiplier, skonto_gilt, skontobetrag)
 from utils.format import kunden_anzeige, masslegende, masszahl, masszeile
 from services.template_renderer import name_zeigen
@@ -3071,6 +3072,25 @@ async def build_article_description(item: dict, db=None) -> str:
     return '\n'.join(lines)
 
 
+async def _positionen_abschliessen(db, invoice_items: list) -> list:
+    """Beschreibung und Artikelnummer je Position, dazu das Kennzeichen fuer
+    einen fehlenden Preis. Gibt die Positionen ohne Preis zurueck.
+
+    Die Vorbelegung bricht bei einer Position ohne Preis bewusst nicht ab -
+    wer geliefert hat, soll nicht vor einer Fehlermeldung stehen, und der Preis
+    laesst sich im Formular nachtragen. Sie darf nur nicht **unbemerkt** ueber
+    0 EUR lauten: gebucht ist eine Rechnung nicht mehr aenderbar (CLAUDE.md
+    5.6a).
+    """
+    for item in invoice_items:
+        item["description"] = await build_article_description(item, db)
+        item["article_number"] = await resolve_article_number(item, db)
+    ohne_preis = positions_without_price(invoice_items)
+    for item in invoice_items:
+        item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
+    return ohne_preis
+
+
 # ============================================================================
 # PREFILL INVOICE FROM DELIVERY NOTE
 # ============================================================================
@@ -3135,110 +3155,18 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     for pi in packing_items:
         ab_item = ab_position_zur_verpackung(
             pi, ab_zur_verpackung(pi, abs_, ab), bestellpositionen)
-
-        qty = versandte_menge(pi)
         # Berechnet wird die **versandte** Menge, der Preis kommt aus der AB.
-        # `invoice_position_price` rechnet ihn notfalls aus dem hinterlegten
-        # Gesamtbetrag zurueck und kennt die freigegebene Staffel — hier stand
-        # vorher `price_per_1000 or unit_price`, und beides fiel bei einer
-        # Position ohne Preis je 1.000 lautlos auf 0 EUR.
-        p1000, total = invoice_position_price(ab_item, qty) if ab_item else (0, 0)
-
-        src = ab_item or pi
-        item = {
-            "article_id": pi.get("article_id", ""),
-            "article_name": pi.get("article_name", ""),
-            "article_number": pi.get("article_number") or (ab_item or {}).get("article_number", ""),
-            "variant_id": pi.get("variant_id") or (ab_item or {}).get("variant_id", ""),
-            "variant_number": pi.get("variant_number") or (ab_item or {}).get("variant_number", ""),
-            "quantity": qty,
-            "price_per_1000": p1000,
-            "total_price": total,
-            "tax_rate": 19.0,
-            "width": src.get("width"),
-            "length": src.get("length"),
-            "weight_per_1000": src.get("weight_per_1000"),
-            "material": src.get("material"),
-            "material_thickness": src.get("material_thickness"),
-            "material_look": src.get("material_look"),
-            "compound_materials": src.get("compound_materials"),
-            "print_sides": src.get("print_sides"),
-            "color_count": src.get("color_count"),
-            "print_motif": src.get("print_motif"),
-            "bottom_width": src.get("bottom_width"),
-            "bottom_fold": src.get("bottom_fold"),
-            "header_size": src.get("header_size"),
-            "side_pocket": src.get("side_pocket"),
-            "folds": src.get("folds"),
-            "flap": src.get("flap"),
-            "cliche_costs": src.get("cliche_costs"),
-            # Produkt-Template (dynamic)
-            "template_id": src.get("template_id"),
-            "template_version": src.get("template_version"),
-            "template_values": src.get("template_values") or {},
-            # Nicht auf dem Rechnungs-PDF; die Gutschrift liest sie von der
-            # Rechnungsposition (CLAUDE.md 5.6d). Nur aus der AB-Position.
-            "customer_article_number": (ab_item or {}).get("customer_article_number"),
-            # Darueber findet das Storno- und Gutschrift-PDF die Bestellmenge
-            # (`bestellmengen_der_rechnung`, CLAUDE.md 5.6e).
-            "quote_position_number": angebotsposition(ab_item) if ab_item else None,
-        }
-        invoice_items.append(item)
+        # Die Feldliste steht in `helpers/rechnungsentwurf` - eine fuer alle
+        # Wege zur Rechnung.
+        invoice_items.append(position_aus_versand(pi, ab_item))
 
     # If no packing items, fallback to AB items
     if not invoice_items and ab and ab.get("items"):
-        for abi in ab["items"]:
-            p1000, total = invoice_position_price(abi)
-            qty = effective_quantity(abi)
-            item = {
-                "article_id": abi.get("article_id", ""),
-                "article_name": abi.get("article_name", ""),
-                "article_number": abi.get("article_number", ""),
-                "variant_id": abi.get("variant_id", ""),
-                "variant_number": abi.get("variant_number", ""),
-                "quantity": qty,
-                "price_per_1000": p1000,
-                "total_price": total,
-                "tax_rate": 19.0,
-                "width": abi.get("width"),
-                "length": abi.get("length"),
-                "weight_per_1000": abi.get("weight_per_1000"),
-                "material": abi.get("material"),
-                "material_thickness": abi.get("material_thickness"),
-                "material_look": abi.get("material_look"),
-                "compound_materials": abi.get("compound_materials"),
-                "print_sides": abi.get("print_sides"),
-                "color_count": abi.get("color_count"),
-                "print_motif": abi.get("print_motif"),
-                "bottom_width": abi.get("bottom_width"),
-                "bottom_fold": abi.get("bottom_fold"),
-                "header_size": abi.get("header_size"),
-                "side_pocket": abi.get("side_pocket"),
-                "folds": abi.get("folds"),
-                "flap": abi.get("flap"),
-                "cliche_costs": abi.get("cliche_costs"),
-                # Produkt-Template (dynamic)
-                "template_id": abi.get("template_id"),
-                "template_version": abi.get("template_version"),
-                "template_values": abi.get("template_values") or {},
-                # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
-                "customer_article_number": abi.get("customer_article_number"),
-                "quote_position_number": angebotsposition(abi),
-            }
-            invoice_items.append(item)
+        invoice_items = [position_aus_ab(abi) for abi in ab["items"]]
 
     # Third fallback: use delivery note own items
     if not invoice_items and dn.get("items"):
-        for dni in dn["items"]:
-            invoice_items.append({
-                "article_id": dni.get("article_id", ""),
-                "article_name": dni.get("article_name", ""),
-                "article_number": dni.get("article_number", ""),
-                "quantity": dni.get("quantity", 0),
-                "price_per_1000": 0,
-                "total_price": 0,
-                "tax_rate": 19.0,
-            })
+        invoice_items = [position_aus_lieferschein(dni) for dni in dn["items"]]
 
     # Delivery address from recipient
     da_name = dn.get("recipient_name", "")
@@ -3246,76 +3174,25 @@ async def prefill_invoice_from_delivery_note(note_id: str, current_user: User = 
     da_city = f'{dn.get("recipient_zip", "")} {dn.get("recipient_city", "")}'.strip()
     da_country = dn.get("recipient_country", "")
 
-    # Payment terms from running sheet or customer. Referenz: Laufzettel,
-    # sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
-    angaben = rechnungsangaben(running_sheet, customer, referenz=await kundenreferenz(
-        db, running_sheet, ab, packing_items[0] if packing_items else None))
-    payment_text = angaben["payment_method_text"]
-    delivery_terms = angaben["delivery_terms"]
-    ordered_by = angaben["ordered_by"]
-    customer_vat = angaben["customer_vat_id"]
-
-    # Generate article descriptions and resolve article numbers for all items
-    for item in invoice_items:
-        item["description"] = await build_article_description(item, db)
-        item["article_number"] = await resolve_article_number(item, db)
-
-    # Positionen ohne Preis kenntlich machen. Die Vorbelegung bricht bewusst
-    # nicht ab — wer geliefert hat, soll nicht vor einer Fehlermeldung stehen,
-    # und der Preis laesst sich im Formular nachtragen. Sie darf nur nicht
-    # **unbemerkt** ueber 0 EUR lauten: gebucht ist eine Rechnung nicht mehr
-    # aenderbar (CLAUDE.md 5.6a).
-    ohne_preis = positions_without_price(invoice_items)
-    for item in invoice_items:
-        item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
-
-    kunden_name = kunden_anzeige(customer)
-
-    # Fracht nur auf der ersten Rechnung des Auftrags (CLAUDE.md 5.6b); ein
-    # Vorschlag - das Formular nennt die Rechnung, die sie schon traegt.
-    fracht, fracht_schon = await rechnungsfracht(db, ab)
+    ohne_preis = await _positionen_abschliessen(db, invoice_items)
 
     return {
+        # Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag und
+        # Zahlungsziel: `rechnungsentwurf.kopfangaben`. Referenz: Laufzettel,
+        # sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
+        **await kopfangaben(
+            db, ab=ab, kunde=customer, laufzettel=running_sheet,
+            referenzbelege=(ab, packing_items[0] if packing_items else None)),
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
         "delivery_note_number": dn.get("delivery_note_number", ""),
         "order_confirmation_id": ab_id or "",
-        "ordered_by": ordered_by,
-        "ordered_date": (ab or {}).get("confirmation_date") or (ab or {}).get("created_at"),
-        "customer_vat_id": customer_vat,
-        "delivery_terms": delivery_terms,
-        "payment_method_text": payment_text,
         "delivery_address_name": da_name,
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
-        # Kein vorbelegtes Foliengewicht: das PDF rechnet es aus den Positionen
-        # (Entscheidung des Betreibers, CLAUDE.md 5.6f).
-        "foil_weight": "",
         "items": invoice_items,
-        # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
-        # 5.6f), nicht mehr die Projektnummer; ohne Laufzettel leer.
-        "internal_reference": angaben["internal_reference"],
-        # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
-        # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
-        # (CLAUDE.md 5.13) und erscheint sonst nicht, und die Suche der
-        # Uebersicht greift auf `customer_name` zu.
-        "order_confirmation_number": (ab or {}).get("confirmation_number", ""),
-        "sales_quote_id": (ab or {}).get("sales_quote_id") or (ab or {}).get("quote_id") or "",
-        "quote_number": (ab or {}).get("quote_number", ""),
-        "order_number": (ab or {}).get("order_number", ""),
-        "customer_name": kunden_name,
-        # **Nicht `ab["transport_costs"]`**: erreicht der Warenwert die
-        # Freigrenze, liefert das Haus frei, und das Feld traegt trotzdem den
-        # Preis des Spediteurs (CLAUDE.md §5.6b). Und nur auf der ersten
-        # Rechnung des Auftrags (`rechnungsfracht`, seit 2026-11-26).
-        "transport_costs": fracht,
-        "fracht_bereits_berechnet": fracht_schon,
-        "transport_provider": (ab or {}).get("transport_provider"),
-        # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
-        # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
-        # oder 60 Tagen stand das falsche Datum auf der Rechnung.
-        "payment_terms": (customer or {}).get("payment_terms") or "net_30",
+        "customer_name": kunden_anzeige(customer),
     }
 
 
@@ -3337,50 +3214,9 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     if customer_id:
         customer = await db.customers.find_one({"id": customer_id}, {"_id": 0})
 
-    # Build invoice items from AB items
-    invoice_items = []
-    for abi in (ab.get("items") or []):
-        p1000, total = invoice_position_price(abi)
-        qty = effective_quantity(abi)
-        item = {
-            "article_id": abi.get("article_id", ""),
-            "article_name": abi.get("article_name", ""),
-            "article_number": abi.get("article_number", ""),
-            "variant_id": abi.get("variant_id", ""),
-            "variant_number": abi.get("variant_number", ""),
-            "description": abi.get("description", ""),
-            "quantity": qty,
-            "price_per_1000": p1000,
-            "total_price": total,
-            "tax_rate": 19.0,
-            "width": abi.get("width"),
-            "length": abi.get("length"),
-            "weight_per_1000": abi.get("weight_per_1000"),
-            "material": abi.get("material"),
-            "material_thickness": abi.get("material_thickness"),
-            "material_look": abi.get("material_look"),
-            "compound_materials": abi.get("compound_materials"),
-            "print_sides": abi.get("print_sides"),
-            "color_count": abi.get("color_count"),
-            "print_motif": abi.get("print_motif"),
-            "bottom_width": abi.get("bottom_width"),
-            "bottom_fold": abi.get("bottom_fold"),
-            "header_size": abi.get("header_size"),
-            "side_pocket": abi.get("side_pocket"),
-            "folds": abi.get("folds"),
-            "flap": abi.get("flap"),
-            "cliche_costs": abi.get("cliche_costs"),
-            # Produkt-Template (dynamic)
-            "template_id": abi.get("template_id"),
-            "template_version": abi.get("template_version"),
-            "template_values": abi.get("template_values") or {},
-            # fuer die Gutschrift, nicht fuers Rechnungs-PDF (CLAUDE.md 5.6d)
-            "customer_article_number": abi.get("customer_article_number"),
-            # Angebots-Positionsnummer der AB-Position: darueber findet das
-            # Storno-PDF die Bestellmenge (CLAUDE.md 5.6e).
-            "quote_position_number": angebotsposition(abi),
-        }
-        invoice_items.append(item)
+    # Die Positionen der AB, mit der freigegebenen Menge
+    # (`rechnungsentwurf.position_aus_ab`).
+    invoice_items = [position_aus_ab(abi) for abi in (ab.get("items") or [])]
 
     # Delivery address from customer (first delivery address or billing).
     # Die PLZ heisst im Adressmodell `postal_code` (`models/common.Address`);
@@ -3415,78 +3251,24 @@ async def prefill_invoice_from_order_confirmation(confirmation_id: str, current_
     quote_id = ab.get("sales_quote_id")
     if quote_id:
         running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    # Referenz: Laufzettel, sonst Angebot (seit 2026-11-26, CLAUDE.md 5.13).
-    angaben = rechnungsangaben(running_sheet, customer,
-                               referenz=await kundenreferenz(db, running_sheet, ab))
-    payment_text = angaben["payment_method_text"]
-    delivery_terms = angaben["delivery_terms"]
-    ordered_by = angaben["ordered_by"]
-    customer_vat = angaben["customer_vat_id"]
-
-
-    # Generate article descriptions and resolve article numbers for all items
-    for item in invoice_items:
-        item["description"] = await build_article_description(item, db)
-        item["article_number"] = await resolve_article_number(item, db)
-
-    # Positionen ohne Preis kenntlich machen. Die Vorbelegung bricht bewusst
-    # nicht ab — wer geliefert hat, soll nicht vor einer Fehlermeldung stehen,
-    # und der Preis laesst sich im Formular nachtragen. Sie darf nur nicht
-    # **unbemerkt** ueber 0 EUR lauten: gebucht ist eine Rechnung nicht mehr
-    # aenderbar (CLAUDE.md 5.6a).
-    ohne_preis = positions_without_price(invoice_items)
-    for item in invoice_items:
-        item["price_missing"] = not (item.get("total_price") or item.get("price_per_1000"))
-
-    kunden_name = kunden_anzeige(customer) or ab.get("customer_name", "")
-
-    fracht, fracht_schon = await rechnungsfracht(db, ab)
+    ohne_preis = await _positionen_abschliessen(db, invoice_items)
 
     return {
+        # Laufzettel-Angaben, Referenz, Vorgangsbezug, Frachtvorschlag und
+        # Zahlungsziel: `rechnungsentwurf.kopfangaben`.
+        **await kopfangaben(db, ab=ab, kunde=customer, laufzettel=running_sheet,
+                            referenzbelege=(ab,)),
         "positions_without_price": ohne_preis,
         "customer_id": customer_id or "",
         "order_confirmation_id": confirmation_id,
         "confirmation_number": ab.get("confirmation_number", ""),
         "delivery_note_number": "",
-        "ordered_by": ordered_by,
-        "ordered_date": ab.get("confirmation_date") or ab.get("created_at"),
-        "customer_vat_id": customer_vat,
-        "delivery_terms": delivery_terms,
-        "payment_method_text": payment_text,
         "delivery_address_name": da_name,
         "delivery_address_street": da_street,
         "delivery_address_city": da_city,
         "delivery_address_country": da_country,
-        # Das Foliengewicht wird nicht vorbelegt (Entscheidung des Betreibers,
-        # CLAUDE.md 5.6f): das PDF rechnet es aus den Positionen der Rechnung,
-        # ein von Hand eingetragener Wert geht vor. Bis 2026-10-22 rechnete die
-        # Vorbelegung es selbst - mit `weight_per_1000` als Gramm ("0,025 kg"
-        # statt 25 kg), und nach einer Mengenaenderung im Formular veraltet.
-        "foil_weight": "",
         "items": invoice_items,
-        # Referenz = Kundenreferenz des Laufzettels (`rechnungsangaben`, CLAUDE.md
-        # 5.6f), nicht mehr Projekt- oder AB-Nummer; ohne Laufzettel leer.
-        "internal_reference": angaben["internal_reference"],
-        # Frei Haus heisst: keine Fracht auf der Rechnung (CLAUDE.md §5.6b) -
-        # und nur auf der ersten des Auftrags (`rechnungsfracht`, seit
-        # 2026-11-26). Ein Vorschlag; das Formular nennt die Rechnung, die
-        # sie schon traegt.
-        "transport_costs": fracht,
-        "fracht_bereits_berechnet": fracht_schon,
-        "transport_provider": ab.get("transport_provider"),
-        # Der Vorgangsbezug. Ohne ihn ist die Rechnung ein Beleg ohne
-        # Vorgeschichte: der Laufzettel wird ueber `sales_quote_id` gefunden
-        # (CLAUDE.md 5.13) und erscheint sonst nicht, und die Suche der
-        # Uebersicht greift auf `customer_name` zu.
-        "order_confirmation_number": ab.get("confirmation_number", ""),
-        "sales_quote_id": ab.get("sales_quote_id") or ab.get("quote_id") or "",
-        "quote_number": ab.get("quote_number", ""),
-        "order_number": ab.get("order_number", ""),
-        "customer_name": kunden_name,
-        # Das Zahlungsziel entscheidet ueber Faelligkeit **und** Skontofrist.
-        # Ohne es galt im Formular immer `net_30` - bei einem Kunden mit 14
-        # oder 60 Tagen stand das falsche Datum auf der Rechnung.
-        "payment_terms": (customer or {}).get("payment_terms") or "net_30",
+        "customer_name": kunden_anzeige(customer) or ab.get("customer_name", ""),
     }
 
 

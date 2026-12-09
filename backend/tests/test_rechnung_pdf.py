@@ -468,6 +468,7 @@ def test_foliengewicht_ein_rechenweg():
     ("routes/invoices.py", "prefill_invoice_from_order_confirmation"),
     ("routes/invoices.py", "prefill_invoice_from_delivery_note"),
     ("routes/warehouse.py", "_auto_create_outgoing_invoice"),
+    ("routes/helpers/rechnungsentwurf.py", "kopfangaben"),
 ])
 def test_foliengewicht_wird_nicht_vorbelegt(datei, funktion):
     """Entscheidung des Betreibers: beide Vorbelegungen und die automatische
@@ -476,8 +477,12 @@ def test_foliengewicht_wird_nicht_vorbelegt(datei, funktion):
     Gewicht als Gramm."""
     rumpf = _rumpf(datei, funktion)
     assert "foliengewicht(" not in rumpf and "total_weight" not in rumpf
-    if funktion.startswith("prefill"):
+    if funktion == "kopfangaben":
+        # Seit 2026-12-09 fuellt der gemeinsame Baustein den Kopf beider
+        # Vorbelegungen - dort steht das leere Feld.
         assert '"foil_weight": "",' in rumpf
+    elif funktion.startswith("prefill"):
+        assert "await kopfangaben(" in rumpf and "foil_weight" not in rumpf
     else:
         assert "foil_weight" not in rumpf
 
@@ -814,7 +819,12 @@ def test_referenz_aus_dem_laufzettel(laufzettel, erwartet):
     "prefill_invoice_from_order_confirmation", "prefill_invoice_from_delivery_note",
 ])
 def test_vorbelegungen_nehmen_die_kundenreferenz(funktion):
-    rumpf = _rumpf("routes/invoices.py", funktion)
+    # Beide holen die Referenz ueber `rechnungsentwurf.kopfangaben` (seit
+    # 2026-12-09) und setzen daneben keine eigene.
+    vorbelegung = _rumpf("routes/invoices.py", funktion)
+    assert "await kopfangaben(" in vorbelegung
+    assert "internal_reference" not in vorbelegung and "project_number" not in vorbelegung
+    rumpf = _rumpf("routes/helpers/rechnungsentwurf.py", "kopfangaben")
     assert '"internal_reference": angaben["internal_reference"]' in rumpf
     assert "project_number" not in rumpf.split('"internal_reference"')[1].split("\n")[0]
     assert rumpf.count('"internal_reference":') == 1

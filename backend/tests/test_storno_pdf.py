@@ -493,18 +493,33 @@ def _rumpf(datei: str, funktion: str) -> str:
     return ast.get_source_segment(quelle, knoten)
 
 
-@pytest.mark.parametrize("funktion,anzahl", [
-    ("prefill_invoice_from_order_confirmation", 1),
-    ("prefill_invoice_from_delivery_note", 2),     # Verpackung und Rueckfall auf die AB
-])
-def test_vorbelegungen_setzen_die_positionsnummer(funktion, anzahl):
-    rumpf = _rumpf("invoices.py", funktion)
-    assert rumpf.count('"quote_position_number": angebotsposition(') == anzahl
+@pytest.mark.parametrize("funktion", ["position_aus_ab", "position_aus_versand"])
+def test_vorbelegungen_setzen_die_positionsnummer(funktion):
+    """Die Positionen beider Vorbelegungen entstehen seit 2026-12-09 in
+    `helpers/rechnungsentwurf`; jeder Baustein setzt die Nummer."""
+    rumpf = _rumpf("helpers/rechnungsentwurf.py", funktion)
+    assert rumpf.count('"quote_position_number": angebotsposition(') == 1
+    from routes.helpers.rechnungsentwurf import position_aus_ab, position_aus_versand
+    ab_position = {"quote_position_number": 3, "position_number": 1, "quantity": 1000}
+    assert position_aus_ab(ab_position)["quote_position_number"] == 3
+    assert position_aus_versand({"quantity_production": 500}, ab_position)["quote_position_number"] == 3
+    assert position_aus_versand({"quantity_production": 500}, None)["quote_position_number"] is None
+    for aufrufer, bausteine in (
+            ("prefill_invoice_from_order_confirmation", ("position_aus_ab(",)),
+            ("prefill_invoice_from_delivery_note", ("position_aus_versand(", "position_aus_ab("))):
+        for aufruf in bausteine:
+            assert aufruf in _rumpf("invoices.py", aufrufer)
 
 
 def test_automatische_rechnung_setzt_die_positionsnummer():
+    # Versandte Ware und der Rueckfall auf die AB: beide ueber den Baustein.
     rumpf = _rumpf("warehouse.py", "_auto_create_outgoing_invoice")
-    assert rumpf.count('"quote_position_number": angebotsposition(oc_item)') == 2
+    assert rumpf.count("position_automatisch(") == 2
+    baustein = _rumpf("helpers/rechnungsentwurf.py", "position_automatisch")
+    assert baustein.count('"quote_position_number": angebotsposition(ab)') == 1
+    from routes.helpers.rechnungsentwurf import position_automatisch
+    assert position_automatisch(
+        ab_position={"quote_position_number": 4, "quantity": 100})["quote_position_number"] == 4
 
 
 def test_storno_kopiert_positionsnummer_und_spezifikation():
