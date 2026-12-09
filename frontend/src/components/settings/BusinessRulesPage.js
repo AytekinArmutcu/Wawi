@@ -53,11 +53,8 @@ const BusinessRulesPage = ({ apiClient }) => {
       revenue_accounts: { domestic_19: '8400', domestic_7: '8300', intra_community: '8125', export: '8120', exempt: '8200' },
       expense_accounts: { domestic_19: '3400', domestic_7: '3300', intra_community: '3425', export: '3550', exempt: '3200' },
     },
-    unit_settings: {
-      weight_storage_unit: 'g',
-      weight_display_unit: 'kg',
-      dimension_unit: 'mm'
-    },
+    // `unit_settings` (Reiter „Einheiten“) gibt es seit 2026-12-09 nicht mehr:
+    // die drei Einstellungen las keine Stelle im Programm (CLAUDE.md §11).
     weight_calculation: {
       enabled: true,
       material_densities: [
@@ -132,7 +129,6 @@ const BusinessRulesPage = ({ apiClient }) => {
             };
           }
           if (rulesRes.data.extra_beutel_rules) loaded.extra_beutel_rules = rulesRes.data.extra_beutel_rules;
-          if (rulesRes.data.unit_settings) loaded.unit_settings = { ...loaded.unit_settings, ...rulesRes.data.unit_settings };
           if (rulesRes.data.datev) loaded.datev = {
             ...loaded.datev, ...rulesRes.data.datev,
             revenue_accounts: { ...loaded.datev.revenue_accounts, ...(rulesRes.data.datev.revenue_accounts || {}) },
@@ -324,7 +320,6 @@ const BusinessRulesPage = ({ apiClient }) => {
     { key: 'gewicht', label: 'Gewichtsberechnung' },
     { key: 'einkauf', label: 'Einkauf' },
     { key: 'transport', label: 'Transport' },
-    { key: 'einheiten', label: 'Einheiten' },
     { key: 'nummernkreise', label: 'Nummernkreise' },
     { key: 'datev', label: 'DATEV' }
   ];
@@ -747,68 +742,6 @@ const BusinessRulesPage = ({ apiClient }) => {
               </CollapsibleContent>
             </div>
           </Collapsible>
-        </div>
-      )}
-
-      {/* Einheiten Tab */}
-      {activeTab === 'einheiten' && (
-        <div className="space-y-4">
-          <div className="card" data-testid="unit-settings-section">
-            <div className="card-header">
-              <h3 className="card-title flex items-center gap-2"><Settings className="h-5 w-5" /> Einheiten-Standards</h3>
-            </div>
-            <div className="card-body space-y-6">
-              <p className="text-sm text-gray-600">Definieren Sie die Standard-Einheiten, die im System verwendet werden. Diese Einstellungen wirken sich auf die Anzeige und Berechnung in allen Modulen aus.</p>
-              
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Gewicht Speicherung */}
-                <div className="border rounded-lg p-4 space-y-3">
-                  <label className="text-sm font-medium">Gewicht (Speicherung)</label>
-                  <p className="text-xs text-gray-500">Einheit, in der <code className="bg-gray-100 px-1 rounded">weight_per_1000</code> auf Artikeln gespeichert wird</p>
-                  <select className="form-input text-sm w-full" data-testid="weight-storage-unit"
-                    value={rules.unit_settings?.weight_storage_unit || 'g'}
-                    onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, weight_storage_unit: e.target.value}})}>
-                    <option value="g">Gramm (g)</option>
-                    <option value="kg">Kilogramm (kg)</option>
-                  </select>
-                  <div className="bg-amber-50 border border-amber-200 rounded p-2 text-xs text-amber-700">
-                    Aktuell: Artikel speichern in <strong>{rules.unit_settings?.weight_storage_unit === 'kg' ? 'kg' : 'g'}</strong>, Geschäftsregeln berechnen in <strong>kg</strong>
-                  </div>
-                </div>
-
-                {/* Gewicht Anzeige */}
-                <div className="border rounded-lg p-4 space-y-3">
-                  <label className="text-sm font-medium">Gewicht (Anzeige)</label>
-                  <p className="text-xs text-gray-500">Einheit, in der Gewichte im Frontend angezeigt werden</p>
-                  <select className="form-input text-sm w-full" data-testid="weight-display-unit"
-                    value={rules.unit_settings?.weight_display_unit || 'kg'}
-                    onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, weight_display_unit: e.target.value}})}>
-                    <option value="g">Gramm (g)</option>
-                    <option value="kg">Kilogramm (kg)</option>
-                  </select>
-                </div>
-
-                {/* Maßeinheit */}
-                <div className="border rounded-lg p-4 space-y-3">
-                  <label className="text-sm font-medium">Abmessungen</label>
-                  <p className="text-xs text-gray-500">Einheit für Breite, Länge, Höhe etc.</p>
-                  <select className="form-input text-sm w-full" data-testid="dimension-unit"
-                    value={rules.unit_settings?.dimension_unit || 'mm'}
-                    onChange={(e) => setRules({...rules, unit_settings: {...rules.unit_settings, dimension_unit: e.target.value}})}>
-                    <option value="mm">Millimeter (mm)</option>
-                    <option value="cm">Zentimeter (cm)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Validierungs-Info */}
-              <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 text-sm text-blue-800">
-                <strong>Hinweis:</strong> Wenn Sie die Speichereinheit ändern, stellen Sie sicher, dass alle bestehenden Werte konvertiert werden. 
-                Die Geschäftsregeln-Berechnung (<code className="bg-blue-100 px-1 rounded">calculate_weight_per_1000</code>) gibt immer <strong>kg</strong> zurück. 
-                Bei Artikel-Eingabe in Gramm erfolgt die Umrechnung automatisch.
-              </div>
-            </div>
-          </div>
         </div>
       )}
 

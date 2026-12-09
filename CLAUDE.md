@@ -7635,13 +7635,23 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   Klasse `form-input-flach` (seit 2026-12-09). `.form-input` gibt 12 px
   Innenabstand oben und unten; mit `h-8`/`h-9` (32/36 px) blieben für den
   Text 6 bis 10 px, der Browser schnitt ihn ab und der gewählte Wert war
-  nicht zu lesen. Das stand an zwölf Auswahlfeldern (Geschäftsregeln:
-  Einheiten, Gewichtsformel-Zuordnung, Längenzuschläge; Gewichtsformel am
+  nicht zu lesen. Das stand an zwölf Auswahlfeldern (Geschäftsregeln: der
+  inzwischen entfernte Reiter „Einheiten“, Gewichtsformel-Zuordnung,
+  Längenzuschläge; Gewichtsformel am
   Produkt; Kategorie der Notiz- und Bestellvorlagen; Zahlungsbedingungen am
   Beleg). `form-input-flach` nimmt den Innenabstand oben und unten weg und
   ist für eine Zeile mit flachen Eingabefeldern gedacht. **Ein `py-…` hilft
   nicht:** `App.css` wird nach Tailwind geladen, `.form-input` gewinnt.
   `shared/auswahlfelder.test.js` sucht jedes `<select>` danach ab.
+- **Die Einheiten sind fest: Gewicht je 1.000 Stück in kg, Maße in mm.**
+  Den Reiter „Einheiten“ der Geschäftsregeln gibt es seit 2026-12-09 nicht
+  mehr. Seine drei Einstellungen (`unit_settings`: Gewicht Speicherung und
+  Anzeige, Abmessungen) wurden gespeichert, aber von keiner Stelle gelesen;
+  die Seite behauptete das Gegenteil. Der Server nimmt den Block weiter an
+  (`settings.BUSINESS_RULE_BLOCKS`) und behält, was gespeichert ist – das
+  Frontend schickt ihn nur nicht mehr. **Wer Einheiten einstellbar macht,
+  baut zuerst die Leser** (Gewichtsformel, Formulare, PDFs, Mails) und erst
+  dann eine Einstellung. `settings/einheitenReiter.test.js`.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der
@@ -8112,7 +8122,7 @@ Lager · Logistik · Buchhaltung (Rechnungen/Provisionsliste) · Einstellungen
 - Lager: Wareneingang · Kommissionierung · Warenausgang
 - Logistik: Pickliste · Lagerbestand · Fracht · Lieferschein
 - Buchhaltung: Ausgangsrechnungen · Eingangsrechnungen · Rechnungskorrekturen · Mahnwesen · DATEV-Export
-- Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport · Einheiten ·
+- Geschäftsregeln: Preiskalkulation · Gewichtsberechnung · Einkauf · Transport ·
   Nummernkreise · DATEV
 - Einstellungen: Profil · Unternehmen · Produkt · E-Mail (Anlagen · Signaturen · Mailserver) · Geschäftsregeln ·
   Mitarbeiter* · Datenbank* · Produkt-Templates* (*= admin-only)

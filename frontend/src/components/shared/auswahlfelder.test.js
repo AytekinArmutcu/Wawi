@@ -9,8 +9,9 @@ import { describe, expect, it } from 'vitest';
  * `.form-input` (App.css) gibt jedem Feld 12 px Innenabstand oben und unten.
  * Zwölf Auswahlfelder trugen dazu eine feste Höhe von 32 oder 36 px (`h-8`,
  * `h-9`): für den Text blieben 6 bis 10 px, der Browser schnitt ihn ab, und
- * der gewählte Wert war nicht zu lesen – Geschäftsregeln (Einheiten,
- * Gewichtsformel-Zuordnung, Längenzuschläge), Gewichtsformel am Produkt,
+ * der gewählte Wert war nicht zu lesen – Geschäftsregeln (der inzwischen
+ * entfernte Reiter „Einheiten“, Gewichtsformel-Zuordnung, Längenzuschläge),
+ * Gewichtsformel am Produkt,
  * Kategorie der Notiz- und Bestellvorlagen, Zahlungsbedingungen am Beleg.
  *
  * Regel seitdem: Ein `<select>` mit `form-input` trägt entweder KEINE feste
@@ -79,7 +80,8 @@ describe('Auswahlfelder – der gewählte Wert ist lesbar', () => {
   });
 
   it.each([
-    ['components/settings/BusinessRulesPage.js', 6, 0],
+    // Drei weitere standen im Reiter „Einheiten“, den es seit 2026-12-09 nicht mehr gibt.
+    ['components/settings/BusinessRulesPage.js', 3, 0],
     ['components/article-detail/WeightAssignmentCard.jsx', 1, 0],
     ['components/shared/DeliveryAddressBlock.js', 1, 0],
     ['components/purchase/purchase-order-detail/TemplateManagerModal.js', 2, 2],
