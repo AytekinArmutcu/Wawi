@@ -108,6 +108,45 @@ async def fuer_anzeige(db, muster):
     return liste[0] if einzeln else liste
 
 
+async def herkunft_entfernen(db, *, kunde_id: str | None = None,
+                             lieferant_id: str | None = None) -> dict:
+    """Einen Kunden oder Lieferanten von allen Mustern und Bewegungen nehmen.
+
+    Aufgerufen, wenn er geloescht wird (`loeschen.loesche_geschaeftspartner`,
+    Entscheidung des Nutzers 2026-12-09): **das Muster und sein Bestand
+    bleiben** - es liegt im Regal -, Name und Kennung gehen. Ein Muster ist
+    kein Buchhaltungsbeleg; es gibt keinen Grund, den Namen aufzubewahren, und
+    es haelt die Person nicht fest (`Fundstelle.verweis`).
+
+    * am Muster: ``customer_id``/``customer_name`` bzw. die des Lieferanten
+      werden leer, die Kennung faellt aus ``customer_ids``/``supplier_ids``;
+    * an den Bewegungen: das Ziel einer Entnahme, die Herkunft einer
+      Zubuchung, der Lieferant einer Zubuchung. Mengen, Daten und
+      Bestellnummern bleiben.
+
+    Gibt ``{"muster": n, "bewegungen": m}`` zurueck - die Zahl der
+    geaenderten Dokumente. Idempotent.
+    """
+    ergebnis = {"muster": 0, "bewegungen": 0}
+    for kennung, feld, name, liste in (
+            (kunde_id, "customer_id", "customer_name", "customer_ids"),
+            (lieferant_id, "supplier_id", "supplier_name", "supplier_ids")):
+        if not kennung:
+            continue
+        betroffen = {"$or": [{feld: kennung}, {liste: kennung}]}
+        ergebnis["muster"] += await db.sample_articles.count_documents(betroffen)
+        await db.sample_articles.update_many({feld: kennung}, {"$set": {feld: None, name: None}})
+        await db.sample_articles.update_many({liste: kennung}, {"$pull": {liste: kennung}})
+        geleert = await db.sample_movements.update_many(
+            {feld: kennung}, {"$set": {feld: None, name: None}})
+        ergebnis["bewegungen"] += geleert.modified_count
+    if kunde_id:
+        herkunft = await db.sample_movements.update_many(
+            {"origin_customer_id": kunde_id}, {"$set": {"origin_customer_id": None}})
+        ergebnis["bewegungen"] += herkunft.modified_count
+    return ergebnis
+
+
 async def book_sample_in(
     db,
     *,
@@ -250,6 +289,7 @@ async def book_sample_in(
         source_item_index=source_item_index,
         supplier_id=supplier_id,
         supplier_name=supplier_name,
+        origin_customer_id=customer_id,
         note=note,
         created_by=getattr(current_user, "id", None),
         created_at=now,

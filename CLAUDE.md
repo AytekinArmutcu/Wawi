@@ -2004,9 +2004,38 @@ Frontend (`components/samples/`):
   Muster passt, sobald einer gewählt ist. So findet der Filter es bei jedem
   seiner Kunden. Die Suche verlangt jedes Wort, wie die Artikelsuche.
 
-> **Die Kundenauskunft kennt `sample_articles` nicht** (Stand 2026-12-09,
-> schon vorher so): `auskunft.KUNDE` und `LIEFERANT` führen die Sammlung nicht,
-> obwohl am Muster `customer_name` und `supplier_name` stehen. Offen.
+**Das Musterlager in Auskunft und Löschen** (seit 2026-12-09). Bis dahin
+kannten beide es nicht: die Auskunft für Kunde und Lieferant nannte ihre
+Muster nicht, und ein gelöschter Kunde stand am Muster weiter mit Namen.
+
+- **Auskunft:** `sample_articles` und `sample_movements` stehen in
+  `auskunft.KUNDE` und `LIEFERANT`, gefunden über `customer_id`/`customer_ids`
+  bzw. `supplier_id`/`supplier_ids`, an den Bewegungen über `customer_id`
+  (Entnahme an ihn) und `origin_customer_id` (Zubuchung aus seiner Ware; das
+  Feld schreibt `book_sample_in` seit demselben Tag, ältere Zubuchungen haben
+  es nicht).
+- **Positivliste statt Ausschluss:** `MUSTER_IN_DER_AUSKUNFT` und
+  `MUSTERBEWEGUNG_IN_DER_AUSKUNFT` (`Fundstelle.nur`). Ein Muster wächst über
+  die Ware mehrerer Kunden zusammen; `customer_name` ist der der ersten
+  Buchung und damit oft der eines **anderen**. Hinaus gehen die Ware und die
+  Buchungen, nie Namen, Lagerplatz oder Notiz. Ein neues Feld am Muster gerät
+  so nicht von selbst in die Auskunft.
+- **Löschen:** `sample_service.herkunft_entfernen`, aufgerufen in
+  `loeschen.loesche_geschaeftspartner` für Kunden und Lieferanten, in
+  **beiden** Ausgängen. Name und Kennung gehen vom Muster und aus den
+  Bewegungen, **das Muster und sein Bestand bleiben** (Entscheidung des
+  Nutzers: es liegt im Regal, und ein Muster ist kein Buchhaltungsbeleg).
+  Die Antwort nennt es unter `muster`.
+- **Ein Muster hält niemanden fest:** beide Fundstellen tragen `verweis=True`
+  (§5.12a). Ein Kunde, an dem nur ein Muster hängt, wird wirklich gelöscht.
+- **Altbestand:** `python -m scripts.repair_muster_geloeschte` (Probelauf,
+  `--apply` schreibt, idempotent) nimmt Kunden und Lieferanten vom Musterlager,
+  die es nicht mehr gibt oder die gesperrt sind. Das Protokoll nennt nur
+  Kennungen.
+- Nicht erfasst: Namen in Freitexten (Notiz am Muster, Notiz einer Bewegung)
+  und sehr alte Muster mit Namen ohne Kennung.
+- `tests/test_muster_dsgvo.py` (Wegwerf-Datenbank) und drei Tests in
+  `tests/test_samples.py` (API).
 
 **Fallstrick:** Ein Packing-Item trägt **nicht** die volle Spezifikation (kein
 Material, kein Druck, keine `template_values`) — `generate_variant_property_hash`
