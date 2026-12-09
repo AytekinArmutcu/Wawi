@@ -165,7 +165,7 @@ def test_kopf_wie_die_gutschrift():
 def test_positionstext_in_der_reihenfolge_des_musters():
     text = _text(_html())
     erwartet = [
-        "Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 mm", "Klappe: 40 mm", "LDPE 40 µ",
+        "Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 + 40 mm", "LDPE 40 µ",
         "Bündelung: 100 Stück",
         "Bestellmenge: 25.000 Stück", "Liefermenge: 30.000 Stück",
         "Nettogewicht/1.000 Stk.: 17,057 kg", "Warennummer: PE 3923 21 00",
@@ -188,7 +188,7 @@ def test_artikelnummer_unter_dem_namen():
     html = _html()
     # der Name fett, die Nummer darunter, die Spezifikation normal
     assert ('<div class="produktname">Klappenbeutel</div>'
-            '<div class="artikelnummer">Art.-Nr. KB3855805555</div><div>385 x 580 mm</div>'
+            '<div class="artikelnummer">Art.-Nr. KB3855805555</div><div>385 x 580 + 40 mm</div>'
             in html)
     assert ".produktname { font-weight: 700; }" in html
     assert ARTIKELNUMMER_CSS in html and 'class="artnr"' not in html
@@ -217,7 +217,7 @@ def test_artikelnummer_im_pdf_text_unter_dem_namen():
         pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
     text = " ".join(s.extract_text() or "" for s in PyPDF2.PdfReader(io.BytesIO(pdf)).pages)
     text = re.sub(r"\s+", " ", text)
-    stellen = [text.index(t) for t in ("Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 mm")]
+    stellen = [text.index(t) for t in ("Klappenbeutel", "Art.-Nr. KB3855805555", "385 x 580 + 40 mm")]
     assert stellen == sorted(stellen), text[:600]
 
 

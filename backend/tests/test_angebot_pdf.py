@@ -127,7 +127,7 @@ def test_aufbau_und_reihenfolge():
     text = _text(_html())
     reihenfolge = [
         "Enol Folien /", "Muster GmbH", "Bearbeiter:", "Nur Okuslu", "Angebots-Nr.:",
-        "ANG-2026-00042", "Angebotsdatum:", "21.10.2026", "Tel.:", "Fax:", "E-Mail:",
+        "ANG-2026-00042", "Angebotsdatum:", "21.10.2026", "Tel.:", "E-Mail:",
         "Sehr geehrter Herr Muster,", "vielen Dank für Ihre Anfrage", "Ihre KD-Nr:", "K-00042",
         "Ihre Anfrage:", "Anfrage vom 08.01.2026", "Angebot für Headerbeutel", "Pos. 1",
         "Headerbeutel", "Art.-Nr. 5938963", "Druckeigenschaften:", "Beuteleigenschaften:",
@@ -278,8 +278,10 @@ def test_template_renderer_bleibt_fuer_andere_aufrufer_wie_bisher():
 
 def test_format_mit_weiteren_massen():
     html = _html(_angebot(_pos(width=89.0, length=67.5, header_size=34)))
-    assert "<b>89 x 67,5 mm</b> · Header: 34 mm" in html
-    assert '<span class="k">Breite x Länge</span>' in html
+    # Seit 2026-12-09 alle Masse in einer Zeile, die Legende nennt auch das
+    # weitere Mass (vorher „89 x 67,5 mm · Header: 34 mm“).
+    assert "<b>89 x 67,5 + 34 mm</b>" in html
+    assert '<span class="k">Breite x Länge + Header</span>' in html
 
 
 def test_kunden_artikelnummer_nur_wenn_gesetzt():

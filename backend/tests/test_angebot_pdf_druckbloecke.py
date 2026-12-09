@@ -38,10 +38,17 @@ from utils.preiszeilen import kombinationen  # noqa: E402
 
 #: sha256 des Angebots-HTML von `_altbeleg_angebote.angebot()` vor Schritt C
 #: (Stand c19e5c5b..3f3c2230, `test_angebot_pdf._service()`, KUNDE, KONTEXT).
+#:
+#: Neu gesetzt am 2026-12-09 (Briefaufbau nach DIN 5008 und Kopfblock ohne
+#: Fax). Der Zeilenvergleich des deutschen HTML vorher/nachher zeigte genau
+#: diese Unterschiede und sonst keinen: linker Seitenrand 25 statt 15 mm, die
+#: Regeln aus `brief_css`, die beiden Falzmarken, die Anschrift in
+#: ``<div class="fenster">``, der Kopfblock in ``<div class="infoblock">`` und
+#: die fehlende Fax-Zeile. Der Positionsblock des Altbelegs blieb gleich.
 REFERENZ = {
-    "de": "7a6e82f5e6db734c27f647a03692ad4650c9483fe80f04efdddd507f3b018e21",
-    "en": "c9335c2ffde0c97d574788fa4c12bc9885b9f4b8c80cf44d1d167549349fd0fc",
-    "tr": "f3579a5ea160311c64fccd7ac3cf5f1eef5f1859a49188e985179bd5833e8040",
+    "de": "4ebe02196ef4dc73ec160dcf6987cada286d5febcbb022e06128eca5eda90744",
+    "en": "e948d6419c1ef5b1f9f1703d5cf9e8c12bc8caffb1b60dc6bed61e9c17816518",
+    "tr": "8034924b7426092284744ef77beac97b59b7e63ef6047ae8833acf13d4dc47a4",
 }
 
 

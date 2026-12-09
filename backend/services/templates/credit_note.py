@@ -22,6 +22,7 @@ from utils.format import money_de
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .invoice import fusszeile
 from .kaesten import KAESTEN_CSS, kasten
+from .brief import FALZMARKEN_HTML, brief_css
 
 T = {
     "title": "RECHNUNGSKORREKTUR",
@@ -105,7 +106,7 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
             <style>
                 @page {{
                     size: A4;
-                    margin: 36mm 15mm 36mm 15mm;
+                    margin: 36mm 15mm 36mm 25mm;
                     @top-right {{ content: element(kopf); vertical-align: middle; }}
                     @bottom-left {{ content: element(fuss); vertical-align: top; width: 100%; }}
                 }}
@@ -115,7 +116,8 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
                 .absender {{ font-size: 7px; text-decoration: underline; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 .empfaenger {{ font-size: 11px; line-height: 1.5; min-height: 80px; }}
-                h1 {{ font-size: 20px; font-weight: 700; margin: 36px 0 6px 0; letter-spacing: 0.3px; }}
+                {brief_css(rand_oben=36)}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 16px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .kasten-mitte {{ text-align: center; }}
                 .kasten-mitte .kl {{ padding-right: 0 !important; margin-bottom: 4px; }}
@@ -143,11 +145,12 @@ def render(*, nummer, datum, bezug, kunden_nr, ust_nr, absenderzeile,
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             <div class="kopf">{logo_html}</div>
             <div class="fuss">{fuss}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <div class="empfaenger">{customer_name}<br>{customer_address}</div>
+            <div class="empfaenger fenster">{customer_name}<br>{customer_address}</div>
 
             <h1>{T['title']}</h1>
             <table class="kaesten">

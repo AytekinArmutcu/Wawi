@@ -102,12 +102,18 @@ def field_unit(field: Optional[dict], language: str) -> str:
     return _uebersetzt(field.get("unit_translations"), language) or einheit.strip()
 
 
-def name_in_der_mail(field: Optional[dict]) -> bool:
-    """Steht der Feldname in der Mail der Einkaufsanfrage vor dem Wert?
+def name_zeigen(field: Optional[dict]) -> bool:
+    """Steht der Feldname vor dem Wert - in der Mail der Einkaufsanfrage
+    **und auf allen Beleg-PDFs**?
 
-    Je Feld im Template-Editor waehlbar (``show_label_in_mail``, Vorgabe an).
-    Ein Schalter-Feld zeigt ihn immer: "Ja" allein sagt dem Lieferanten
-    nichts. Gilt nur fuer die Mail - auf den PDFs steht der Name immer.
+    Je Feld im Template-Editor waehlbar („Bezeichnung zeigen“, Vorgabe an).
+    Ein Schalter-Feld zeigt ihn immer: "Ja" allein sagt nichts.
+
+    Gespeichert als ``show_label_in_mail``: so hiess das Feld, als der
+    Schalter nur fuer die Mail galt (2026-12-04 bis 2026-12-09). Der Kunde
+    wollte ihn „komplett“ - ein abgeschalteter Name stand im PDF weiter da.
+    Der Feldname bleibt, damit bestehende Templates ihre Einstellung behalten.
+    Die App selbst zeigt den Namen immer (Formular und Anzeige).
     """
     if not field or field.get("type") == "toggle":
         return True
@@ -295,6 +301,12 @@ def build_template_specs(
     werden sie aus ``item['decorations']`` gelesen – sie gehören zur Position,
     kein Aufrufer soll sie vergessen können. Ohne Schmückungen ist die Ausgabe
     unverändert.
+
+    Seit 2026-12-09 wie in der Einkaufsanfrage-Mail (`build_template_lines`):
+      • Zeigt ein Feld seinen Namen nicht (`name_zeigen`), ist ``label``
+        ``""`` - die Zeile traegt nur den Wert (`build_template_specs_html`).
+      • Ein **ausgeschalteter Schalter** faellt weg, ausser an ihm haengt ein
+        sichtbares Unterfeld. Vorher stand er als "Nein" im PDF.
     """
     template_id = item.get('template_id')
     template_values = item.get('template_values') or {}
@@ -319,10 +331,30 @@ def build_template_specs(
     # dürfen NICHT auf Top-Level erscheinen, da sie pro Instanz gerendert werden.
     multi_parent_keys = {f.get('key') for f in fields if f.get('allow_multiple')}
 
+    def name(feld, schluessel) -> str:
+        return field_label(feld, language) or schluessel or ""
+
+    def sichtbares_unterfeld(schluessel) -> bool:
+        """Haengt an diesem Feld ein Unterfeld, das im Beleg steht?"""
+        for cf in fields:
+            if (cf.get('condition') or {}).get('field_key') != schluessel:
+                continue
+            wert = template_values.get(cf.get('key'))
+            if wert is None or wert == "" or wert == []:
+                continue
+            if _ist_aus(cf, wert) or not is_field_visible(cf, template_values):
+                continue
+            return True
+        return False
+
     out = []
     for f in fields:
         key = f.get('key')
         if key not in template_values:
+            continue
+        # Ein ausgeschalteter Schalter sagt nichts - ausser sein Unterfeld
+        # steht im Beleg, dann waere es ohne ihn nicht zu verstehen.
+        if _ist_aus(f, template_values[key]) and not sichtbares_unterfeld(key):
             continue
         # Kinder eines Multi-Parents werden zusammen mit den Instanzen gerendert.
         cond = f.get('condition')
@@ -348,8 +380,12 @@ def build_template_specs(
                                                       alternativen=alternativen)
                 if not main_rendered:
                     continue
-                name = field_label(f, language) or key
-                inst_label = f"{name} #{idx}" if len(instances) > 1 else name
+                if not name_zeigen(f):
+                    inst_label = ""
+                elif len(instances) > 1:
+                    inst_label = f"{name(f, key)} #{idx}"
+                else:
+                    inst_label = name(f, key)
                 # Jede Instanz wird einzeln geschmückt (tpl:<key>#<idx>)
                 main_rendered = apply_decoration(main_rendered, decorations, decoration_key(key, idx))
                 out.append((_escape(inst_label), main_rendered))
@@ -363,9 +399,12 @@ def build_template_specs(
                         continue
                     crendered = format_template_value(cf, children[ck], language, show_alternatives=show_alternatives,
                                                       alternativen=alternativen)
-                    if not crendered:
+                    if not crendered or _ist_aus(cf, children[ck]):
                         continue
-                    out.append((_escape(f"  ↳ {field_label(cf, language) or ck}"), crendered))
+                    if name_zeigen(cf):
+                        out.append((_escape(f"  ↳ {name(cf, ck)}"), crendered))
+                    else:
+                        out.append(("", f"↳ {crendered}"))
             continue
 
         rendered = format_template_value(f, template_values[key], language, show_alternatives=show_alternatives,
@@ -373,7 +412,7 @@ def build_template_specs(
         if not rendered:
             continue
         rendered = apply_decoration(rendered, decorations, decoration_key(key))
-        out.append((_escape(field_label(f, language) or key), rendered))
+        out.append((_escape(name(f, key)) if name_zeigen(f) else "", rendered))
     return out
 
 
@@ -400,7 +439,7 @@ def build_template_lines(
     schalter_aus_zeigen: bool = False,
 ) -> List[Tuple[str, str]]:
     """Je Feld eine Zeile ``(Feldname, Wert)``; ohne Namen in der Mail
-    (`name_in_der_mail`) ist der Feldname ``""``. Siehe
+    (`name_zeigen`) ist der Feldname ``""``. Siehe
     :func:`build_template_lines_keyed`."""
     return [(name, wert) for _key, name, wert in build_template_lines_keyed(
         item, templates_map, language, alternative_word=alternative_word,
@@ -433,7 +472,7 @@ def build_template_lines_keyed(
       • Feldname und Einheit in der Sprache der Mail (`field_label`,
         `field_unit`), Optionen wie bisher.
       • Der Feldname steht nur da, wenn das Feld ihn in der Mail zeigt
-        (`name_in_der_mail`, je Feld im Editor); sonst ist er ``""`` und die
+        (`name_zeigen`, je Feld im Editor); sonst ist er ``""`` und die
         Zeile traegt nur den Wert. Unterfelder entscheiden fuer sich.
       • Bedingte Unterfelder stehen in der Zeile ihres Elternfelds, mit Komma
         und eigenem Namen: ``Luftloch, Durchmesser 5 mm``.
@@ -497,14 +536,14 @@ def build_template_lines_keyed(
         wert = render_field_alt_aware(cf, value)
         if not wert:
             return ""
-        if not name_in_der_mail(cf):
+        if not name_zeigen(cf):
             return wert
         name = _escape(field_label(cf, language) or cf.get('key') or "")
         trenner = ": " if cf.get('type') == 'toggle' else " "
         return f"{name}{trenner}{wert}" if name else wert
 
     def zeilenname(f, key) -> str:
-        return _escape(field_label(f, language) or key) if name_in_der_mail(f) else ""
+        return _escape(field_label(f, language) or key) if name_zeigen(f) else ""
 
     def mit_unterfeldern(f, value, unterfelder: List[str]) -> str:
         """Der Wert, dahinter mit Komma seine Unterfelder."""
@@ -596,9 +635,10 @@ def build_template_specs_html(
     decorations: Optional[dict] = None,
     alternativen: Optional[str] = None,
 ) -> List[str]:
-    """Return pre-rendered HTML spec lines: ``<b>Label:</b> value``."""
+    """Return pre-rendered HTML spec lines: ``<b>Label:</b> value`` - oder
+    nur ``value``, wenn das Feld seinen Namen nicht zeigt (`name_zeigen`)."""
     return [
-        f"<b>{label}:</b> {value}"
+        f"<b>{label}:</b> {value}" if label else value
         for label, value in build_template_specs(
             item, templates_map, language, show_alternatives, decorations=decorations,
             alternativen=alternativen,

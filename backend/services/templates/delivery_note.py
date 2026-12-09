@@ -12,6 +12,7 @@ Die Kaesten teilt der Lieferschein mit der Gutschrift (`kaesten.py`).
 """
 from .artikelnummer import ARTIKELNUMMER_CSS
 from .kaesten import KAESTEN_CSS, kasten as _kasten
+from .brief import FALZMARKEN_HTML, brief_css, px
 
 T = {
     "title": "LIEFERSCHEIN",
@@ -101,13 +102,14 @@ def render(*, nummer, datum, kopf, absenderzeile, empfaenger_html, items_html,
             <meta charset="UTF-8">
             <title>{T['title']} {nummer}</title>
             <style>
-                @page {{ size: A4; margin: 18mm 20mm 22mm 20mm; }}
+                @page {{ size: A4; margin: 18mm 20mm 22mm 25mm; }}
                 body {{ font-family: Arial, 'Segoe UI', sans-serif; font-size: 11px; line-height: 1.35; color: #111827; margin: 0; padding: 0; }}
                 .logo {{ text-align: right; height: 60px; }}
                 .absender {{ font-size: 7px; text-decoration: underline; margin-top: 18px; margin-bottom: 4px; }}
                 .absender .firma {{ color: {primary}; font-weight: 700; }}
                 .empfaenger {{ font-size: 12px; line-height: 1.5; min-height: 80px; }}
-                h1 {{ font-size: 20px; font-weight: 700; margin: 40px 0 6px 0; letter-spacing: 0.3px; }}
+                {brief_css(rand_oben=18, davor=px(60))}
+                h1 {{ font-size: 20px; font-weight: 700; margin: 16px 0 6px 0; letter-spacing: 0.3px; }}
                 {KAESTEN_CSS}
                 .positionen {{ width: 100%; border-collapse: collapse; margin-top: 34px; }}
                 .positionen th {{ text-align: left; font-size: 11.5px; font-weight: 700; padding: 0 4px 2px 4px; border-bottom: 1.5px solid #111827; }}
@@ -127,10 +129,11 @@ def render(*, nummer, datum, kopf, absenderzeile, empfaenger_html, items_html,
             </style>
         </head>
         <body>
+            {FALZMARKEN_HTML}
             <div class="logo">{logo}</div>
 
             <div class="absender">{absenderzeile}</div>
-            <div class="empfaenger">{empfaenger_html}</div>
+            <div class="empfaenger fenster">{empfaenger_html}</div>
 
             <h1>{T['title']}</h1>
             <table class="kaesten">

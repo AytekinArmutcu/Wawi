@@ -1,4 +1,4 @@
-// Übersetzter Feldname, Einheit und „Bezeichnung in der Mail zeigen“ eines
+// Übersetzter Feldname, Einheit und „Bezeichnung zeigen“ eines
 // Template-Felds (seit 2026-12-04).
 //
 // `translations` ist der Feldname je Sprache (EN/TR), wie bei den Optionen;
@@ -7,10 +7,11 @@
 // `field_unit`) für Mail und PDF, die Einheit auch in der App
 // (`shared/templateValueFormat`).
 //
-// `show_label_in_mail`: steht der Feldname in der Mail der Einkaufsanfrage vor
-// dem Wert („Karton: 500 Stück“) oder nur der Wert? Vorgabe an. Ein
-// Ja/Nein-Feld zeigt ihn immer – „Ja“ allein sagt dem Lieferanten nichts
-// (`template_renderer.name_in_der_mail`). Auf den PDFs steht der Name immer.
+// `show_label_in_mail`: steht der Feldname vor dem Wert („Karton: 500 Stück“)
+// oder nur der Wert? Gilt für die Mail der Einkaufsanfrage **und alle
+// Beleg-PDFs** (seit 2026-12-09; der Feldname stammt aus der Zeit, als es nur
+// die Mail war). Vorgabe an. Ein Ja/Nein-Feld zeigt ihn immer – „Ja“ allein
+// sagt nichts (`template_renderer.name_zeigen`). Die App zeigt ihn immer.
 //
 // Eine Stelle für den Formular-Entwurf und jeden Payload: Feld anlegen,
 // ändern, duplizieren, aus der Bibliothek übernehmen. Fehlte hier ein Weg,
@@ -29,7 +30,7 @@ const texte = (wert) => {
   return aus;
 };
 
-/** Zeigt das Feld seinen Namen in der Mail? Ein Ja/Nein-Feld immer. */
+/** Zeigt das Feld seinen Namen in Mail und PDF? Ein Ja/Nein-Feld immer. */
 export const nameInDerMail = (feld) => feld?.type === 'toggle' || feld?.show_label_in_mail !== false;
 
 /** Die Angaben eines Felds für den Formular-Entwurf (Einheit nie `null`). */
