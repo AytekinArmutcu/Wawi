@@ -114,7 +114,7 @@ const DeviationEmailModal = ({ item, apiClient, onClose, onSuccess }) => {
 
   return (
     <div className="fixed inset-0 bg-black/40 z-50 flex items-center justify-center p-4">
-      <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] flex flex-col" data-testid="deviation-email-modal">
+      <div className="bg-white rounded-lg shadow-xl versand-dialog w-full max-h-[90vh] flex flex-col" data-testid="deviation-email-modal">
         <div className="px-5 py-4 border-b flex items-center justify-between">
           <div>
             <h3 className="font-semibold">Abweichungs-E-Mail</h3>

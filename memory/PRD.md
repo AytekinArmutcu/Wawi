@@ -60,6 +60,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Einkaufsanfrage-Mail: Template-Felder mit Feldnamen, übersetzbar, Zahlenfeld mit Einheit – 2026-12-04
 - Einkaufsanfrage-Mail: Maßzeile nur mit Zahlen, Legende darunter – 2026-12-04
 - Belege: Briefaufbau nach DIN 5008, Maße in einer Zeile, Bezeichnung abschaltbar auch im PDF, Kopfblock ohne Fax – 2026-12-09
+- Versand-Dialoge: eine gemeinsame, größere Breite und höhere Vorschau – 2026-12-09
 
 ## November 2026
 

@@ -82,7 +82,7 @@ const EmailPreviewPanel = ({ apiClient, endpoint, payload, disabled = false }) =
             title="E-Mail-Vorschau"
             sandbox=""
             srcDoc={DOMPurify.sanitize(html, { WHOLE_DOCUMENT: true })}
-            className="w-full h-72 border rounded-lg bg-white"
+            className="w-full versand-vorschau border rounded-lg bg-white"
             data-testid="email-preview-frame"
           />
           <p className="text-xs text-gray-500 mt-1">

@@ -7,7 +7,7 @@ import EmailPreviewPanel from '../../shared/EmailPreviewPanel';
 const EmailModal = ({ emailInvoice, emailForm, setEmailForm, onSubmit, onClose, apiClient }) => {
   return (
     <div className="modal-overlay" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal" style={{ maxWidth: '550px' }} onClick={(e) => e.stopPropagation()}>
+      <div className="modal versand-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header"><h3 className="modal-title">Rechnung {emailInvoice.invoice_number} versenden</h3></div>
         <form onSubmit={onSubmit}>
           <div className="modal-body space-y-4">
