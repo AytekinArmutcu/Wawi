@@ -7631,6 +7631,17 @@ Alle Dokumente nutzen ein eigenes `id`-Feld (UUID-String), **nicht** `_id`.
   leer da, sobald die Produkteinstellungen fehlten (§5.8). Die Hauptdaten der
   Seite dürfen weiter scheitern. `tests/test_nachschlagedaten_lesen.py` sucht
   nach Nachschlagepfaden ohne `.catch` in einem `Promise.all`.
+- **Ein Auswahlfeld mit `form-input` trägt keine feste Höhe** – oder die
+  Klasse `form-input-flach` (seit 2026-12-09). `.form-input` gibt 12 px
+  Innenabstand oben und unten; mit `h-8`/`h-9` (32/36 px) blieben für den
+  Text 6 bis 10 px, der Browser schnitt ihn ab und der gewählte Wert war
+  nicht zu lesen. Das stand an zwölf Auswahlfeldern (Geschäftsregeln:
+  Einheiten, Gewichtsformel-Zuordnung, Längenzuschläge; Gewichtsformel am
+  Produkt; Kategorie der Notiz- und Bestellvorlagen; Zahlungsbedingungen am
+  Beleg). `form-input-flach` nimmt den Innenabstand oben und unten weg und
+  ist für eine Zeile mit flachen Eingabefeldern gedacht. **Ein `py-…` hilft
+  nicht:** `App.css` wird nach Tailwind geladen, `.form-input` gewinnt.
+  `shared/auswahlfelder.test.js` sucht jedes `<select>` danach ab.
 - **Kein natives `alert()`** — Rückmeldungen laufen über `hooks/use-toast`,
   genau wie Rückfragen über `useConfirm`. Die letzten rund 20 Aufrufe sind am
   2026-09-16 ersetzt worden, und `alert` steht seitdem **nicht** mehr in der
