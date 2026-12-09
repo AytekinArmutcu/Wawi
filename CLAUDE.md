@@ -3601,13 +3601,34 @@ Feldliste. Die Kopien liefen auseinander.
 - **Der Umbau hat kein Verhalten geändert.** Verglichen an derselben
   Datenbank, altes und neues Backend nebeneinander: jede Vorbelegung aus AB
   und Lieferschein und jede automatische Rechnung Feld für Feld gleich.
-- **Die automatische Rechnung weicht noch ab**, wie vorher: keine
-  Template-Werte, keine `variant_id`/`variant_number`, dafür `unit`,
-  `unit_price` und die Spezifikation zuerst aus der Angebotsposition
-  (`test_automatisch_weicht_noch_ab_wie_vor_dem_umbau`). Sie schreibt ihr
-  Dokument außerdem selbst, am Weg des Formulars vorbei: ohne Skonto, ohne
-  Lieferschein-Nummer und „Bestellt am“, ohne Positions-IDs (damit ohne die
-  Zeile „Bestellmenge“ auf dem PDF).
+- **Die automatische Rechnung trägt, was die aus dem Lieferschein trägt**
+  (seit 2026-12-09, zweiter Schritt). Bis dahin fehlten auf ihr und ihrem PDF
+  fünf Angaben; sie baute eine kürzere Position und schreibt ihr Dokument
+  selbst, am Weg des Formulars (`create_invoice`) vorbei:
+
+  | fehlte | jetzt |
+  |---|---|
+  | Template-Werte der Position (Stanzung, Bündelung …) | `position_automatisch`, Angebot vor AB wie die Spezifikation |
+  | Skonto aus dem Zahlungsziel | `rechnungsentwurf.skonto_angaben`, dieselbe Regel wie `create_invoice` (`get_skonto_config`) |
+  | Lieferschein-Nr. | aus dem Lieferschein der Fracht |
+  | „Bestellt am“ | `rechnungsentwurf.bestellt_am`, das Datum der AB |
+  | Zeile „Bestellmenge“ | jede Position bekommt eine ID; `bestellmengen_der_rechnung` ordnet darüber zu |
+
+  **Ohne Skonto-Felder bot auch der Zahlungsdialog kein Skonto an**
+  (`skonto_gilt` liest sie). Wer an dieser Rechnung ein weiteres Kopffeld
+  braucht, das `create_invoice` setzt, muss es hier ebenfalls setzen — das
+  Dokument entsteht ohne das Modell `Invoice`.
+  `tests/test_auto_rechnung_vollstaendig.py` führt einen Vorgang über beide
+  Wege und vergleicht.
+- **Was an der automatischen Rechnung noch eigen ist** und jeweils eine
+  eigene Entscheidung wäre: `unit`/`unit_price`, keine
+  `variant_id`/`variant_number`, die Spezifikation zuerst aus der
+  Angebotsposition, eine eigene Regel für Artikelnummer und Name, und
+  `decorations` (Schmückungen) — die übernimmt nur sie, die beiden
+  Vorbelegungen nicht.
+- **Rechnungen von vor dem 2026-12-09 bleiben, wie sie sind.** Eine
+  Migration gibt es nicht; ein gebuchter Beleg ist ohnehin unveränderlich
+  (§5.6a).
 - Beschreibung und Artikelnummer je Position setzt
   `invoices._positionen_abschliessen` für beide Vorbelegungen.
 

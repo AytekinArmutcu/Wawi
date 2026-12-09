@@ -20,7 +20,8 @@ from models.invoice import Invoice, InvoiceItem
 from utils.mail_guard import clean_recipient, clean_subject, clean_text_block
 from .helpers.versandschutz import Versandschutz, versandschutz
 from .helpers.sammelbestellung import quelle_der_bestellposition
-from .helpers.rechnungsentwurf import kunden_artikelnummer, position_automatisch
+from .helpers.rechnungsentwurf import (bestellt_am, kunden_artikelnummer,
+                                       position_automatisch, skonto_angaben)
 from .helpers import (
     as_ids, laufzettel_zu_angebot, rechnungsangaben, kundenreferenz,
     get_db, get_current_user, generate_invoice_number,
@@ -1800,6 +1801,20 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
     if not invoice_items:
         return None, None, []
 
+    # Jede Position bekommt ihre ID, wie ueber das Formular (`InvoiceItem`).
+    # Diese Rechnung schreibt ihr Dokument selbst, am Modell vorbei - bis
+    # 2026-12-09 ohne IDs, und das PDF fand die Bestellmenge einer Position
+    # nicht (`bestellmengen_der_rechnung` ordnet ueber die ID zu).
+    for inv_item in invoice_items:
+        inv_item["id"] = str(uuid.uuid4())
+
+    # Die Nummer des Lieferscheins dieser Fracht, fuer den Rechnungskopf.
+    lieferschein_nr = None
+    if freight.get("delivery_note_id"):
+        lieferschein = await db.delivery_notes.find_one(
+            {"id": freight["delivery_note_id"]}, {"_id": 0, "delivery_note_number": 1})
+        lieferschein_nr = (lieferschein or {}).get("delivery_note_number")
+
     # Positionen ohne Preis melden. Die Rechnung entsteht trotzdem — die Ware
     # **ist** abgeholt, und ein Abbruch liesse den Warenausgang ohne Beleg
     # zurueck. Sie darf nur nicht unbemerkt ueber 0 EUR lauten.
@@ -1860,6 +1875,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             "order_number": oc.get("order_number") if oc else None,
             "freight_id": freight.get("id"),
             "delivery_note_id": freight.get("delivery_note_id"),
+            # Lieferschein-Nr. und "Bestellt am" stehen im Kopf der Rechnung;
+            # beide fehlten hier bis 2026-12-09, die Felder blieben leer.
+            "delivery_note_number": lieferschein_nr,
+            "ordered_date": bestellt_am(oc),
             "items": invoice_items,
             "status": "draft",
             # Beides: `payment_terms_days` ist die gerechnete Frist, `payment_terms`
@@ -1868,6 +1887,10 @@ async def _auto_create_outgoing_invoice(db, freight, current_user):
             # behauptete ein anderes Zahlungsziel, als ihr Faelligkeitsdatum zeigt.
             "payment_terms": zahlungsziel,
             "payment_terms_days": payment_days,
+            # Das Skonto aus dem Zahlungsziel, wie `create_invoice` es setzt
+            # (seit 2026-12-09). Ohne diese Felder stand auf der Rechnung nur
+            # "zahlbar bis", und der Zahlungsdialog bot kein Skonto an.
+            **skonto_angaben(zahlungsziel, jetzt),
             "transport_costs": fracht_kosten,
             "transport_provider": (oc or {}).get("transport_provider"),
             # Lieferbedingung, Zahlungstext, "Bestellt von" - aus dem Laufzettel
