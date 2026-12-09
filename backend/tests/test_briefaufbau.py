@@ -63,8 +63,16 @@ def _gutschrift():
 
 
 def _mahnung():
+    """Ueber den PDF-Dienst, damit die Firmendaten (und ihr Logo) denselben
+    Weg nehmen wie bei den uebrigen Belegen."""
+    import test_ab_pdf
     import test_mahnlauf
-    return test_mahnlauf._render([test_mahnlauf._zeile()])
+    from services.pdf_service import PDFService
+    dienst = PDFService()
+    dienst.set_company_info(test_ab_pdf.FIRMA)
+    return dienst.generate_dunning_html({
+        "kunde": test_mahnlauf.KUNDE, "zeilen": [test_mahnlauf._zeile()], "datum": "2026-10-14",
+        "frist": "2026-10-20", "unterzeichner": test_mahnlauf.NUTZERIN})
 
 
 def _lieferschein():
@@ -214,3 +222,66 @@ def test_unter_dem_fenster_ist_der_platz_frei(gesetzt, beleg):
         titel = [b for b in boxen if b.element.tag == tag]
         for b in titel:
             assert b.position_y * MM_JE_PX + b.margin_top * MM_JE_PX >= fenster_unten, (beleg, tag)
+
+
+# ---------------------------------------------------------------------------
+# Teil 3: mit Logo
+# ---------------------------------------------------------------------------
+
+#: Logos der Firmendaten in Pixeln (Breite, Hoehe); ``None`` = keins, dann
+#: steht der Firmenname als Text im Kopf.
+LOGOS = {"ohne Logo": None, "breites Logo": (1200, 300), "hohes Logo": (300, 1200),
+         "quadratisches Logo": (800, 800)}
+
+
+def _logo_daten(breite: int, hoehe: int) -> str:
+    """Ein einfarbiges PNG dieser Groesse als data:-URI."""
+    import base64
+    import io as _io
+    bild = pytest.importorskip("PIL.Image")
+    puffer = _io.BytesIO()
+    bild.new("RGB", (breite, hoehe), (134, 21, 75)).save(puffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(puffer.getvalue()).decode()
+
+
+@pytest.mark.parametrize("logo", list(LOGOS))
+@JEDER_BELEG
+def test_die_lage_haengt_nicht_vom_logo_ab(monkeypatch, beleg, logo):
+    """Frage des Nutzers: passt der Brief auch mit Logo? Das Logo ist auf
+    50 x 150 px begrenzt und steht im oberen Seitenrand bzw. in einem Block
+    fester Hoehe - Absenderzeile, Anschrift und Falzmarken bleiben, wo sie
+    sind, und das Logo reicht nicht ins Fenster."""
+    weasyprint = pytest.importorskip("weasyprint")
+    from services.pdf_service import PDFService
+
+    original = PDFService.set_company_info
+
+    def mit_logo(self, info):
+        info = {k: v for k, v in (info or {}).items() if k not in ("logo_data", "logo_url")}
+        if LOGOS[logo]:
+            info["logo_data"] = _logo_daten(*LOGOS[logo])
+        return original(self, info)
+
+    monkeypatch.setattr(PDFService, "set_company_info", mit_logo)
+    html = BELEGE[beleg]()
+    assert ("<img " in html) == bool(LOGOS[logo]), (beleg, logo)
+    try:
+        seite = weasyprint.HTML(string=html).render().pages[0]._page_box
+    except (OSError, AttributeError) as exc:
+        pytest.skip(f"WeasyPrint kann nicht rendern: {exc}")
+    boxen = [b for b in seite.descendants() if getattr(b, "element", None) is not None]
+
+    zeile = [b for b in boxen if "absender" in (b.element.get("class") or "").split()][0]
+    assert round((zeile.position_y + zeile.margin_top) * MM_JE_PX, 1) == brief.ABSENDER_OBEN, (beleg, logo)
+    links, oben, rechts, unten = _box(boxen, "fenster")
+    assert links == brief.RAND_LINKS and brief.FENSTER_OBEN < oben, (beleg, logo, links, oben)
+    assert unten <= brief.FENSTER_OBEN + brief.FENSTER_HOEHE, (beleg, logo, unten)
+    assert _box(boxen, "falz1")[1] == 105.0 and _box(boxen, "falz2")[1] == 210.0
+
+    bilder = [b for b in boxen if b.element.tag == "img"]
+    for b in bilder:
+        unterkante = (b.position_y + b.margin_height()) * MM_JE_PX
+        # Das Logo endet ueber dem Fenster.
+        assert unterkante <= brief.FENSTER_OBEN, (beleg, logo, round(unterkante, 1))
+        # ... und bleibt auf dem Blatt.
+        assert b.position_y >= 0 and (b.position_x + b.margin_width()) * MM_JE_PX <= 210
