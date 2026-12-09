@@ -389,7 +389,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal max-w-4xl" onClick={(e) => e.stopPropagation()}>
+      <div className="modal versand-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
           <h3 className="modal-title flex items-center gap-2"><Mail className="h-5 w-5" />Anfrage per E-Mail versenden</h3>
         </div>
@@ -578,7 +578,7 @@ const PurchaseInquiryEmailModal = ({ apiClient, inquiryId, suppliers, purchaseIn
             <label className="form-label mb-0">E-Mail-Inhalt:</label>
             <div className="border rounded-lg bg-gray-50 overflow-hidden">
               <div className="px-3 py-1.5 bg-gray-100 border-b text-xs text-gray-500 font-medium">Positionen (automatisch generiert – {selectedCount} ausgewählt)</div>
-              <div className="p-3 text-sm max-h-[200px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(emailPreview) }} data-testid="email-positions-preview" />
+              <div className="p-3 text-sm max-h-[400px] overflow-y-auto" style={{ lineHeight: '1.5' }} dangerouslySetInnerHTML={{ __html: sanitizeMailPreview(emailPreview) }} data-testid="email-positions-preview" />
             </div>
             {/* Freitext: steht in der Mail als Absatz nach der Positionsliste. */}
             <div>

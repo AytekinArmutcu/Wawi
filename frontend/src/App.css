@@ -317,6 +317,24 @@ body {
   box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
 }
 
+/* Versand-Dialoge (seit 2026-12-09, Wunsch des Nutzers): alle fuenf Dialoge,
+   die eine Mail verschicken - Einkaufsanfrage, Angebot/AB, Bestellung,
+   Rechnung, Abweichung - haben EINE Breite, 72rem (1152 px). Vorher 550 bis
+   896 px, je Dialog anders; Empfaenger, Positionen und Vorschau standen
+   gequetscht. Auf schmalen Fenstern gilt weiter die Breite von `.modal`
+   (90 %, am Handy mit Rand). Zwei Selektoren: der Abweichungs-Dialog ist
+   kein `.modal`. */
+.versand-dialog,
+.modal.versand-dialog {
+  max-width: 72rem;
+}
+
+/* Die Mailvorschau darin: doppelt so hoch wie vorher (288 px), aber nie mehr
+   als 60 % der Fensterhoehe - der Dialog selbst endet bei 90 %. */
+.versand-vorschau {
+  height: min(36rem, 60vh);
+}
+
 .modal-header {
   padding: 1.5rem 1.5rem 0 1.5rem;
   border-bottom: 1px solid var(--gray-200);
