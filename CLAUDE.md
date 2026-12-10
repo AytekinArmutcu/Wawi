@@ -808,6 +808,37 @@ ein Abbruch hinterlässt keinen Beleg und keine Lücke im Nummernkreis. Details:
   Regenerierungs-Effekt einmal los und ersetzte die geladenen Varianten samt
   EK/VK durch frisch generierte.
 
+**Angebot → Bestellung läuft in benannten Schritten** (seit 2026-12-10, ohne
+Verhaltensänderung). `sales.convert_quote_to_purchase_order` war mit 394
+Zeilen die längste Funktion des Systems; der Endpunkt ist jetzt die Abfolge
+der Schritte (55 Zeilen), die Schritte stehen in
+`routes/helpers/bestellung_aus_angebot.py`:
+
+| Schritt | Funktion |
+|---|---|
+| 1 Prüfen (404, 400, 409) | `angebot_zum_bestellen` |
+| 2 Lagerware: gedeckt wird nicht bestellt, die Fehlmenge schon | `freigegebene_positionen`, `lagerware_aufteilen` (`lager_deckung`), `assert_etwas_zu_bestellen` |
+| 3 Positionen aufbereiten: gewählte Einzelwerte, freigegebene Zeile, Auswahl-Metadaten heraus | `positionen_aufbereiten` → `bestellposition` |
+| 4 Durchnummerieren, `quote_position_number` bleibt | `durchnummerieren` |
+| 5 Wunsch-KW aus dem Laufzettel | `wunsch_kw` |
+| 6 Belegnummer ziehen, je Lieferant eine Bestellung | `bestellungen_bauen` (`nach_lieferant_gruppieren`) |
+| 7 Antwort, Zusätze nur wenn es etwas zu melden gibt | `antwort_bauen` |
+
+- **Die Belegnummer zieht weiter der Endpunkt, hinter allem, was ablehnen
+  kann** (§5.3). Die Absagen stehen jetzt in den Schritten 1 und 2 —
+  `test_nummer_nach_pruefung.py` sieht sie dort nicht. Dafür hält
+  `tests/test_bestellung_aus_angebot.py` die Reihenfolge per `ast` fest: kein
+  Schritt nach der Nummer kann mit 400/404/422 ablehnen, auch nicht über
+  einen Umweg.
+- **Nachweis:** altes und neues Backend an derselben Datenbank, 35 Angebote
+  (ein und mehrere Lieferanten, Staffelmenge mit Einzelwerten, Lagerware voll
+  und teilweise gedeckt, Klischee, Wunsch-KW, alle Absagen): Antwort und
+  angelegte Bestellungen gleich.
+- Wer eine Regel dieser Umwandlung ändert, tut es im Schritt; die Sucher
+  (`test_bestellsumme_eine_quelle`, `test_klischee_ek_bestellung`,
+  `test_bestellung_artikel_verknuepfung`, `test_preiszeilen_gespiegelt`)
+  prüfen seitdem dort.
+
 ### 5.1c Sammelangebot (mehrere Angebote zusammenführen)
 
 `POST /sales-quotes/combine` ist das Gegenstück zu `POST /purchase-orders/combine`

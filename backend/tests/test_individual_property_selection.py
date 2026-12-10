@@ -5,7 +5,7 @@ Statt einer ganzen Alternativgruppe laesst sich je Eigenschaft waehlen, woher
 der Wert kommt (`selected_<prop>` plus `selected_<prop>_source`: -1 = Original,
 0.. = Index der Alternative). `convert-to-purchase-order` setzt die gewaehlten
 Werte in die Bestellposition und entfernt Alternativen und Auswahl-Metadaten
-(routes/sales.py, `individual_properties`).
+(routes/helpers/bestellung_aus_angebot.py, `INDIVIDUELLE_EIGENSCHAFTEN`).
 
 Bis 2026-09-28 hing die Datei an einem festen Angebot der Emergent-Sandbox und
 pruefte dazu Felder, die mit dem Legacy-Cleanup entfallen sind

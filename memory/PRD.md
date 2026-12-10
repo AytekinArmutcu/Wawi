@@ -68,6 +68,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Automatische Rechnung beim Warenausgang: Skonto, Template-Werte, Lieferschein-Nr., „Bestellt am“, Bestellmenge – 2026-12-09
 - Automatische Rechnung wie aus dem Lieferschein; Lieferort ohne „None None“; keine Schmückung auf Rechnungen – 2026-12-09
 - Musterlager in Auskunft und Löschen (DSGVO): Muster in der Auskunft, Name geht beim Löschen, Skript für den Altbestand – 2026-12-09
+- Angebot → Bestellung: die längste Funktion in benannte Schritte zerlegt (ohne Verhaltensänderung) – 2026-12-10
 - Router aufgeteilt: Mahnwesen, Provisionen, Eingangsrechnungen und Produktionsplan in eigenen Dateien (reine Verschiebung) – 2026-12-10
 
 ## November 2026

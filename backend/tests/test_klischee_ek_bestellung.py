@@ -85,16 +85,33 @@ def test_feld_im_modell():
     assert "cliche_ek_pruefen" not in SalesQuoteItemCreate.model_fields
 
 
+def _schritt(quelle: str, name: str) -> str:
+    """Rumpf einer Funktion auf oberster Ebene von `quelle`."""
+    start = quelle.index(f"\ndef {name}(")
+    ende = quelle.find("\ndef ", start + 1)
+    return quelle[start:ende if ende > 0 else None]
+
+
 def test_konvertierung_ruft_die_regel():
     """Die Regel steht einmal; `convert-to-purchase-order` ruft sie vor
-    `bestellsumme` (gilt dann auch fuer die Teilbestellungen je Lieferant)."""
+    `bestellsumme` (gilt dann auch fuer die Teilbestellungen je Lieferant).
+
+    Seit 2026-12-10 in Schritten (`helpers/bestellung_aus_angebot.py`): die
+    Regel je Position in Schritt 3 (`positionen_aufbereiten` ->
+    `bestellposition`), die Summe in Schritt 6 (`bestellungen_bauen`), die
+    Meldung in Schritt 7 (`antwort_bauen`) - im Endpunkt in dieser Folge."""
     quelle = (BACKEND / "routes" / "sales.py").read_text(encoding="utf-8")
     start = quelle.index("async def convert_quote_to_purchase_order")
     ende = quelle.index("\n@router", start)
     rumpf = quelle[start:ende]
-    assert "klischee_fuer_bestellung(" in rumpf
-    assert rumpf.index("klischee_fuer_bestellung(") < rumpf.index("bestellsumme(")
-    assert "cliche_ek_offen" in rumpf
+    helfer = (BACKEND / "routes" / "helpers" / "bestellung_aus_angebot.py").read_text(
+        encoding="utf-8")
+    assert "klischee_fuer_bestellung(" in _schritt(helfer, "bestellposition")
+    assert "bestellposition(" in _schritt(helfer, "positionen_aufbereiten")
+    assert "bestellsumme(" in _schritt(helfer, "bestellungen_bauen")
+    assert "cliche_ek_offen" in _schritt(helfer, "antwort_bauen")
+    assert (rumpf.index("positionen_aufbereiten(") < rumpf.index("bestellungen_bauen(")
+            < rumpf.index("antwort_bauen("))
 
 
 # ---------------------------------------------------------------------------
