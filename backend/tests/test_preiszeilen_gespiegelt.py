@@ -292,7 +292,8 @@ FRONTEND = BACKEND.parent / "frontend" / "src"
 
 @pytest.mark.parametrize("datei,aufruf", [
     (BACKEND / "utils" / "pricing.py", "gewaehlte_zeile("),
-    (BACKEND / "routes" / "sales.py", "gewaehlte_zeile("),
+    # Angebot -> Bestellung; seit 2026-12-10 im Schritt der Position
+    (BACKEND / "routes" / "helpers" / "bestellung_aus_angebot.py", "gewaehlte_zeile("),
     # seit Schritt B (Preis je Kombination) ueber `zeile_passt` samt Druck
     (BACKEND / "utils" / "liefertermine.py", "zeile_passt("),
     (BACKEND / "services" / "pdf_service.py", "material_schluessel("),
@@ -312,6 +313,9 @@ def test_keine_eigene_auswahl_mehr():
     Rueckfall im Laufzettel."""
     sales = (BACKEND / "routes" / "sales.py").read_text(encoding="utf-8")
     assert "best_score" not in sales
+    bestellung = (BACKEND / "routes" / "helpers" / "bestellung_aus_angebot.py").read_text(
+        encoding="utf-8")
+    assert "best_score" not in bestellung
     summen = (FRONTEND / "components" / "sales" / "quote" / "quoteTotals.js").read_text(encoding="utf-8")
     assert "v.quantity === selectedQty" not in summen
     laufzettel = (FRONTEND / "components" / "sales" / "quote" / "RunningSheetModal.js").read_text(encoding="utf-8")

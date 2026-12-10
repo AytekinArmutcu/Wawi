@@ -28,9 +28,14 @@ from .helpers.ab_anlage import ab_aus_angebot
 from .helpers.kundenartikel import (ergaenze_kunden_artikelnummern,
                                     merke_kunden_artikelnummern,
                                     nummern_nach_artikelwechsel)
+from .helpers.bestellung_aus_angebot import (angebot_zum_bestellen, antwort_bauen,
+                                           assert_etwas_zu_bestellen,
+                                           bestellungen_bauen, durchnummerieren,
+                                           freigegebene_positionen,
+                                           lagerware_aufteilen,
+                                           positionen_aufbereiten, wunsch_kw)
 from .helpers.artikel_verknuepfung import (artikel_folgt_spezifikation,
-                                           auto_link_articles, ohne_produkt,
-                                           spez_geaendert)
+                                           auto_link_articles)
 from .helpers import (
     hat_bestellung,
     kunden_artikelnummern_pruefen,
@@ -64,12 +69,11 @@ from .helpers import (
     loese_sammelbeleg_auf, ANGEBOT_RUECKFALL,
     user_has_permission,
 )
-from utils.pricing import (bestellposition_betrag, bestellsumme, calculate_item_total, effective_quantity,
-                          frachtbetrag, klischee_fuer_bestellung, positionen_ohne_menge,
+from utils.pricing import (calculate_item_total,
+                          frachtbetrag, positionen_ohne_menge,
                           positionen_ohne_verkaufspreis, recalculate_totals)
 from utils.address import backfill_customer_data, get_delivery_address, PALLET_MAP
-from utils.liefertermine import kopffelder_der_termine
-from utils.preiszeilen import (angebotsbasis, fuer_folgebeleg, gewaehlte_zeile,
+from utils.preiszeilen import (angebotsbasis, fuer_folgebeleg,
                                gewaehlte_zeile_mit_stufe, mengen_schluessel,
                                menge as zeilenmenge, STUFE_GENAU, STUFE_MATERIAL, STUFE_MENGE,
                                volle_identitaet, wie_angeboten, zeilen as preiszeilen_der)
@@ -2671,398 +2675,59 @@ def _herkunft_der_bestellung(quote: dict) -> dict:
 @router.post("/sales-quotes/{quote_id}/convert-to-purchase-order")
 async def convert_quote_to_purchase_order(quote_id: str, current_user: User = Depends(get_current_user)):
     """Convert a sales quote to a purchase order, applying selected individual properties"""
+    # Die Schritte stehen in `helpers/bestellung_aus_angebot.py` (seit
+    # 2026-12-10, ohne Verhaltensaenderung). Alles, was ablehnen kann, steht
+    # vor der Belegnummer (AUDIT.md #122); `tests/test_bestellung_aus_angebot.py`
+    # haelt die Reihenfolge fest.
     from .helpers import generate_purchase_order_number
-    import uuid as uuid_module
-    
+
     db = get_db()
-    quote = await db.sales_quotes.find_one({"id": quote_id}, {"_id": 0})
-    if not quote:
-        raise HTTPException(status_code=404, detail="Sales quote not found")
 
-    # Check: Angebot muss freigegeben oder bereits bestellt sein
-    if quote.get("status") not in ("approved", "ordered"):
-        raise HTTPException(status_code=400, detail="Angebot muss zuerst freigegeben werden, bevor eine Bestellung erstellt werden kann")
+    # 1. Pruefen: vorhanden (404), freigegeben (400), nicht schon bestellt (409).
+    quote = await angebot_zum_bestellen(db, quote_id)
 
-    # Nicht zweimal bestellen (AUDIT.md #12). Der Status `ordered` ist hier
-    # ausdruecklich erlaubt - gedacht als Wiederholung nach einem Abbruch.
-    # Ohne diese Pruefung erzeugte ein zweiter Klick aber einen kompletten
-    # zweiten Bestellsatz mit neuer BEST-Nummer ueber dieselben Positionen,
-    # und der Wareneingang legte dazu doppelte Packing-Items an.
-    schon_bestellt = await db.purchase_orders.find(
-        {"sales_quote_id": quote_id, "status": {"$ne": "cancelled"}},
-        {"_id": 0, "order_number": 1},
-    ).to_list(50)
-    if schon_bestellt:
-        nummern = ", ".join(b.get("order_number") or "?" for b in schon_bestellt)
-        raise HTTPException(
-            status_code=409,
-            detail=f"Zu diesem Angebot gibt es bereits Bestellungen: {nummern}",
-        )
-    
-    # Get items from quote - only approved items
-    source_items = quote.get("items", []) or quote.get("positions", [])
-    source_items = [item for item in source_items if item.get("approved") is not False]
+    # 2. Lagerware: was der freie Bestand deckt, wird nicht bestellt, die
+    #    Fehlmenge schon. Bleibt nichts zu bestellen: 400.
+    zu_bestellen, lager_meldung = await lagerware_aufteilen(db, freigegebene_positionen(quote))
+    assert_etwas_zu_bestellen(zu_bestellen, lager_meldung)
 
-    # Lagerware wird nicht bestellt, **soweit sie im Lager liegt** — sie wird
-    # über die Auftragsbestätigung entnommen. Was der Bestand nicht deckt, muss
-    # aber sehr wohl bestellt werden, sonst fiele die Fehlmenge still unter den
-    # Tisch und der Kunde bekäme weniger, als er gekauft hat.
-    from services.logistics_service import get_free_stock_quantities
-
-    stock_items = [item for item in source_items if item.get("is_stock_item")]
-    source_items = [item for item in source_items if not item.get("is_stock_item")]
-
-    free_stock = await get_free_stock_quantities(
-        db, [(i.get("article_id"), i.get("variant_id") or None) for i in stock_items])
-    # Ein Bestand bedient mehrere Positionen derselben Ware nur einmal.
-    rest_stock = dict(free_stock)
-
-    covered_stock_items, shortfall_items = [], []
-    for item in stock_items:
-        key = (item.get("article_id"), item.get("variant_id") or None)
-        quantity = effective_quantity(item)
-        available = int(rest_stock.get(key, 0))
-        deckung = min(quantity, max(0, available))
-        rest_stock[key] = available - deckung
-        fehlmenge = quantity - deckung
-
-        covered_stock_items.append({
-            "position_number": item.get("position_number"),
-            "article_name": item.get("article_name"),
-            "quantity": quantity,
-            "from_stock": deckung,
-            "shortfall": fehlmenge,
-        })
-        if fehlmenge <= 0:
-            continue
-
-        # Die Fehlmenge geht als eigene Bestellposition raus — mit **derselben
-        # Positionsnummer** wie im Angebot. `resolve_confirmation_items` löst die
-        # Auftragsbestätigung darüber wieder auf die volle Angebotsposition auf,
-        # der Kunde sieht also seine gekaufte Menge und nicht diesen Rest.
-        shortfall = dict(item)
-        shortfall["quantity"] = fehlmenge
-        shortfall["is_stock_shortfall"] = True
-        if not shortfall.get("supplier_id") and item.get("stock_article_id"):
-            master = await db.stock_articles.find_one(
-                {"id": item["stock_article_id"]}, {"_id": 0, "supplier_id": 1, "supplier_name": 1})
-            if master:
-                shortfall["supplier_id"] = master.get("supplier_id")
-                shortfall["supplier_name"] = master.get("supplier_name")
-        shortfall_items.append(shortfall)
-
-    source_items = source_items + shortfall_items
-
-    if not source_items:
-        if stock_items:
-            # Status bleibt bewusst unverändert – `ordered` behauptete, es gäbe
-            # eine Bestellung.
-            raise HTTPException(status_code=400, detail=(
-                "Dieses Angebot besteht nur aus Lagerware und der Bestand deckt sie "
-                "vollständig – hier ist nichts zu bestellen. Die Ware wird über die "
-                "Auftragsbestätigung ausgelagert (Schaltfläche „Lagerware auslagern“)."
-            ))
-        raise HTTPException(status_code=400, detail="Keine freigegebenen Positionen vorhanden")
-
-    skipped_stock_items = covered_stock_items
-
-    # Process items and apply selected individual properties
-    processed_items = []
-    # Positionen, deren Spezifikation die Uebernahmen unten geaendert haben
-    # (seit 2026-11-12, CLAUDE.md 5.1b) - sie bekommen den passenden Artikel.
-    umverknuepfen = []
-    for item in source_items:
-        processed_item = dict(item)
-        processed_item["id"] = str(uuid_module.uuid4())
-        
-        # List of all properties that can be individually selected
-        individual_properties = [
-            'material', 'material_thickness', 'material_look',
-            'print_sides', 'color_count', 'print_motif',
-        ]
-        
-        # Apply individually selected properties (new system)
-        for prop in individual_properties:
-            selected_key = f"selected_{prop}"
-            if selected_key in item and item[selected_key] is not None:
-                processed_item[prop] = item[selected_key]
-        
-        # Fallback: Apply selected alternatives (old system) if no individual selections
-        # Material alternatives
-        if not any(f"selected_{p}" in item for p in ['material', 'material_thickness', 'material_look']):
-            selected_mat_alt = item.get("selected_material_alt")
-            if selected_mat_alt is not None and selected_mat_alt >= 0:
-                mat_alts = item.get("material_alternatives", [])
-                if selected_mat_alt < len(mat_alts):
-                    alt = mat_alts[selected_mat_alt]
-                    processed_item["material"] = alt.get("material", processed_item.get("material"))
-                    processed_item["material_thickness"] = alt.get("material_thickness", processed_item.get("material_thickness"))
-                    if alt.get("material_look") is not None:
-                        processed_item["material_look"] = alt.get("material_look", processed_item.get("material_look"))
-
-        # Print alternatives
-        if not any(f"selected_{p}" in item for p in ['print_sides', 'color_count', 'print_motif']):
-            selected_print_alt = item.get("selected_print_alt")
-            if selected_print_alt is not None and selected_print_alt >= 0:
-                print_alts = item.get("print_alternatives", [])
-                if selected_print_alt < len(print_alts):
-                    alt = print_alts[selected_print_alt]
-                    if alt.get("print_sides") is not None:
-                        processed_item["print_sides"] = alt.get("print_sides", processed_item.get("print_sides"))
-                    if alt.get("color_count") is not None:
-                        processed_item["color_count"] = alt.get("color_count", processed_item.get("color_count"))
-                    if alt.get("print_motif") is not None:
-                        processed_item["print_motif"] = alt.get("print_motif", processed_item.get("print_motif"))
-
-        # Die Uebernahmen aus `selected_*` und den Alternativen koennen die
-        # Spezifikation aendern (die Oberflaeche schreibt diese Felder seit der
-        # Freigabe per PUT nicht mehr, per API geht es noch). Dann gehoert
-        # die Bestellposition zu einem anderen Artikel als die Angebots-
-        # position - sonst bleibt die `variant_id` des Angebots. Lagerware nie.
-        if (not item.get("is_stock_item") and not ohne_produkt(processed_item)
-                and spez_geaendert(item, processed_item)):
-            umverknuepfen.append(processed_item)
-
-        # Remove alternatives and selection metadata from the order item
-        keys_to_remove = [
-            'material_alternatives', 'processing_alternatives', 'print_alternatives', 'packaging_alternatives',
-            'selected_material_alt', 'selected_processing_alt', 'selected_print_alt', 'selected_packaging_alt',
-            'approved',
-            # Die angebotene Hauptauswahl gehoert nur ans Angebot; die
-            # Bestellung traegt die gewaehlte (`utils.preiszeilen.NUR_IM_ANGEBOT`).
-            'offered_spec',
-        ]
-        keys_to_remove.extend([f"selected_{p}" for p in individual_properties])
-        keys_to_remove.extend([f"selected_{p}_source" for p in individual_properties])
-        
-        for key in keys_to_remove:
-            processed_item.pop(key, None)
-        
-        # Safety: remove any remaining selected_ or _alternatives keys
-        extra_keys = [k for k in list(processed_item.keys()) if k.startswith('selected_') or k.endswith('_alternatives')]
-        for k in extra_keys:
-            del processed_item[k]
-        processed_item.pop('approved', None)
-        
-        # ── Freigegebene Menge → Position ─────────────────────────
-        # Die Freigabe wählt eine Staffelmenge; sie steht in
-        # `selected_quantity`, `quantity` bleibt die angebotene Basismenge.
-        # Ohne diese Übernahme bestellte und produzierte man die **falsche**
-        # Menge — und zwar immer dann, wenn die Position keine Varianten hat
-        # (der Zweig unten greift nur mit Varianten).
-        processed_item["quantity"] = effective_quantity(item)
-
-        # ── Varianten-Auflösung: freigegebene Variante → Position ──
-        variants = processed_item.get("variants", [])
-        selected_qty = item.get("selected_quantity")
-        if variants and selected_qty:
-            # Die Zeile waehlt dieselbe Regel wie Summe, AB und Rechnung
-            # (`utils.preiszeilen.gewaehlte_zeile`, seit 2026-11-27): die
-            # Position mit den wirksamen Werten nach den `selected_*`-
-            # Uebernahmen oben (dort sind die `selected_*`-Felder schon
-            # entfernt, deshalb die Menge ausdruecklich). Bis dahin zaehlte hier
-            # nur der Materialname - bei gleichem Material mit anderer Staerke
-            # ging die Bestellung an Lieferant und EK der Hauptzeile.
-            # Eine unlesbare Menge ist keine Freigabe (dann gaelte die Basiszeile).
-            best_variant = (gewaehlte_zeile({**processed_item, "selected_quantity": selected_qty})
-                            if zeilenmenge(selected_qty) is not None else None)
-
-            if best_variant:
-                # Varianten-Daten in die Position übernehmen
-                processed_item["quantity"] = selected_qty
-                if best_variant.get("supplier_id"):
-                    processed_item["supplier_id"] = best_variant["supplier_id"]
-                    processed_item["supplier_name"] = best_variant.get("supplier_name")
-                if best_variant.get("delivery_time_min") is not None:
-                    processed_item["delivery_time_min"] = best_variant["delivery_time_min"]
-                if best_variant.get("delivery_time_max") is not None:
-                    processed_item["delivery_time_max"] = best_variant["delivery_time_max"]
-                if best_variant.get("supplier_delivery_time_min") is not None:
-                    processed_item["supplier_delivery_time_min"] = best_variant["supplier_delivery_time_min"]
-                if best_variant.get("supplier_delivery_time_max") is not None:
-                    processed_item["supplier_delivery_time_max"] = best_variant["supplier_delivery_time_max"]
-                if best_variant.get("selected_vk_per_1000") is not None:
-                    processed_item["price_per_1000"] = best_variant["selected_vk_per_1000"]
-                if best_variant.get("purchase_price_per_1000") is not None:
-                    processed_item["purchase_price_per_1000"] = best_variant["purchase_price_per_1000"]
-                if best_variant.get("price_calculation"):
-                    processed_item["price_calculation"] = best_variant["price_calculation"]
-
-        # Der Positionsbetrag ist immer EK x Menge, ohne EK 0 - nie der VK
-        # (`bestellposition_betrag`). Bis 2026-11-25 fiel er ohne EK auf
-        # `price_per_1000` (den VK) bzw. den mitgebrachten `total_price` des
-        # Angebots zurueck, und das Bestell-PDF zeigte dem Lieferanten den
-        # Kundenbetrag als „Betrag“.
-        processed_item["total_price"] = bestellposition_betrag(
-            processed_item.get("quantity"), processed_item.get("purchase_price_per_1000"))
-        
-        # Varianten und Staffelmengen nicht in die Bestellung übernehmen
-        processed_item.pop("variants", None)
-        processed_item.pop("staffed_prices", None)
-
-        # Klischee: die Bestellung rechnet mit dem **Einkauf**, nicht mit dem
-        # Kundenbetrag des Angebots (seit 2026-11-11, CLAUDE.md 5.4). Ist er
-        # unbekannt, bleibt der Betrag leer und die Position traegt den
-        # Hinweis "Klischee EK pruefen".
-        klischee, pruefen = klischee_fuer_bestellung(item)
-        processed_item["cliche_costs"] = klischee
-        if pruefen:
-            processed_item["cliche_ek_pruefen"] = True
-        else:
-            processed_item.pop("cliche_ek_pruefen", None)
-
-        processed_items.append(processed_item)
-
+    # 3. Positionen aufbereiten: die gewaehlten Einzelwerte und die
+    #    freigegebene Variante in die Position, Auswahl-Metadaten heraus.
+    positionen, umverknuepfen = positionen_aufbereiten(zu_bestellen)
     # Erst nach allen Pruefungen: der Schritt legt Artikel im Produktstamm an.
     if umverknuepfen:
         await auto_link_articles(db, {"items": umverknuepfen})
 
-    # In der Reihenfolge des Angebots sortieren (Fehlmengen-Positionen wurden
-    # hinten angehängt) und dann fortlaufend durchnummerieren. Wird Lagerware
-    # aus dem Bestand gedeckt, fehlt ihre Position in der Bestellung — vorher
-    # begann der Beleg dann sichtbar bei „Position 2". Die Nummer des Angebots
-    # bleibt als `quote_position_number` erhalten: darüber findet die
-    # Auftragsbestätigung ihre Angebotsposition zurück.
-    processed_items.sort(key=lambda i: i.get("position_number") or 0)
-    for neue_nummer, processed_item in enumerate(processed_items, start=1):
-        processed_item["quote_position_number"] = processed_item.get("position_number")
-        processed_item["position_number"] = neue_nummer
-    
-    # Nettobetrag der Bestellung, wie bei jedem Erzeuger (CLAUDE.md 5.5g).
-    cliche_multipliers = await load_cliche_multipliers(db)
-    total_amount = bestellsumme(processed_items, cliche_multipliers)
-    
-    # Wunsch-KW aus dem Laufzettel - sie gilt nur noch, wenn keine Position
-    # der Bestellung eine Lieferzeit traegt (CLAUDE.md 5.5f).
-    running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
-    delivery_week = None
-    delivery_year = None
-    if running_sheet and running_sheet.get("calendar_week_request"):
-        delivery_week = running_sheet["calendar_week_request"]
-        delivery_year = datetime.now(timezone.utc).year
+    # 4. In der Reihenfolge des Angebots fortlaufend nummerieren.
+    durchnummerieren(positionen)
 
-    # Versanddatum, Liefertermin und KW je Bestellung aus der laengsten
-    # Lieferzeit ihrer Positionen, sonst leer mit der Wunsch-KW
-    # (`utils/liefertermine.kopffelder_der_termine`).
+    # 5. Klischee-Faktoren, Wunsch-KW aus dem Laufzettel, Stichtag der Termine.
+    cliche_multipliers = await load_cliche_multipliers(db)
+    running_sheet = await db.running_sheets.find_one({"quote_id": quote_id}, {"_id": 0})
+    wunsch = wunsch_kw(running_sheet)
     jetzt = datetime.now(timezone.utc)
 
-    def _termine(positionen: list) -> dict:
-        return kopffelder_der_termine(positionen, jetzt, (delivery_week, delivery_year))
-
-    # Group items by supplier_id
-    # Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher
+    # 6. Die Nummer erst **nach** allen Pruefungen ziehen (AUDIT.md #122). Vorher
     # stand sie ganz oben: jeder abgelehnte Versuch - nicht freigegeben,
     # schon bestellt, nichts zu bestellen - verbrauchte eine BEST-Nummer, und
     # die Luecke im Nummernkreis liess sich anders als nach einer Loeschung
     # nicht erklaeren (CLAUDE.md 5.3).
     order_number = await generate_purchase_order_number()
+    bestellungen = bestellungen_bauen(
+        quote=quote, quote_id=quote_id, positionen=positionen, order_number=order_number,
+        multiplikatoren=cliche_multipliers, wunsch=wunsch, jetzt=jetzt,
+        angelegt_von=current_user.id, herkunft=_herkunft_der_bestellung(quote))
+    for bestellung in bestellungen:
+        await db.purchase_orders.insert_one(bestellung)
 
-    from collections import defaultdict
-    supplier_groups = defaultdict(list)
-    for item in processed_items:
-        sid = item.get("supplier_id") or "_no_supplier"
-        supplier_groups[sid].append(item)
-    
-    created_orders = []
-    
-    if len(supplier_groups) <= 1:
-        # Single supplier or no supplier info → one order
-        order = {
-            "id": str(uuid_module.uuid4()),
-            "order_number": order_number,
-            "project_number": quote.get("project_number"),
-            "parent_order_number": None,
-            "sales_quote_id": quote_id,
-            "quote_id": quote_id,
-            "quote_number": quote.get("quote_number", ""),
-            "customer_id": quote.get("customer_id"),
-            "customer_name": quote.get("customer_name"),
-            "supplier_id": processed_items[0].get("supplier_id") if processed_items else None,
-            "supplier_name": processed_items[0].get("supplier_name") if processed_items else None,
-            "items": processed_items,
-            "total_amount": total_amount,
-            "notes": quote.get("notes"),
-            "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
-            "status": "draft",
-            **_termine(processed_items),
-            "created_at": datetime.now(timezone.utc),
-            "created_by": current_user.id,
-            **_herkunft_der_bestellung(quote),
-        }
-        await db.purchase_orders.insert_one(order)
-        created_orders.append({"order_id": order["id"], "order_number": order_number,
-                               "_items": processed_items})
-    else:
-        # Multiple suppliers → split into multiple orders
-        sub_index = 0
-        for sid, items_for_supplier in supplier_groups.items():
-            sub_index += 1
-            sub_order_number = f"{order_number}-{sub_index}"
-            sub_total = bestellsumme(items_for_supplier, cliche_multipliers)
-            supplier_name = items_for_supplier[0].get("supplier_name") if items_for_supplier else None
-            supplier_id = sid if sid != "_no_supplier" else None
-            
-            order = {
-                "id": str(uuid_module.uuid4()),
-                "order_number": sub_order_number,
-                "project_number": quote.get("project_number"),
-                "parent_order_number": order_number,
-                "sales_quote_id": quote_id,
-                "quote_id": quote_id,
-                "quote_number": quote.get("quote_number", ""),
-                "customer_id": quote.get("customer_id"),
-                "customer_name": quote.get("customer_name"),
-                "supplier_id": supplier_id,
-                "supplier_name": supplier_name,
-                "items": items_for_supplier,
-                "total_amount": sub_total,
-                "notes": quote.get("notes"),
-                "internal_notes": interne_notiz(quote.get("internal_notes"), "Aus Angebot"),
-                "status": "draft",
-                **_termine(items_for_supplier),
-                "created_at": datetime.now(timezone.utc),
-                "created_by": current_user.id,
-                **_herkunft_der_bestellung(quote),
-            }
-            await db.purchase_orders.insert_one(order)
-            created_orders.append({"order_id": order["id"], "order_number": sub_order_number, "supplier_name": supplier_name or "Ohne Lieferant", "_items": items_for_supplier})
-    
     # Das Angebot bleibt hier "Freigegeben": angelegt ist erst ein
     # Bestellentwurf. "Bestellt" wird es, wenn eine der Bestellungen wirklich
     # bestellt ist (`purchase.py`, Statuswechsel auf `ordered`). Vorher stand
     # das Angebot auf "Bestellt", waehrend beim Lieferanten noch nichts lag.
 
-    # Positionen, deren Klischee-Einkauf nicht bekannt ist - die Detailseite
-    # des Angebots meldet sie (wie `skipped_stock_items`).
-    cliche_ek_offen = [
-        {"order_number": eintrag["order_number"],
-         "position_number": pos.get("position_number"),
-         "article_name": pos.get("article_name")}
-        for eintrag in created_orders
-        for pos in eintrag.pop("_items")
-        if pos.get("cliche_ek_pruefen")
-    ]
-
-    if len(created_orders) == 1:
-        result = {"message": "Quote converted to purchase order", "order_id": created_orders[0]["order_id"], "order_number": created_orders[0]["order_number"]}
-    else:
-        result = {"message": f"{len(created_orders)} Bestellungen erstellt", "orders": created_orders, "order_number": order_number}
-
-    # Nur bei gemischten Angeboten anhängen: bei einem Angebot ohne Lagerware
-    # darf sich die Antwortform nicht ändern.
-    if skipped_stock_items:
-        result["skipped_stock_items"] = skipped_stock_items
-        aus_lager = sum(i["from_stock"] for i in skipped_stock_items)
-        fehlt = sum(i["shortfall"] for i in skipped_stock_items)
-        hinweis = (f" · Lagerware: {aus_lager} Stk. aus dem Bestand "
-                   "(über die Auftragsbestätigung auslagern)")
-        if fehlt:
-            hinweis += f", {fehlt} Stk. fehlten und wurden mitbestellt"
-        result["message"] += hinweis
-    # Ebenso nur, wenn es etwas zu melden gibt.
-    if cliche_ek_offen:
-        result["cliche_ek_offen"] = cliche_ek_offen
-    return result
+    # 7. Antwort; Lagerware und offener Klischee-Einkauf nur, wenn es etwas
+    #    zu melden gibt.
+    return antwort_bauen(bestellungen, order_number, lager_meldung)
 
 
 
