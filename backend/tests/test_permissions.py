@@ -249,7 +249,8 @@ def test_fachrouter_tragen_den_waechter():
     stichproben = ["/api/customers", "/api/sales-quotes", "/api/purchase-orders",
                    "/api/invoices", "/api/packing-items", "/api/settings/business-rules",
                    "/api/dunning-processes", "/api/dunning-runs", "/api/commissions",
-                   "/api/commission-partners", "/api/incoming-invoices"]
+                   "/api/commission-partners", "/api/incoming-invoices",
+                   "/api/production-plan"]
     from _routen import abhaengigkeiten, api_routen
 
     gefunden = {}
@@ -312,6 +313,22 @@ def test_mahnwesen_eingang_und_provisionen_haengen_am_richtigen_modul():
         if pfad.startswith(("/api/invoices", "/api/credit-notes")) or pfad.endswith("/credit-balance"):
             assert _waechter_modul(route) == "accounting", pfad
     assert gezaehlt == {a: n for a, (_, n) in BUCHHALTUNG_UND_PROVISIONEN.items()}, gezaehlt
+
+
+def test_produktionsplan_haengt_am_einkauf():
+    """Der Produktionsplan hat seit 2026-12-10 einen eigenen Router
+    (`routes/production_plan.py`); alle zehn Routen haengen weiter am Modul
+    `purchase`, wie vorher im Einkaufs-Router."""
+    from server import app as echte_app
+    from _routen import api_routen
+
+    gezaehlt = 0
+    for route in api_routen(echte_app):
+        pfad = getattr(route, "path", "") or ""
+        if pfad == "/api/production-plan" or pfad.startswith("/api/production-plan/"):
+            assert _waechter_modul(route) == "purchase", f"{pfad}: {_waechter_modul(route)}"
+            gezaehlt += len(route.methods)
+    assert gezaehlt == 10, gezaehlt
 
 
 _BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")

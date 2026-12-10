@@ -13,9 +13,13 @@ Bis 2026-09-25 standen sechs Routen unter `/production-plan` zusaetzlich in
   im Produktionsplan am Waechter `settings`. Ein Einkaeufer ohne Leserecht auf
   die Einstellungen sah den Plan, bekam in der Suche aber 403.
 
-Jetzt liegt die Suche in `purchase.py`, der Rest ist weg. Dazu ein Sucher ueber
-die **ganze** App: keine zwei Routen mit derselben Methode und demselben Muster
-(Platzhalternamen zaehlen nicht - `{po_id}` und `{entry_id}` sind dasselbe).
+Jetzt liegt die Suche beim Rest des Plans, der Rest ist weg. Dazu ein Sucher
+ueber die **ganze** App: keine zwei Routen mit derselben Methode und demselben
+Muster (Platzhalternamen zaehlen nicht - `{po_id}` und `{entry_id}` sind
+dasselbe).
+
+Seit 2026-12-10 stehen alle Routen des Plans in `routes/production_plan.py`
+statt in `purchase.py`, am selben Waechter `purchase`.
 """
 import os
 import re
@@ -73,10 +77,26 @@ def test_die_einstellungen_haben_keinen_produktionsplan_mehr():
 def test_die_suche_haengt_am_einkauf():
     from server import app
     from _routen import api_routen
+    from test_permissions import _waechter_modul
 
     suche = [r for r in api_routen(app) if r.path == "/api/production-plan/search"]
     assert len(suche) == 1
-    assert suche[0].endpoint.__module__ == "routes.purchase"
+    assert suche[0].endpoint.__module__ == "routes.production_plan"
+    assert _waechter_modul(suche[0]) == "purchase"
+
+
+def test_der_plan_steht_nur_in_seinem_router():
+    """Jede Route unter `/production-plan` kommt aus `routes.production_plan`,
+    und dort steht keine andere."""
+    from server import app
+    from _routen import api_routen
+
+    for route in api_routen(app):
+        im_plan = route.path == "/api/production-plan" or route.path.startswith("/api/production-plan/")
+        aus_dem_router = route.endpoint.__module__ == "routes.production_plan"
+        assert im_plan == aus_dem_router, (route.path, route.endpoint.__module__)
+    quelle = (BACKEND / "routes" / "purchase.py").read_text(encoding="utf-8")
+    assert "/production-plan" not in quelle
 
 
 # ---------------------------------------------------------------------------

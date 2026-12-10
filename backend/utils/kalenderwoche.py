@@ -1,7 +1,7 @@
 """Liefer-KW einer Bestellung.
 
 Eine Stelle für die Frage „in welcher Kalenderwoche kommt diese Bestellung?“.
-Der Produktionsplan (`routes/purchase.py`, beide Ansichten) und der Zulauf im
+Der Produktionsplan (`routes/production_plan.py`, beide Ansichten) und der Zulauf im
 Lagerbestand (`services/logistics_service.zulauf_je_artikel`) fragen beide hier
 — zwei Antworten auf dieselbe Frage zeigten dieselbe Bestellung in zwei
 verschiedenen Wochen.

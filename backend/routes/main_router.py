@@ -22,6 +22,7 @@ from .incoming_invoices import router as incoming_invoices_router
 from .datev import router as datev_router
 from .sales import router as sales_router
 from .purchase import router as purchase_router
+from .production_plan import router as production_plan_router
 from .logistics import router as logistics_router
 from .settings import router as settings_router
 from .settings import lese_router as settings_lese_router
@@ -96,6 +97,9 @@ api_router.include_router(datev_router, dependencies=_guard("accounting"), tags=
 
 api_router.include_router(sales_router, dependencies=_guard("sales"), tags=["Sales"])
 api_router.include_router(purchase_router, dependencies=_guard("purchase"), tags=["Purchase"])
+# Der Produktionsplan stand bis 2026-12-10 in `purchase.py`. Eigener Router,
+# derselbe Waechter und derselbe Tag wie der Einkauf.
+api_router.include_router(production_plan_router, dependencies=_guard("purchase"), tags=["Purchase"])
 api_router.include_router(logistics_router, dependencies=_guard("logistics"), tags=["Logistics"])
 
 # Nachschlagedaten lesen darf jeder Angemeldete (seit 2026-10-12): die
