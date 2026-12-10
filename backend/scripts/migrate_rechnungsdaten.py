@@ -52,7 +52,7 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 #: Die Datumsfelder der Rechnung, die als Text vorkommen koennen.
 FELDER = ("invoice_date", "due_date", "updated_at", "ordered_date")
 
-#: Wie `routes/invoices._ueberfaellig_filter`: nur diese Status werden gemahnt.
+#: Wie `routes/dunning._ueberfaellig_filter`: nur diese Status werden gemahnt.
 MAHNBARE_STATUS = ("sent", "overdue")
 
 
@@ -72,7 +72,7 @@ def als_datum(wert):
 def im_mahnwesen(doc: dict, jetzt: datetime) -> bool:
     """Steht die Rechnung (im Stand nach der Umstellung) im Mahnwesen?
 
-    Dieselbe Regel wie `routes/invoices._ueberfaellig_filter`: Status
+    Dieselbe Regel wie `routes/dunning._ueberfaellig_filter`: Status
     ``sent``/``overdue``, kein Storno-Beleg, faellig vor jetzt. Hier in Python,
     weil der Probelauf nichts schreibt, also auch nichts abfragen kann; der
     Test haelt beide gegeneinander.

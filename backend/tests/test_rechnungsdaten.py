@@ -195,7 +195,7 @@ def _wegwerf(ablauf):
 @braucht_mongo
 def test_migration_stellt_um_und_ist_idempotent():
     from scripts.migrate_rechnungsdaten import im_mahnwesen, umstellen
-    from routes.invoices import _ueberfaellig_filter
+    from routes.dunning import _ueberfaellig_filter
 
     echt = datetime(2026, 1, 5, 8, 0)
 

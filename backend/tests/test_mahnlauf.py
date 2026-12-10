@@ -273,7 +273,7 @@ def test_firmendaten_ueber_den_pdfservice_escaped():
 
 
 def test_naechste_stufe_endet_bei_rechtlichen_schritten():
-    from routes.invoices import _naechste_stufe
+    from routes.dunning import _naechste_stufe
     assert _naechste_stufe([]) == "zahlungserinnerung"
     assert _naechste_stufe([{"dunning_level": "zahlungserinnerung"}]) == "first_reminder"
     alle = [{"dunning_level": s} for s in
@@ -559,8 +559,8 @@ def test_lauf_kennt_keine_eigene_nummer():
     Mahnungen und werden erst nach allen Pruefungen gezogen (CLAUDE.md 5.3)."""
     import inspect
 
-    from routes import invoices
-    quelle = inspect.getsource(invoices.create_dunning_run)
+    from routes import dunning
+    quelle = inspect.getsource(dunning.create_dunning_run)
     assert quelle.count("generate_dunning_number()") == 1
     assert quelle.index("generate_dunning_number()") > quelle.rindex("status_code=400")
     assert "dunning_fee=0.0" in quelle and "interest_amount=0.0" in quelle

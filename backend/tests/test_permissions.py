@@ -7,7 +7,9 @@ die Adresse eines Endpunkts kannte, kam an allem vorbei.
 
 Reiner Unit-Test, keine Datenbank. Der Wachdienst wird an einer Mini-App
 durchgespielt; zusaetzlich wird die echte App daraufhin abgeklopft, dass keine
-Route ohne Schutz durchrutscht.
+Route ohne Schutz durchrutscht. Einzige Ausnahme ist die Trennung von
+Buchhaltung und Provisionen am Ende: sie laeuft auch gegen die laufende API
+(uebersprungen ohne `REACT_APP_BACKEND_URL`).
 """
 import os
 import sys
@@ -245,7 +247,9 @@ def test_fachrouter_tragen_den_waechter():
     from server import app as echte_app
 
     stichproben = ["/api/customers", "/api/sales-quotes", "/api/purchase-orders",
-                   "/api/invoices", "/api/packing-items", "/api/settings/business-rules"]
+                   "/api/invoices", "/api/packing-items", "/api/settings/business-rules",
+                   "/api/dunning-processes", "/api/dunning-runs", "/api/commissions",
+                   "/api/commission-partners", "/api/incoming-invoices"]
     from _routen import abhaengigkeiten, api_routen
 
     gefunden = {}
@@ -257,3 +261,112 @@ def test_fachrouter_tragen_den_waechter():
     for pfad in stichproben:
         assert pfad in gefunden, pfad + " nicht gefunden"
         assert "_dep" in gefunden[pfad], pfad + " traegt keinen Modul-Waechter"
+
+
+# ---------------------------------------------------------------------------
+# Buchhaltung und Provisionen: zwei Module, vier Router
+# ---------------------------------------------------------------------------
+#
+# Bis 2026-12-10 stand alles in `invoices.py`, und `commission_resolver`
+# schickte `/commission…` auf das Modul `commissions`. Seitdem haben
+# Mahnwesen, Provisionen und Eingangsrechnungen eigene Router mit eigenem
+# Waechter. Jede Route muss dabei an demselben Modul haengen wie vorher.
+
+#: Pfadanfang -> Modul des Waechters, Zahl der Routen (Methode + Pfad).
+BUCHHALTUNG_UND_PROVISIONEN = {
+    "/api/dunning-processes": ("accounting", 7),
+    "/api/dunning-runs": ("accounting", 4),
+    "/api/incoming-invoices": ("accounting", 8),
+    "/api/commission-partners": ("commissions", 5),
+    "/api/commissions": ("commissions", 4),
+}
+
+
+def _waechter_modul(route):
+    """Das Modul, das der Router-Waechter fuer diese Route prueft.
+
+    `module_guard` haelt Modul und Resolver in seiner Closure; der Resolver
+    bekommt wie im Betrieb den Pfad.
+    """
+    import inspect
+
+    for abh in route.dependant.dependencies:
+        if abh.call.__name__ == "_dep" and abh.call.__qualname__.startswith("module_guard"):
+            frei = inspect.getclosurevars(abh.call).nonlocals
+            resolver = frei.get("resolver")
+            return (resolver(route.path) if resolver else None) or frei["module"]
+    return None
+
+
+def test_mahnwesen_eingang_und_provisionen_haengen_am_richtigen_modul():
+    from server import app as echte_app
+    from _routen import api_routen
+
+    gezaehlt = {anfang: 0 for anfang in BUCHHALTUNG_UND_PROVISIONEN}
+    for route in api_routen(echte_app):
+        pfad = getattr(route, "path", "") or ""
+        for anfang, (modul, _) in BUCHHALTUNG_UND_PROVISIONEN.items():
+            if pfad == anfang or pfad.startswith(anfang + "/"):
+                assert _waechter_modul(route) == modul, f"{pfad}: {_waechter_modul(route)}"
+                gezaehlt[anfang] += len(route.methods)
+        if pfad.startswith(("/api/invoices", "/api/credit-notes")) or pfad.endswith("/credit-balance"):
+            assert _waechter_modul(route) == "accounting", pfad
+    assert gezaehlt == {a: n for a, (_, n) in BUCHHALTUNG_UND_PROVISIONEN.items()}, gezaehlt
+
+
+_BASE_URL = os.environ.get("REACT_APP_BACKEND_URL", "").rstrip("/")
+_braucht_api = pytest.mark.skipif(not _BASE_URL, reason="REACT_APP_BACKEND_URL fehlt")
+
+
+@pytest.fixture(scope="module")
+def zwei_mitarbeiter():
+    """Einer nur mit Provisionen, einer nur mit Buchhaltung - je lesend."""
+    import uuid
+
+    import requests
+
+    admin = requests.Session()
+    r = admin.post(f"{_BASE_URL}/api/auth/login", json={
+        "email": os.environ.get("TEST_ADMIN_EMAIL", "admin@test.de"),
+        "password": os.environ.get("TEST_ADMIN_PASSWORD", "admin123"),
+    }, timeout=30)
+    assert r.status_code == 200, r.text
+    admin.headers.update({"Authorization": f"Bearer {r.json()['access_token']}"})
+    passwort = "Rechte-" + uuid.uuid4().hex[:12]
+    angelegt, sitzungen = [], {}
+    for name, rechte in (("provisionen", {"can_view_commissions": True, "can_view_accounting": False}),
+                         ("buchhaltung", {"can_view_accounting": True, "can_view_commissions": False})):
+        email = f"rechte-{name}-{uuid.uuid4().hex[:8]}@example.com"
+        r = admin.post(f"{_BASE_URL}/api/auth/register", json={
+            "email": email, "password": passwort, "role": "employee",
+            "first_name": "Rechte", "last_name": name, "permissions": rechte,
+        }, timeout=30)
+        assert r.status_code in (200, 201), r.text
+        angelegt.append(r.json()["id"])
+        s = requests.Session()
+        r = s.post(f"{_BASE_URL}/api/auth/login", json={"email": email, "password": passwort}, timeout=30)
+        assert r.status_code == 200, r.text
+        s.headers.update({"Authorization": f"Bearer {r.json()['access_token']}"})
+        sitzungen[name] = s
+    yield sitzungen
+    for nutzer_id in angelegt:
+        admin.delete(f"{_BASE_URL}/api/users/{nutzer_id}", timeout=30)
+
+
+#: Pfad -> darf lesen mit (Provisionen, Buchhaltung).
+_LESEN = {
+    "/api/commissions": (True, False),
+    "/api/commission-partners": (True, False),
+    "/api/dunning-processes": (False, True),
+    "/api/dunning-runs": (False, True),
+    "/api/incoming-invoices": (False, True),
+    "/api/invoices": (False, True),
+}
+
+
+@_braucht_api
+@pytest.mark.parametrize("pfad", sorted(_LESEN))
+def test_provisionen_und_buchhaltung_sind_getrennt(zwei_mitarbeiter, pfad):
+    for name, darf in zip(("provisionen", "buchhaltung"), _LESEN[pfad]):
+        r = zwei_mitarbeiter[name].get(f"{_BASE_URL}{pfad}", timeout=30)
+        assert r.status_code == (200 if darf else 403), f"{name} {pfad}: {r.status_code} {r.text[:200]}"

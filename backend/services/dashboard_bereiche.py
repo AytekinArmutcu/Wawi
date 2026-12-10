@@ -416,7 +416,7 @@ BESTELLT_OFFEN = ("ordered", "delivered")
 #: Bestellt im Sinne des Bestellvolumens (``vorgang.BESTELLT``).
 BESTELLT = ("ordered", "delivered", "completed")
 #: Offene Posten: gestellt, nicht bezahlt und nicht aufgehoben (wie das
-#: Mahnwesen, ``invoices._ueberfaellig_filter``, ohne die Fälligkeit).
+#: Mahnwesen, ``dunning._ueberfaellig_filter``, ohne die Fälligkeit).
 OFFEN_STATUS = ("sent", "overdue")
 #: Nachfassen, wenn ein versendetes Angebot so lange ohne Antwort ist.
 NACHFASSEN_TAGE = 14
@@ -1212,10 +1212,10 @@ async def rechnungsentwuerfe(k: Kontext) -> dict:
 
 
 async def ueberfaellige_rechnungen(k: Kontext) -> dict:
-    """Dieselbe Regel wie das Mahnwesen: ``invoices._ueberfaellig_filter``
+    """Dieselbe Regel wie das Mahnwesen: ``dunning._ueberfaellig_filter``
     (``sent``/``overdue``, fällig vor jetzt, kein Storno-Beleg), dazu wie die
     Arbeitsliste nur mit offenem Betrag. Betrag: offen, also brutto."""
-    from routes.invoices import _ueberfaellig_filter
+    from routes.dunning import _ueberfaellig_filter
 
     rechnungen = await k._alle("invoices", _ueberfaellig_filter(k.zeit.jetzt),
                                {"_id": 0, "id": 1, "customer_id": 1, "items": 1,
