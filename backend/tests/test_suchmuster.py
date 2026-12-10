@@ -165,7 +165,8 @@ def test_kein_ungeschuetztes_regex_mehr():
 
 def test_die_drei_suchendpunkte_benutzen_den_helfer():
     treffer = 0
-    for name in ("routes/purchase.py", "routes/sales.py", "routes/settings.py"):
+    for name in ("routes/purchase.py", "routes/production_plan.py", "routes/sales.py",
+                 "routes/settings.py"):
         treffer += (BACKEND / name).read_text(encoding="utf-8").count("suchmuster(")
     assert treffer >= 4, f"nur {treffer} Aufrufe von suchmuster() gefunden"
 

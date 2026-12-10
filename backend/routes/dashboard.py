@@ -18,7 +18,7 @@ from services import dashboard_bereiche
 from .helpers import get_db, get_current_user
 from .helpers.permissions import user_has_permission
 from .helpers.vorgang import STUFEN, vorgangsstaende
-from .invoices import _ueberfaellig_filter
+from .dunning import _ueberfaellig_filter
 
 router = APIRouter()
 
@@ -60,7 +60,7 @@ async def _offene_rechnungen(db):
 
 
 async def _ueberfaellige_rechnungen(db):
-    """Dieselbe Regel wie das Mahnwesen (`invoices._ueberfaellig_filter`,
+    """Dieselbe Regel wie das Mahnwesen (`dunning._ueberfaellig_filter`,
     CLAUDE.md 5.6c). Bis 2026-11-10 zaehlte die Kachel nur ``sent``: eine
     gemahnte Rechnung (``overdue``) fiel heraus, und der Storno-Beleg (Status
     ``sent``, Faelligkeit des Originals) zaehlte mit."""

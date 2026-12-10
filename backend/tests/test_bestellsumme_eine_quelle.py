@@ -29,6 +29,10 @@ from utils.pricing import bestellposition_betrag, bestellsumme  # noqa: E402
 
 #: Jede Stelle, die ``total_amount`` einer Bestellung schreibt oder ergaenzt.
 ERZEUGER = {
+    # Angebot -> Bestellung: seit 2026-12-10 baut der Schritt
+    # `bestellungen_bauen` die Bestellung samt Summe, der Endpunkt speichert
+    # sie nur (`BAUT_UEBER`).
+    ("bestellung_aus_angebot.py", "bestellungen_bauen"),
     ("sales.py", "convert_quote_to_purchase_order"),
     ("purchase.py", "get_purchase_orders"),
     ("purchase.py", "update_purchase_order"),
@@ -36,6 +40,14 @@ ERZEUGER = {
     ("purchase.py", "combine_purchase_orders"),
     ("purchase.py", "convert_purchase_inquiry_to_order"),
     ("warehouse.py", "create_reorder"),
+}
+
+#: Erzeuger, die die Bestellung von einem Baustein bauen lassen und selbst
+#: nur speichern: dort muss statt ``bestellsumme(`` der Baustein gerufen
+#: werden - und der Baustein steht selbst in ``ERZEUGER``. Eine eigene
+#: Summenformel bleibt auch im Erzeuger verboten.
+BAUT_UEBER = {
+    ("sales.py", "convert_quote_to_purchase_order"): "bestellungen_bauen(",
 }
 
 #: Summen ueber ``total_price``, die **keine** Bestellung sind: das
@@ -61,14 +73,22 @@ def test_jeder_erzeuger_ruft_bestellsumme_und_rechnet_nicht_selbst():
     assert set(gefunden) == ERZEUGER, ERZEUGER - set(gefunden)
     fehler = []
     for (datei, name), code in sorted(gefunden.items()):
-        if "bestellsumme(" not in code:
-            fehler.append(f"{datei}:{name} ruft bestellsumme nicht")
+        aufruf = BAUT_UEBER.get((datei, name), "bestellsumme(")
+        if aufruf not in code:
+            fehler.append(f"{datei}:{name} ruft {aufruf[:-1]} nicht")
         for zeile in code.splitlines():
             if zeile.lstrip().startswith("#"):
                 continue
             if EIGENE_FORMEL.search(zeile) and not zeile.lstrip().startswith(KEINE_BESTELLSUMME):
                 fehler.append(f"{datei}:{name}: {zeile.strip()[:90]}")
     assert not fehler, "\n".join(fehler)
+
+
+def test_jeder_baustein_ist_selbst_erzeuger():
+    """Ein Erzeuger darf die Summe nur einem Baustein ueberlassen, den der
+    Sucher oben selbst prueft."""
+    for aufruf in BAUT_UEBER.values():
+        assert any(name == aufruf[:-1] for _datei, name in ERZEUGER), aufruf
 
 
 def test_kein_neuer_erzeuger_ohne_eintrag():

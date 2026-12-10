@@ -477,6 +477,29 @@ def test_put_der_bestellung_prueft_erst_und_verknuepft_direkt_vor_dem_schreiben(
     assert "kunden_artikelnummer" not in rumpf.replace("kunden_artikelnummern_pruefen", "")
 
 
+#: Angebot -> Bestellung prueft seit 2026-12-10 in eigenen Schritten
+#: (`helpers/bestellung_aus_angebot.py`). Ihr Aufruf im Endpunkt zaehlt wie
+#: ein `raise HTTPException` dort; dass sonst kein aufgerufener Schritt
+#: ablehnt, haelt `test_bestellung_aus_angebot.py` fest.
+ABSAGE_SCHRITTE = {
+    ("routes/sales.py", "convert_quote_to_purchase_order"): (
+        "routes/helpers/bestellung_aus_angebot.py",
+        ("angebot_zum_bestellen", "assert_etwas_zu_bestellen")),
+}
+
+
+def _absagen(datei: str, name: str, rumpf: str) -> list:
+    """Stellen im Rumpf, an denen abgelehnt werden kann: ein `raise
+    HTTPException` oder der Aufruf eines Schritts aus `ABSAGE_SCHRITTE`."""
+    stellen = [m.start() for m in re.finditer(r"raise HTTPException", rumpf)]
+    modul, schritte = ABSAGE_SCHRITTE.get((datei, name), (None, ()))
+    for schritt in schritte:
+        assert "raise HTTPException" in _funktion(modul, schritt), \
+            f"{schritt} lehnt nicht ab - dann gehoert er nicht in ABSAGE_SCHRITTE"
+        stellen.append(rumpf.rindex(f"{schritt}("))
+    return stellen
+
+
 @pytest.mark.parametrize("datei,name,danach", [
     ("routes/purchase.py", "convert_purchase_inquiry_to_order", "generate_order_number("),
     ("routes/purchase.py", "convert_purchase_inquiry_to_sales_quote", "ergaenze_kunden_artikelnummern("),
@@ -485,7 +508,7 @@ def test_put_der_bestellung_prueft_erst_und_verknuepft_direkt_vor_dem_schreiben(
 def test_umwandlungen_verknuepfen_nach_allen_pruefungen(datei, name, danach):
     rumpf = _funktion(datei, name)
     verknuepfen = rumpf.index("auto_link_articles(")
-    assert _letzte_absage(rumpf) < verknuepfen < rumpf.index(danach)
+    assert max(_absagen(datei, name, rumpf)) < verknuepfen < rumpf.index(danach)
 
 
 # ---------------------------------------------------------------------------

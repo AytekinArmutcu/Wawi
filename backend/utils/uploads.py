@@ -2,7 +2,7 @@
 Pruefung hochgeladener Dateien (AUDIT.md #8).
 
 Drei Endpunkte nehmen Dateien per Multipart entgegen und legten sie ohne jede
-Pruefung auf der Platte ab: Eingangsrechnungen (`routes/invoices.py`) sowie
+Pruefung auf der Platte ab: Eingangsrechnungen (`routes/incoming_invoices.py`) sowie
 Frachtdokumente und Kunden-Lieferscheine (`routes/logistics.py`).
 
 Was fehlte:
@@ -188,7 +188,7 @@ def pruefe_upload(filename: str | None, inhalt: bytes,
 
 #: Ablage der Frachtdokumente und Kunden-Lieferscheine (`routes/logistics.py`).
 FREIGHT_DOC_DIR = "/app/backend/uploads/freight_docs"
-#: Ablage der Eingangsrechnungen (`routes/invoices.py`).
+#: Ablage der Eingangsrechnungen (`routes/incoming_invoices.py`).
 INCOMING_INVOICE_DIR = "/app/uploads/incoming_invoices"
 
 _log = logging.getLogger(__name__)

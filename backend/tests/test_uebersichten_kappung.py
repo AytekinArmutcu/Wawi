@@ -353,7 +353,7 @@ def test_die_mahn_zusammenfassung_zaehlt_vollstaendig(session):
     """Eine Kennzahl, die nur die ersten 5.000 Belege kennt, ist keine."""
     import inspect
 
-    from routes.invoices import get_dunning_summary
+    from routes.dunning import get_dunning_summary
 
     code = codezeilen(inspect.getsource(get_dunning_summary))
     assert sum("alle_dokumente" in z for z in code) >= 2
@@ -381,7 +381,7 @@ def test_die_provisionsabrechnung_ist_vollstaendig():
     """Sie wird ausgezahlt."""
     import inspect
 
-    from routes.invoices import get_commission_report
+    from routes.commissions import get_commission_report
 
     quelle = inspect.getsource(get_commission_report)
     assert "alle_dokumente" in quelle
