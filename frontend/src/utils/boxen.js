@@ -4,7 +4,7 @@
  * Eine Lieferung im Produktionsplan kann festhalten, wie die Ware ankommt:
  * `boxes: [{ count: 10, per_box: 1000 }, { count: 1, per_box: 300 }]`.
  * Sind Box-Zeilen da, ist die Menge der Lieferung ihre Summe (10.300) – das
- * rechnet der Server (`routes/purchase._menge_aus_boxen`); hier stehen nur
+ * rechnet der Server (`routes/production_plan._menge_aus_boxen`); hier stehen nur
  * Summe und Schreibweise für den Dialog (`DeliveriesSection`) und die
  * Pickliste (`PacklistTab`), wortgleich mit `backend/utils/boxen.py`.
  */

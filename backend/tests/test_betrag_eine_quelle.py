@@ -238,12 +238,16 @@ def test_vorkasse_deckt_den_belegbetrag(session):
 
 def test_es_gibt_nur_noch_eine_quelle():
     """Ein Sucher: `gross_total` aus dem Modell darf in `invoices.py` nicht
-    mehr fuer Betraege benutzt werden."""
+    mehr fuer Betraege benutzt werden - ebenso wenig in den Routern, die seit
+    2026-12-10 daraus hervorgegangen sind (Mahnwesen, Provisionen,
+    Eingangsrechnungen)."""
     import re
     from pathlib import Path
 
-    quelle = (Path(__file__).resolve().parents[1]
-              / "routes" / "invoices.py").read_text(encoding="utf-8")
+    routes = Path(__file__).resolve().parents[1] / "routes"
+    quelle = "\n".join((routes / name).read_text(encoding="utf-8")
+                       for name in ("invoices.py", "dunning.py", "commissions.py",
+                                    "incoming_invoices.py"))
     treffer = [z.strip() for z in quelle.splitlines()
                if re.search(r"\b(inv_obj|invoice_obj|cn_obj)\.gross_total\b", z)]
     assert not treffer, "Betrag noch aus dem Modell: " + "; ".join(treffer)

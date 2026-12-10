@@ -4,7 +4,7 @@ This file serves as the entry point for all API routes.
 """
 from fastapi import APIRouter, Depends
 
-from .helpers import commission_resolver, module_guard
+from .helpers import module_guard
 
 # Import sub-routers
 from .auth import router as auth_router
@@ -16,9 +16,13 @@ from .articles import router as articles_router
 from .samples import router as samples_router
 from .stock_articles import router as stock_articles_router
 from .invoices import router as invoices_router
+from .dunning import router as dunning_router
+from .commissions import router as commissions_router
+from .incoming_invoices import router as incoming_invoices_router
 from .datev import router as datev_router
 from .sales import router as sales_router
 from .purchase import router as purchase_router
+from .production_plan import router as production_plan_router
 from .logistics import router as logistics_router
 from .settings import router as settings_router
 from .settings import lese_router as settings_lese_router
@@ -73,16 +77,29 @@ api_router.include_router(samples_router, dependencies=_guard("master_data"), ta
 api_router.include_router(stock_articles_router, dependencies=_guard("stock"), tags=["Lagerware"])
 api_router.include_router(warehouse_router, dependencies=_guard("stock"), tags=["Warehouse"])
 
-# Buchhaltung. `invoices.py` fuehrt zusaetzlich die Provisionen - der Resolver
-# schickt `/commission…` auf das Modul `commissions`.
+# Buchhaltung. Bis 2026-12-10 stand alles davon in `invoices.py`, und ein
+# Resolver schickte `/commission…` auf das Modul `commissions`. Jetzt hat jeder
+# Bereich seinen Router und seinen Waechter; der Tag bleibt derselbe, damit die
+# API-Doku unveraendert ist.
 api_router.include_router(
-    invoices_router, dependencies=_guard("accounting", commission_resolver),
-    tags=["Invoices & Accounting"],
+    invoices_router, dependencies=_guard("accounting"), tags=["Invoices & Accounting"],
+)
+api_router.include_router(
+    dunning_router, dependencies=_guard("accounting"), tags=["Invoices & Accounting"],
+)
+api_router.include_router(
+    commissions_router, dependencies=_guard("commissions"), tags=["Invoices & Accounting"],
+)
+api_router.include_router(
+    incoming_invoices_router, dependencies=_guard("accounting"), tags=["Invoices & Accounting"],
 )
 api_router.include_router(datev_router, dependencies=_guard("accounting"), tags=["DATEV-Export"])
 
 api_router.include_router(sales_router, dependencies=_guard("sales"), tags=["Sales"])
 api_router.include_router(purchase_router, dependencies=_guard("purchase"), tags=["Purchase"])
+# Der Produktionsplan stand bis 2026-12-10 in `purchase.py`. Eigener Router,
+# derselbe Waechter und derselbe Tag wie der Einkauf.
+api_router.include_router(production_plan_router, dependencies=_guard("purchase"), tags=["Purchase"])
 api_router.include_router(logistics_router, dependencies=_guard("logistics"), tags=["Logistics"])
 
 # Nachschlagedaten lesen darf jeder Angemeldete (seit 2026-10-12): die

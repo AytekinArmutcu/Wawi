@@ -56,7 +56,7 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 │   ├── models/                   # Pydantic-Modelle (article, customer, sales, purchase,
 │   │                             #   invoice, logistics, sample, stock_article, settings,
 │   │                             #   product_template, supplier, user, common, enums)
-│   ├── routes/                   # 16 Domain-Router (siehe unten) + main_router.py
+│   ├── routes/                   # die Domain-Router (siehe unten) + main_router.py
 │   │   └── helpers/              # Paket (31 Module): _state, auth, permissions, numbering,
 │   │                             #   listen, versand, mail_result, loeschen, auskunft, nutzer,
 │   │                             #   rate_limit, betraege, responses, attachments, datev,
@@ -138,16 +138,41 @@ Paketmanager Frontend: **yarn** (`packageManager: yarn@1.22.22`).
 | `stock_articles.py` | `stock` | **Lagerware** — Stammsätze mit Festpreis und Mindestbestand, Zugangsbuchung (§5.5c) |
 | `warehouse.py` | `stock` | Wareneingang, Kommissionierung, Warenausgang, Toleranzprüfung, Abweichungs-Mails |
 | `sales.py` | `sales` | Verkaufsanfragen, Angebote (inkl. Direktanlage, §5.1b), Auftragsbestätigungen, Laufzettel, Ordner, Konvertierungen, PDFs/E-Mails |
-| `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, **Produktionsplan + Lieferungen** (samt Suche, alle Routen nur hier, seit 2026-09-25), `POST /price-calculations/webhook` |
+| `purchase.py` | `purchase` | Einkaufsanfragen, Bestellungen, `POST /price-calculations/webhook` |
+| `production_plan.py` | `purchase` | **Produktionsplan + Lieferungen** samt Suche — alle Routen unter `/production-plan` stehen nur hier (seit 2026-09-25 an einer Stelle, bis 2026-12-10 in `purchase.py`) |
 | `logistics.py` | `logistics` | Pickliste, Frachtgruppen, angemeldete Fracht, Lieferscheine, Lager-Pick, Transportdienstleister + Transport-Webhook |
-| `invoices.py` | `accounting`, `/commission…` → `commissions` | Aus-/Eingangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Mahnwesen samt Mahnlauf je Kunde (§5.6c), Provisionen, E-Rechnung |
+| `invoices.py` | `accounting` | Ausgangsrechnungen, Gutschriften, Storno, Skonto, Vorkasse/Schlussrechnung, Kundenguthaben, E-Rechnung |
+| `dunning.py` | `accounting` | **Mahnwesen** samt Mahnlauf je Kunde (§5.6c); bis 2026-12-10 in `invoices.py` |
+| `commissions.py` | `commissions` | **Provisionen** und Handelsvertreter; bis 2026-12-10 in `invoices.py` |
+| `incoming_invoices.py` | `accounting` | **Eingangsrechnungen** samt Datei-Upload; bis 2026-12-10 in `invoices.py` |
 | `datev.py` | `accounting` | **DATEV-Export**: Buchungsstapel (Vorschau/Download), Debitorenliste |
 | `settings.py` | `settings`; die Nachschlage-GETs (`lese_router`) nur angemeldet (§5.8) | Firmendaten, Notiz-Templates, E-Mail-Anlagen, Produkteinstellungen, Geschäftsregeln samt Auszug `/business-rules/forms`, Nummernkreise, DB-Reset |
 | `product_templates.py` | `settings`; die vier Lese-GETs (`lese_router`) nur angemeldet (§5.8) | **Dynamischer Formular-Builder** + Feld-Bibliothek + Preis-Kalk-Mapping |
 
-Die drei größten Router (`sales`, `invoices`, `purchase`) liegen bei je knapp
-3000 Zeilen, `warehouse` bei gut 1500 — die Fachlogik ist nur teilweise nach
-`services/` ausgelagert. Zusammen rund 320 Endpunkte.
+Der größte Router ist `sales` mit rund 3600 Zeilen, `purchase` hat 2900,
+`invoices` 2500, `warehouse` knapp 2000 — die Fachlogik ist nur teilweise
+nach `services/` ausgelagert. Zusammen rund 360 Endpunkte.
+
+**`invoices.py` und `purchase.py` sind am 2026-12-10 aufgeteilt worden.**
+Aus `invoices.py` (von 3851 auf 2531 Zeilen) kamen Mahnwesen, Provisionen und
+Eingangsrechnungen in eigene Router, aus `purchase.py` (von 3607 auf 2916)
+der Produktionsplan.
+
+- **Eine reine Verschiebung:** jede Funktion wörtlich, jede Route mit
+  demselben Pfad, demselben Wächter und derselben API-Beschreibung.
+  Verglichen je Schritt, alt gegen neu: 363 Routen, die Auflösung von 367
+  Beispielanfragen samt geprüftem Recht, und `openapi.json`.
+- **`sales.py` ist bewusst nicht aufgeteilt:** Anfragen, Angebote und
+  Auftragsbestätigungen sind dort ineinander verschränkt, rund 20
+  Testdateien lesen die Datei über ihren Namen — der Gewinn stünde in keinem
+  Verhältnis.
+- Wer eine verschobene Funktion sucht: `routes/dunning.py`,
+  `routes/commissions.py`, `routes/incoming_invoices.py`,
+  `routes/production_plan.py`.
+- **Wer einen Router neu schneidet**, bindet ihn in `main_router.py` mit dem
+  Wächter und dem Tag seiner Herkunft ein und zeigt die Gleichheit wie oben.
+  `tests/test_permissions.py` und `tests/test_produktionsplan_routen.py`
+  zählen die Routen je Pfadanfang und prüfen ihr Modul.
 
 Registrierung: `routes/main_router.py` → `api_router` → `server.py`. Kein
 Sub-Router trägt einen eigenen Prefix, der vollständige Pfad steht am Dekorator.
@@ -1636,7 +1661,7 @@ Stück je Box, optional, mehrere Zeilen. Die Pickliste und ihr PDF zeigen sie
   Schlüssel nicht.
 - **Menge = Summe der Box-Zeilen.** Hat die Lieferung (nach dem Schreiben)
   Box-Zeilen, setzt der Server `quantity` auf Σ `count` × `per_box`
-  (`purchase._menge_aus_boxen`). Eine mitgeschickte Menge muss passen, sonst
+  (`production_plan._menge_aus_boxen`). Eine mitgeschickte Menge muss passen, sonst
   **422** mit `loc: ["quantity"]` – nicht still überschrieben (gleiche
   Haltung wie bei angenommenen, aber verworfenen Feldern, §5.6b). Fehlt sie
   (`null`/leer), rechnet der Server sie. Der Dialog schickt immer die Summe
@@ -3940,10 +3965,10 @@ keine).
 | `GET /dunning-runs/{id}/pdf` | der Brief, `inline` |
 | `GET /dunning-processes/{id}/pdf` | gehört die Mahnung zu einem Lauf, **dessen** Brief; sonst derselbe Brief mit genau dieser Rechnung (Altbestand, Einzel-Endpunkt) |
 
-Alle am Router `invoices.py`, Modul `accounting` (`/dunning-runs` fällt nicht
-unter `commission_resolver`).
+Alle am Router `dunning.py` (bis 2026-12-10 `invoices.py`), Modul
+`accounting`.
 
-**Was `POST /dunning-runs` mahnt** (`invoices.create_dunning_run`):
+**Was `POST /dunning-runs` mahnt** (`dunning.create_dunning_run`):
 - Ohne `invoice_ids` alle Rechnungen des Kunden aus `_ueberfaellig_filter`
   (`sent`/`overdue`, fällig vor jetzt, kein Storno-Beleg – dieselbe Regel wie
   Arbeitsliste und Zusammenfassung) mit offenem Betrag und einer nächsten
@@ -3986,7 +4011,7 @@ Dialog – die Regel steht nicht im Browser.
 
 **Der Brief** (`services/templates/dunning.py`, die einzige Vorlage;
 `PDFService.generate_dunning_html(kontext)`, Kontext aus
-`invoices._mahnbrief_kontext`):
+`dunning._mahnbrief_kontext`):
 - Logo rechts oben, unterstrichene Absenderzeile „Firmenname / Straße • PLZ
   Ort“ (Firmenname in der Markenfarbe), Rechnungsanschrift des Kunden (Land
   nur außerhalb Deutschlands, `utils/tax.country_code`), rechts „Ort, Datum“,
@@ -4616,8 +4641,13 @@ den rund 320 Einzelrouten (`routes/main_router.py` → `helpers/permissions.py`)
   Wegwerf-Datenbank.
 - **`stock` und `settings` kennen nur view und edit** — alles Schreibende fällt
   dort auf `can_edit_*` zusammen (`MODULE_ACTIONS`).
-- **`invoices.py` führt zwei Module**: `commission_resolver` schickt alles unter
-  `/commission…` auf `commissions`, der Rest ist `accounting`.
+- **Buchhaltung und Provisionen sind zwei Module mit eigenen Routern** (seit
+  2026-12-10): `commissions.py` hängt am Modul `commissions`, `invoices.py`,
+  `dunning.py` und `incoming_invoices.py` an `accounting`. Vorher stand alles
+  in `invoices.py`, und `commission_resolver` schickte `/commission…` auf
+  `commissions`; den Resolver bindet `main_router` nicht mehr ein.
+  `tests/test_permissions.py` zählt je Pfadanfang die Routen und prüft ihr
+  Modul, auch gegen die laufende API.
 - **Ohne Wächter bleiben** `auth` (Login muss öffentlich sein, Registrierung und
   Nutzerverwaltung prüfen selbst auf Admin), `oeffentlich` und `dashboard`
   (modulübergreifende Kennzahlen).
@@ -6130,7 +6160,7 @@ invoices = await uebersicht(db, "invoices", filter_, antwort=antwort,
   nur solange derselbe Text steht); das Protokoll nennt die Rechnungen, die
   danach **zum ersten Mal im Mahnwesen** stehen. `tests/test_rechnungsdaten.py`.
   Die Dashboard-Kachel „Überfällig“ zählt über denselben
-  `invoices._ueberfaellig_filter` wie das Mahnwesen (vorher nur `sent`: eine
+  `dunning._ueberfaellig_filter` wie das Mahnwesen (vorher nur `sent`: eine
   gemahnte Rechnung fehlte, der Storno-Beleg zählte mit).
 - **Ein kaputter Beleg reißt keine Übersicht mehr mit** (seit 2026-09-25,
   AUDIT.md #76). Die Listen von Verkaufs- und Einkaufsanfragen bauen ihre
@@ -6791,7 +6821,7 @@ zusammengeführt.
   noch nicht raus“ – dasselbe wie `draft`. Pille, Auswahlfelder, Suche,
   Kundenverlauf und Produkthistorie sagen dasselbe Wort.
 - **Bestellstatus `delivered` heißt „Angeliefert“**: die Ware ist vom
-  Lieferanten bei uns (`purchase._persist_items`). „Geliefert“ ist nur noch
+  Lieferanten bei uns (`production_plan._persist_items`). „Geliefert“ ist nur noch
   die Vorgangsstufe `geliefert` – die Ware ist beim Kunden.
 - Die Status-Auswahlfelder von Einkaufsanfrage und Bestellung ziehen ihre
   Wörter über `statusOptionen(...)` aus `belegStatus.js`.

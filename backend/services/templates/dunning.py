@@ -12,7 +12,7 @@ gestrichen. Betraege im deutschen Format ohne Waehrungszeichen
 ("10.361,37"), wie in den Mustern.
 
 Eine Vorlage fuer alles: der Mahnlauf, und - fuer Altbestand ohne Lauf - der
-Brief zu genau einer Mahnung (`routes/invoices.py::get_dunning_pdf`).
+Brief zu genau einer Mahnung (`routes/dunning.py::get_dunning_pdf`).
 
 Escaping: Kunde, Zeilen, Unterzeichner und Daten kommen **roh** und werden
 hier escaped. ``firma`` sind die Firmendaten aus

@@ -1408,7 +1408,7 @@ class PDFService:
     def generate_dunning_html(self, kontext: dict) -> str:
         """HTML des Mahnbriefs (CLAUDE.md 5.6c) - ein Brief je Mahnlauf.
 
-        ``kontext`` baut der Router (`routes/invoices.py::_mahnbrief_kontext`):
+        ``kontext`` baut der Router (`routes/dunning.py::_mahnbrief_kontext`):
         ``kunde`` (roh), ``zeilen`` (je Rechnung Datum, Beleg-Nr., Netto, MwSt,
         Brutto, bereits gezahlt, Tage offen, Stufe), ``datum``, ``frist`` und
         ``unterzeichner`` (der anlegende Zugang). Escaped wird in der Vorlage;

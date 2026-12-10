@@ -6,7 +6,7 @@ festhalten, wie die Ware ankommt: ``boxes: [{"count": 10, "per_box": 1000},
 Sind Box-Zeilen da, **ist die Menge der Lieferung ihre Summe** (10.300).
 
 Reine Funktionen ohne Datenbank: die Pruefung fuer die Endpunkte des
-Produktionsplans (`routes/purchase.py`), die Zusammenfassung ueber alle
+Produktionsplans (`routes/production_plan.py`), die Zusammenfassung ueber alle
 Lieferungen einer Position fuer Pickliste und Pickliste-PDF
 (`services/logistics_service.boxen_der_positionen`) und die Schreibweise.
 """
