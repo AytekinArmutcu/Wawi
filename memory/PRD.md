@@ -70,6 +70,7 @@ Datei: [`memory/prd/2026-12.md`](prd/2026-12.md)
 - Musterlager in Auskunft und Löschen (DSGVO): Muster in der Auskunft, Name geht beim Löschen, Skript für den Altbestand – 2026-12-09
 - Angebot → Bestellung: die längste Funktion in benannte Schritte zerlegt (ohne Verhaltensänderung) – 2026-12-10
 - Router aufgeteilt: Mahnwesen, Provisionen, Eingangsrechnungen und Produktionsplan in eigenen Dateien (reine Verschiebung) – 2026-12-10
+- Demobestand-Tests: zwei Prüfungen rot in der Stunde nach Mitternacht (Kalendertag als Zeitpunkt gelesen) – 2026-12-10
 
 ## November 2026
 
