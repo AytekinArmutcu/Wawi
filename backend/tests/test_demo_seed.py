@@ -25,13 +25,14 @@ Geprueft wird in zwei Teilen:
   landete im abgefangenen Netzwerk.
 """
 import ast
+import copy
 import json
 import os
 import re
 import subprocess
 import sys
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -1039,6 +1040,55 @@ def test_nummern_steigen_mit_dem_datum(geseedet):
 #: Felder, die nach dem Laufdatum liegen duerfen: Termine und Fristen.
 ZUKUNFT = {"shipping_date", "delivery_date", "due_date", "skonto_deadline", "payment_deadline",
            "valid_until", "scheduled_send_at", "period_end", "zugferd_generated_at"}
+#: Felder, die einen **Kalendertag** tragen und keinen Zeitpunkt: der deutsche
+#: Tag, gespeichert um 00:00 UTC (`utils/liefertermine.als_speicherdatum`; der
+#: Mahnlauf, CLAUDE.md 5.6c). Zwischen 0 und 1 Uhr deutscher Zeit (im Sommer
+#: bis 2 Uhr) liegt der heutige Tag so, als Zeitpunkt gelesen, *nach* jetzt.
+#: Verglichen wird deshalb der Tag, nicht der Zeitpunkt.
+KALENDERTAGE = {"run_date"}
+
+
+def _nach_dem_lauf(sammlung, dokument, lauf) -> set:
+    """Pfade der Zeitstempel in ``dokument``, die nach ``lauf`` liegen.
+
+    Termine und Fristen (`ZUKUNFT`) zaehlen nicht. Ein Kalendertag
+    (`KALENDERTAGE`) liegt erst danach, wenn er nach dem deutschen Tag des
+    Laufs liegt; alles andere ist ein Zeitpunkt (ohne Zeitzone: UTC, so
+    liefert MongoDB ihn).
+    """
+    from utils.liefertermine import deutsche_zeit
+
+    grenze = lauf.astimezone(timezone.utc).replace(tzinfo=None)
+    heute = deutsche_zeit(lauf).date()
+    zu_spaet = set()
+
+    def pruefe(pfad, wert):
+        if isinstance(wert, dict):
+            for k, w in wert.items():
+                pruefe(k if pfad == "" else f"{pfad}.{k}", w)
+            return
+        if isinstance(wert, list):
+            for w in wert:
+                pruefe(pfad + "[]", w)
+            return
+        feld = pfad.split(".")[-1].split("[")[0]
+        if feld in ZUKUNFT:
+            return
+        zeit = wert
+        if isinstance(wert, str) and len(wert) >= 19 and wert[4] == "-" and "T" in wert:
+            try:
+                zeit = datetime.fromisoformat(wert.replace("Z", "+00:00"))
+            except ValueError:
+                return
+        if not isinstance(zeit, datetime):
+            return
+        if zeit.tzinfo:
+            zeit = zeit.astimezone(timezone.utc).replace(tzinfo=None)
+        if zeit.date() > heute if feld in KALENDERTAGE else zeit > grenze:
+            zu_spaet.add(f"{sammlung}.{pfad}")
+
+    pruefe("", dokument)
+    return zu_spaet
 
 
 def test_alles_rueckdatiert(geseedet):
@@ -1046,31 +1096,10 @@ def test_alles_rueckdatiert(geseedet):
     Terminen und Fristen (`ZUKUNFT`). Stammsaetze, Zugaenge und Einstellungen
     zaehlen nicht (der Abschluss schreibt sie heute)."""
     _, _, db, _, _ = geseedet
-    grenze = LAUF.replace(tzinfo=None)
     zu_spaet = set()
-
-    def lauf(sammlung, pfad, wert):
-        if isinstance(wert, dict):
-            for k, w in wert.items():
-                lauf(sammlung, k if pfad == "" else f"{pfad}.{k}", w)
-        elif isinstance(wert, list):
-            for w in wert:
-                lauf(sammlung, pfad + "[]", w)
-        elif pfad.split(".")[-1].split("[")[0] not in ZUKUNFT:
-            zeit = wert
-            if isinstance(wert, str) and len(wert) >= 19 and wert[4] == "-" and "T" in wert:
-                try:
-                    zeit = datetime.fromisoformat(wert.replace("Z", "+00:00"))
-                except ValueError:
-                    return
-                if zeit.tzinfo:
-                    zeit = zeit.astimezone(timezone.utc).replace(tzinfo=None)
-            if isinstance(zeit, datetime) and zeit > grenze:
-                zu_spaet.add(f"{sammlung}.{pfad}")
-
     for sammlung in KETTE:
         for doc in db[sammlung].find({}, {"_id": 0}):
-            lauf(sammlung, "", doc)
+            zu_spaet |= _nach_dem_lauf(sammlung, doc, LAUF)
     # Der PDF-Abruf im Harnisch setzt den Lieferschein auf "gedruckt" - heute.
     assert zu_spaet - {"delivery_notes.updated_at", "delivery_notes.printed_at"} == set()
 
@@ -1104,19 +1133,201 @@ def test_faelligkeit_nicht_vor_dem_belegdatum(geseedet):
     assert db.invoices.count_documents({"is_storno": True}) == 1
 
 
+def _mahnlauf_passt(lauf, mahnung, rechnung):
+    """Lauf und Mahnung meinen denselben Tag, und "Tage offen" zaehlt bis zu ihm.
+
+    ``run_date`` ist ein Kalendertag (`KALENDERTAGE`), ``dunning_date`` und
+    das Rechnungsdatum sind Zeitpunkte - ihr Tag ist der deutsche (`_tag`),
+    wie der Mahnlauf ihn rechnet. Der UTC-Tag weicht in der Stunde nach
+    Mitternacht davon ab.
+    """
+    lauftag = lauf["run_date"].date()
+    assert mahnung["days_overdue"] == (lauftag - _tag(rechnung["invoice_date"])).days
+    assert _tag(mahnung["dunning_date"]) == lauftag
+
+
 def test_mahnlauf_vor_drei_wochen_rechnet_ab_seinem_tag(geseedet):
     """Der zurueckliegende Lauf zeigt die Tage offen an seinem Laufdatum."""
-    from utils.liefertermine import deutsche_zeit
-
     _, _, db, _, _ = geseedet
     laeufe = sorted(db.dunning_runs.find(), key=lambda r: r["run_date"])
     assert len(laeufe) == 3 and laeufe[0]["run_date"] < laeufe[-1]["run_date"]
     for lauf in laeufe:
         for mahnung in db.dunning_processes.find({"dunning_run_id": lauf["id"]}):
-            rechnung = db.invoices.find_one({"id": mahnung["invoice_id"]})
-            datum = rechnung["invoice_date"]
-            if isinstance(datum, str):
-                datum = datetime.fromisoformat(datum.replace("Z", "+00:00"))
-            tag = deutsche_zeit(datum if datum.tzinfo else datum.replace(tzinfo=timezone.utc)).date()
-            assert mahnung["days_overdue"] == (lauf["run_date"].date() - tag).days
-            assert mahnung["dunning_date"].date() == lauf["run_date"].date()
+            _mahnlauf_passt(lauf, mahnung, db.invoices.find_one({"id": mahnung["invoice_id"]}))
+
+
+# ---------------------------------------------------------------------------
+# Mahnlaeufe in der Stunde nach Mitternacht (ohne Datenbank, feste Uhr)
+# ---------------------------------------------------------------------------
+#
+# Der volle Lauf oben nimmt die echte Uhr; ob er die Stunde nach Mitternacht
+# trifft, haengt davon ab, wann die Suite laeuft. Hier steht die Uhr fest.
+
+def _wie_mongo(wert):
+    """Eine Kopie, wie MongoDB sie zurueckgibt: Zeitpunkte in UTC ohne Zeitzone."""
+    if isinstance(wert, datetime):
+        return wert.astimezone(timezone.utc).replace(tzinfo=None) if wert.tzinfo else wert
+    if isinstance(wert, dict):
+        return {k: _wie_mongo(w) for k, w in wert.items()}
+    if isinstance(wert, list):
+        return [_wie_mongo(w) for w in wert]
+    return copy.deepcopy(wert)
+
+
+class _Sammlung:
+    """Eine Sammlung im Speicher - nur, was `Motor.datieren` und
+    `buchhaltung.mahnlauf` benutzen: lesen und ``$set`` ueber die ``id``."""
+
+    def __init__(self):
+        self.docs = {}
+
+    def einfuegen(self, dokument):
+        self.docs[dokument["id"]] = _wie_mongo(dokument)
+
+    async def find_one(self, filter_, projektion=None):
+        return _wie_mongo(self.docs.get(filter_["id"]))
+
+    async def update_one(self, filter_, update):
+        self.docs[filter_["id"]].update(_wie_mongo(update["$set"]))
+
+
+class _Speicher:
+    """``db.<sammlung>`` und ``db[<sammlung>]`` wie bei Motor."""
+
+    def __init__(self):
+        self.sammlungen = {}
+
+    def __getitem__(self, name):
+        return self.sammlungen.setdefault(name, _Sammlung())
+
+    def __getattr__(self, name):
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return self[name]
+
+
+def _mahnlaeufe_um(lauf):
+    """Die drei Mahnlaeufe der Demo mit dem Laufdatum ``lauf``.
+
+    Echt sind der Zeitplan (`buchhaltung.mahnlaeufe`), der Baustein
+    (`buchhaltung.mahnlauf`) und `Motor.datieren`. Nur der Endpunkt ist eine
+    Attrappe: sie stempelt, was ``POST /dunning-runs`` zum Zeitpunkt ``lauf``
+    stempelt (CLAUDE.md 5.6c) - ``run_date`` und Frist als deutscher
+    Kalendertag um 00:00 UTC, ``dunning_date`` und ``created_at`` als
+    Zeitpunkt, "Tage offen" bis zum deutschen Tag.
+    """
+    import asyncio
+
+    from services.demo_seed import buchhaltung
+    from utils.liefertermine import als_speicherdatum, deutsche_zeit
+
+    db = _Speicher()
+    m = Motor(db, admin_id="x", laufdatum=lauf, ausgabe=lambda zeile: None)
+    rechnungen = {"pfotenglueck": ["r-pf"], "sonnenkorn": ["r-so1", "r-so2"]}
+    for kunde, ids in rechnungen.items():
+        m.stamm.merken("kunden", kunde, {"id": kunde})
+        for nummer, rechnung_id in enumerate(ids):
+            belegdatum = m.tag(-50 - nummer)
+            db.invoices.einfuegen({"id": rechnung_id, "customer_id": kunde,
+                                   "invoice_date": belegdatum, "updated_at": belegdatum})
+    laeufe = []
+
+    async def post(pfad, *, als, json):
+        assert (pfad, als) == ("/api/dunning-runs", "buchhaltung")
+        lauftag = deutsche_zeit(lauf).date()
+        frist = als_speicherdatum(lauftag + timedelta(days=6))
+        lauf_id = f"lauf-{len(laeufe) + 1}"
+        laeufe.append(lauf_id)
+        mahnungen = []
+        for rechnung_id in rechnungen[json["customer_id"]]:
+            belegtag = deutsche_zeit(db.invoices.docs[rechnung_id]["invoice_date"]).date()
+            mahnungen.append(f"{lauf_id}-{rechnung_id}")
+            db.dunning_processes.einfuegen({
+                "id": mahnungen[-1], "dunning_run_id": lauf_id, "invoice_id": rechnung_id,
+                "dunning_date": lauf, "created_at": lauf, "payment_deadline": frist,
+                "days_overdue": (lauftag - belegtag).days})
+            db.invoices.docs[rechnung_id]["updated_at"] = _wie_mongo(lauf)
+        db.dunning_runs.einfuegen({"id": lauf_id, "customer_id": json["customer_id"],
+                                   "dunning_ids": mahnungen, "run_date": als_speicherdatum(lauftag),
+                                   "payment_deadline": frist, "created_at": lauf})
+        return {"id": lauf_id}
+
+    m.post = post
+    buchhaltung.mahnlaeufe(m, {})
+    assert asyncio.run(m.zeitplan_ausfuehren()) == 3
+    return db
+
+
+def _utc(jahr, monat, tag, stunde, minute):
+    return datetime(jahr, monat, tag, stunde, minute, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize("lauf", [
+    _utc(2026, 12, 9, 23, 37),   # Do 10.12., 0:37 Uhr (Winter) - der rote CI-Lauf vom 9.12.2026
+    _utc(2026, 12, 9, 23, 20),   # 0:20 Uhr: ein Lauf von "heute" um 23:50 am Vortag, einer um 0:05
+    _utc(2026, 12, 9, 23, 5),    # 0:05 Uhr: beide Laeufe von "heute" liegen am Vortag
+    _utc(2026, 12, 9, 23, 59),   # 0:59 Uhr: letzte Minute, in der UTC noch den Vortag zeigt
+    _utc(2026, 7, 8, 22, 37),    # Do 9.7., 0:37 Uhr (Sommer, UTC+2)
+    _utc(2026, 7, 8, 23, 37),    # Do 9.7., 1:37 Uhr (Sommer) - UTC zeigt noch den 8.
+    _utc(2026, 12, 31, 23, 37),  # Fr 1.1.2027, 0:37 Uhr - Jahreswechsel
+    _utc(2026, 12, 12, 23, 37),  # So 13.12., 0:37 Uhr - "heute frueh" faellt auf den Freitag
+    _utc(2026, 12, 10, 0, 5),    # 1:05 Uhr: UTC und deutsche Zeit zeigen denselben Tag
+    _utc(2026, 12, 9, 12, 0),    # mittags
+])
+def test_mahnlaeufe_zu_jeder_uhrzeit_stimmig(lauf):
+    """Die Pruefungen des vollen Laufs (`test_alles_rueckdatiert`,
+    `test_mahnlauf_vor_drei_wochen_rechnet_ab_seinem_tag`) mit fester Uhr -
+    vor allem in der Stunde nach Mitternacht deutscher Zeit, in der der
+    UTC-Tag noch der Vortag ist."""
+    db = _mahnlaeufe_um(lauf)
+    laeufe = sorted(db.dunning_runs.docs.values(), key=lambda r: r["run_date"])
+    assert len(laeufe) == 3 and laeufe[0]["run_date"] < laeufe[-1]["run_date"]
+    assert len(db.dunning_processes.docs) == 4
+    for sammlung in ("dunning_runs", "dunning_processes", "invoices"):
+        for doc in db[sammlung].docs.values():
+            assert _nach_dem_lauf(sammlung, doc, lauf) == set(), (sammlung, doc)
+    for eintrag in laeufe:
+        # Ein Kalendertag bleibt auch nach dem Rueckdatieren einer (00:00 UTC).
+        assert eintrag["run_date"].time() == time(0) and eintrag["payment_deadline"].time() == time(0)
+        assert eintrag["payment_deadline"] - eintrag["run_date"] == timedelta(days=6)
+        assert _tag(eintrag["created_at"]) == eintrag["run_date"].date()
+        for mahnung_id in eintrag["dunning_ids"]:
+            mahnung = db.dunning_processes.docs[mahnung_id]
+            _mahnlauf_passt(eintrag, mahnung, db.invoices.docs[mahnung["invoice_id"]])
+            assert mahnung["payment_deadline"] == eintrag["payment_deadline"]
+
+
+def test_roter_lauf_vom_9_dezember_nachgestellt():
+    """Am 9.12.2026 lief die Suite um 23:37 UTC, also am 10.12. um 0:37 Uhr
+    deutscher Zeit. Der Mahnlauf von "heute" traegt dann den 10.12. als
+    Kalendertag (00:00 UTC): als Zeitpunkt gelesen 23 Minuten *nach* dem
+    Lauf, und der UTC-Tag der Mahnung ist noch der 9. Daran scheiterten die
+    beiden Pruefungen, solange sie Zeitpunkt und UTC-Tag verglichen."""
+    lauf = _utc(2026, 12, 9, 23, 37)
+    db = _mahnlaeufe_um(lauf)
+    heute = [r for r in db.dunning_runs.docs.values() if r["run_date"] == datetime(2026, 12, 10)]
+    assert len(heute) == 2
+    for eintrag in heute:
+        assert eintrag["run_date"] > lauf.replace(tzinfo=None)
+        assert _nach_dem_lauf("dunning_runs", eintrag, lauf) == set()
+        for mahnung_id in eintrag["dunning_ids"]:
+            mahnung = db.dunning_processes.docs[mahnung_id]
+            assert mahnung["dunning_date"].date() == date(2026, 12, 9)
+            assert _tag(mahnung["dunning_date"]) == date(2026, 12, 10)
+
+    # Gegenprobe: was wirklich nach dem Lauf liegt, faellt weiter auf.
+    assert _nach_dem_lauf("dunning_runs", {"run_date": datetime(2026, 12, 11)}, lauf) == {
+        "dunning_runs.run_date"}
+    assert _nach_dem_lauf("dunning_runs", {"run_date": datetime(2026, 12, 10),
+                                           "created_at": datetime(2026, 12, 9, 23, 38)}, lauf) == {
+        "dunning_runs.created_at"}
+    assert _nach_dem_lauf("invoices", {"payments": [{"date": "2026-12-09T23:38:00Z"}],
+                                       "sent_at": "2026-12-10T00:38:00+01:00",
+                                       "due_date": datetime(2027, 1, 8)}, lauf) == {
+        "invoices.payments[].date", "invoices.sent_at"}
+    eintrag, mahnung = heute[0], db.dunning_processes.docs[heute[0]["dunning_ids"][0]]
+    rechnung = db.invoices.docs[mahnung["invoice_id"]]
+    with pytest.raises(AssertionError):
+        _mahnlauf_passt(eintrag, {**mahnung, "dunning_date": datetime(2026, 12, 9, 22, 59)}, rechnung)
+    with pytest.raises(AssertionError):
+        _mahnlauf_passt(eintrag, {**mahnung, "days_overdue": mahnung["days_overdue"] + 1}, rechnung)

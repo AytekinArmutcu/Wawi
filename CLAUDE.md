@@ -7120,6 +7120,15 @@ Reset und Skript: die Endpunkte vergleichen mit der echten Uhr (geplante
 Auslagerung „in der Zukunft“, Mahnlauf „fällig vor jetzt“). Mit dem festen
 Datum des Baus (10.11.) scheiterte der Lauf ab dem Tag danach; das feste
 `LAUFDATUM` gilt nur noch für die Tests ohne Datenbank.
+**`run_date` des Mahnlaufs ist ein Kalendertag, kein Zeitpunkt** (deutscher
+Tag um 00:00 UTC, §5.6c): in der Stunde nach Mitternacht deutscher Zeit liegt
+der heutige Tag, als Zeitpunkt gelesen, nach „jetzt“, und der UTC-Tag von
+`dunning_date` ist der Vortag. Die Prüfungen vergleichen deshalb den
+deutschen Tag (`KALENDERTAGE`, `_nach_dem_lauf`, `_mahnlauf_passt`); bis
+2026-12-10 waren zwei davon bei einem Start zwischen 23:15 und 0:30 UTC rot.
+`test_mahnlaeufe_zu_jeder_uhrzeit_stimmig` stellt diese Stunde mit fester
+Uhr nach, ohne Datenbank. Ein weiteres Feld dieser Art gehört in
+`KALENDERTAGE`.
 `tests/test_reset_demobestand.py` (`seed_mode`,
 Prüfung vor dem Leeren, Demo über den Reset mit und ohne Passwort, starke
 Bestätigung danach, 500 bei gescheitertem Schritt),
